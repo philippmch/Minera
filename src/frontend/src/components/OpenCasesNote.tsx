@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
-import { howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
+import { endsReached, howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { openWords } from "../still-open";
 import { durationCell, longDuration } from "../timing-overview";
 import { numberFormat } from "../types";
@@ -167,7 +167,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
   const percent = share < 1 ? "under 1%" : `${Math.round(share)}%`;
   const steps = stopped.steps.slice(0, SHOWN_STEPS);
   const more = stopped.steps.length - steps.length;
-  const usual = stopped.usual.slice(0, 3).map((name) => `“${cutName(name)}”`).join(", ") + (stopped.usual.length > 3 ? ` and ${stopped.usual.length - 3} more` : "");
+  const { got, there, failed, wrong } = endsReached(stopped), listed = (names: readonly string[]) => names.slice(0, 3).map((name) => `“${cutName(name)}”`).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : ""), usual = listed(there);
   const text = STOPPED_CASES_TEXT;
   // Round LM-C90: a case's steps all at one time (a path in one cell beside when it began) say nothing about how long it ran.
   const durations = stopped.median !== null && stopped.finishedMedian !== null && stopped.finished > 0 && stopped.median + stopped.finishedMedian > 0;
@@ -181,8 +181,8 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
   // Round LM-C164: nor where they leave off all along the way: how many get how far is what the owner of a sign-up asks.
   const { along } = stopped;
   if (mostStop(stopped) || along) {
-    const reachOf = (ends: string) => <strong>{stopped.finished && ends ? `${numberFormat.format(stopped.finished)} of ${numberFormat.format(stopped.total)} cases (${Math.round(100 * stopped.finished / stopped.total) || "under 1"}%) end with ${ends}` : `Most cases (${percent}) leave off on the way`}</strong>, reach = reachOf(usual);
-    const [firstEnd, ...otherEnds] = stopped.usual, briefly = reachOf(firstEnd === undefined ? "" : `“${cutName(firstEnd)}”${otherEnds.length ? ` or ${otherEnds.length === 1 ? `“${cutName(otherEnds[0])}”` : `${otherEnds.length} other steps`}` : ""}`);
+    const reachOf = (ends: string) => <strong>{got && ends ? `${numberFormat.format(got)} of ${numberFormat.format(stopped.total)} cases (${Math.round(100 * got / stopped.total) || "under 1"}%) end with ${ends}` : `Most cases (${percent}) leave off on the way`}{failed ? `, ${numberFormat.format(failed)} with ${listed(wrong)}` : ""}</strong>, reach = reachOf(usual);
+    const [firstEnd, ...otherEnds] = there, briefly = reachOf(firstEnd === undefined ? "" : `“${cutName(firstEnd)}”${otherEnds.length ? ` or ${otherEnds.length === 1 ? `“${cutName(otherEnds[0])}”` : `${otherEnds.length} other steps`}` : ""}`);
     const took = durations ? <> They run typically {shown(stopped.median)}, the cases that get to the end <strong>{shown(stopped.finishedMedian)}</strong>.</> : "";
     const keep = onFilter && <>
       <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)} title={`Leave out the ${count} cases that leave off earlier; the filter shows among the others and can be removed`}>Keep those that end</button>

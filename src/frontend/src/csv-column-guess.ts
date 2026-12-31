@@ -323,7 +323,7 @@ const PERSON_ABROAD = /(^|[^a-z])(?:wykonal[a]?|wykonawca|(?:z)?realizowal[a]?|z
  * neither name was known.
  */
 const CARE_STEP = /(^|[^a-z])(ma(ß|ss)nahme|behandlung|leistung|prozedur|untersuchung|therapie|procedure|treatment|intervention|examination|soin|acte|tratamiento|procedimiento|trattamento|behandeling|verrichting|handling|what happened)([^a-z]|$)/;
-const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|(?:order|ordering|admit|admitting|attending|referring|rendering|prescribing|treating)[ _-]provider|personnel|rup|kurzel|instructeur|interviewer|arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
+const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|(?:order|ordering|admit|admitting|attending|referring|rendering|prescribing|treating)[ _-]provider|personnel|prsnl|rup|kurzel|instructeur|interviewer|arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does.
  * Round OV: the movement type before the transaction it was booked in ("MIGO" for every receipt and its return alike). */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
@@ -391,6 +391,7 @@ const PERSON_CASE = /patient|applicant|candidate|bewerber|visitor|besucher|guest
 const STATION = /^(?:work[ _-]?|arbeits)?(?:stations?|cent(?:er|re)|cell|bench|platz)(?:[ _-]?name)?$|^units?$/, UNIT_OF_AMOUNT = /^(?:pcs?|pieces?|ea|each|k?g|mg|lbs?|oz|t|m?l|c?m|mm|m[23²³]|st(?:k|ck|ück)?|h|hrs?|hours?|min|days?|%|eur|usd|gbp|box|boxes|pallets?)\.?$/, JOB_NAME = /^(?:job|task|build)(?:[ _-]?name)?$/;
 /** Teams at most, and rows of ten that must name one. */
 const TEAMS = 40, TEAM_ROWS = 0.7;
+const MAKER = /^(?:maker|inputter|preparer)(?:[ _-]?(?:id|name|user))?$/, CHECKER = /^(?:checker|authori[sz]er|approver|reviewer)(?:[ _-]?(?:id|name|user))?$/;
 /** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). Round LM-C143: a "Caseworker ID" is no case, for all its name. */
 const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|(?:case|social)?[ _-]?worker|case[ _-]?(?:manager|handler|officer|owner)|personnel|clinician|nurse|performer)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
 /** Round LM-C328: and by what they do, where no column names them: an interviewer, inspector or technician that is only "1417". The number may stand under the bare word. */
@@ -424,8 +425,9 @@ export const plannedColumnName = (name: string): boolean => {
 /** Round LM-C117: what did happen beside its plan ("Ist-Lieferung" beside "Lieferdatum", "Actual Delivery" beside "Delivery Date"). */
 const ACTUAL_HINT = /^(?!.*(?:start|begin|departure|inizio|debut|anfang)).*(^|[^a-z])(actual|ist|tatsachlich\w*|effective|effettiv[ao]|reell?e?|real)([^a-z]|$)/;
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
+// Round LM-C340: a bank's "MAKER_ID" and "CHECKER_ID", Temenos' "INPUTTER" and "AUTHORISER": who entered a step, and who let it pass.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(volunteer|benevole|ehrenamtliche[rn]?|vrijwilliger|voluntari[oa]|volontari[oa]|sender|usr|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|grader|clerk|cashier|accountant|buyer|planner|updater|deployer|committer|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator(?!y)|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(maker[ _-]?(?:id|name|user|by)|inputter|checker|authori[sz]er|volunteer|benevole|ehrenamtliche[rn]?|vrijwilliger|voluntari[oa]|volontari[oa]|sender|usr|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|grader|clerk|cashier|accountant|buyer|planner|updater|deployer|committer|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator(?!y)|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
 
 /**
  * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
@@ -1056,6 +1058,9 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     if (names.some(name => /patient|visit|encounter|appointment/i.test(name))) guess.resourceColumn ??= notDates().find(column => /(^|[^a-z])provider(?:[ _-]?(?:name|id))?$/i.test(column.name.trim()) && column.distinct > 1)?.name;
     if (!guess.resourceColumn) delete guess.resourceColumn;
   }
+  // Round LM-C340: the step is done by who enters it; the "CHECKER" beside a "MAKER" only lets it pass. A "Maker" alone is whose make a thing is.
+  const maker = guess.resourceColumn !== undefined && !suggested.resourceColumn && CHECKER.test(folded(guess.resourceColumn).trim()) ? names.find(name => MAKER.test(folded(name).trim()) && !Object.values(guess).includes(name)) : undefined;
+  if (maker) guess.resourceColumn = maker;
   const doer = doerBeside(names, rows, guess);
   if (doer) guess.resourceColumn = doer;
   if (ofItsCustomers(names, rows, guess) || namesHomes(names, rows, guess.resourceColumn)) delete guess.resourceColumn;
@@ -1068,9 +1073,11 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
 const SORT_OF = /(^|[^a-z])(?:type|category|class|priority|severity|status|kategorie|klasse|prioritat)([^a-z]|$)/;
 
 /** Round LM-C210: a "user_id", "Login" or "Member", which may be who works on a case or whose case it is; not "user_by" or "assigned_user". */
-const SOME_USER = /^(?:(?:app|web|end|external|distinct|anonymous)[ _-]?)?(?:users?|usr|login|member|person|nutzer|benutzer|usuario|utilisateur|utente|gebruiker)[ _-]?(?:id|name|nr|no|number|key|uuid|e-?mail|code)?$/;
+const SOME_USER = /^(?:(?:app|web|end|external|distinct|anonymous)[ _-]?)?(?:users?(?:[ _-]?pseudo)?|usr|login|member|player|person|nutzer|benutzer|usuario|utilisateur|utente|gebruiker)[ _-]?(?:id|name|nr|no|number|key|uuid|e-?mail|code)?$/;
 /** So many cases tell that, and this share of them has a user of its own. */
 const CUSTOMERS_CASES = 20, CUSTOMERS_OWN = 0.6;
+/** Round LM-C340: who plays a game or uses an app, however many sessions they come back for ("user_pseudo_id", "player_id"). */
+const USES_IT = /pseudo|anonymous|distinct|player/;
 const HOME = /^(?:unit|apartment|apt|flat|suite|room|wohnung|wohneinheit|appartement|logement|apartamento|piso|appartamento)(?:[ _-]?(?:no|nr|number|num|id))?\.?$/;
 /** "2C", "104", "B-12". */
 const DOOR = /^(?:\d{1,5} ?[A-Z]?|[A-Z] ?-?\d{1,4})$/i;
@@ -1089,7 +1096,7 @@ export function ofItsCustomers(names: readonly string[], rows: readonly string[]
   const caseIndex = names.indexOf(caseColumn), index = names.indexOf(resourceColumn), whose = new Map<string, string>();
   if (caseIndex < 0 || index < 0 || !caseLevelDate(rows, caseIndex, index)) return false;
   for (const row of rows) { const id = (row[caseIndex] ?? "").trim(), user = (row[index] ?? "").trim(); if (id && user) whose.set(id, user); }
-  return whose.size >= CUSTOMERS_CASES && rows.length >= 2 * whose.size && new Set(whose.values()).size >= CUSTOMERS_OWN * whose.size;
+  return whose.size >= CUSTOMERS_CASES && rows.length >= 2 * whose.size && (USES_IT.test(folded(resourceColumn)) || new Set(whose.values()).size >= CUSTOMERS_OWN * whose.size);
 }
 
 /** Whether each value of a column stands on one row, or on two of which one starts and the other ends a step. */

@@ -11,6 +11,11 @@ const numberText = (value: number) => value.toLocaleString("en-US", { maximumFra
  */
 export const isYear = (value: number): boolean => Number.isInteger(value) && value >= 1850 && value <= 2100;
 export const areYears = (values: readonly number[]): boolean => values.length > 1 && values.every(isYear);
+/** Round LM-C340: whole numbers that are all days written as one, 20251103. */
+export const areDates = (values: readonly number[]): boolean => values.length > 1 && values.every((value) => {
+  const month = Math.floor(value / 100) % 100, day = value % 100;
+  return isYear(Math.floor(value / 10_000)) && Number.isInteger(value) && month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(Math.floor(value / 10_000), month, 0)).getUTCDate();
+});
 const BEFORE = "before ", LATER = " or later";
 
 const OPEN = /^(under|up to|over|before) /, MORE = " or more", OVER = "over ";

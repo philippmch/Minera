@@ -17,6 +17,7 @@ import "./kinds-time";
 import "./code-words";
 import "./platform-lines";
 import "./row-marks";
+import "./stated-open";
 import "./step-details";
 import "./step-lifecycle";
 import "./xes-case-names";

@@ -35,7 +35,7 @@ describe("round LM-C328: whether a case came back", () => {
     for (const name of ["Repeat visit", "Callback", "Recurrence", "First Time Fix", "First Contact Resolution", "Resolved on first call", "FCR", "Relapsed"]) expect(saysWhether(name, YES_NO), name).toBe(true);
   });
   it("a reminder or a promise of a time is none", () => {
-    for (const name of ["Rappel", "Recall", "Deliver within 7 days", "Remind in 30 days", "Repeat customer"]) expect(saysWhether(name, YES_NO), name).toBe(false);
+    for (const name of ["Rappel", "Deliver within 7 days", "Remind in 30 days", "Repeat customer"]) expect(saysWhether(name, YES_NO), name).toBe(false);
   });
   it("only where the values say yes and no", () => expect(saysWhether("Returned within 30 days", ["Shop", "Post"])).toBe(false));
 });

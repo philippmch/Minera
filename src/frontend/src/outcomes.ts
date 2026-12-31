@@ -40,6 +40,7 @@ import { inChunks, type Slices } from "./slices";
 import { comesTo, firstTwin, lastThere, twinWords } from "./step-twins";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
+import { WENT_WRONG } from "./verdict-words";
 
 export interface OutcomeStandOut {
   key: string;
@@ -336,7 +337,9 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errorsAmong(looked)) || goesWithLimit(column, row, step, share)) continue;
       // How far beyond chance it is; what cases end with, and what they do more often, is told first.
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
-      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (2 * column.allHeld[step] <= column.all ? ends.has(asked[step]) ? RARER : RARER_STEP : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
+      // Round LM-C340: that an app's new version crashes at the checkout, and the one before it never did, is not how the process is laid out: "79% of the cases with version
+      // “5.1.3” that come to “begin_checkout” go on to “add_payment_info”, 10% of the others" stood in its place.
+      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (2 * column.allHeld[step] <= column.all ? ends.has(asked[step]) ? RARER : RARER_STEP : 1) * ((Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS) && !(share > beside && share < ALWAYS && WENT_WRONG.test(names[asked[step]])) ? 0.5 : 1) });
     }
     // Round LM-C289: "69% of the cases with Hazardous “Y” go through “Loaded” and “Unloaded”, 98% of the others" was that 29% of them are refused: of the many with "N" that they are loaded weighs
     // most, and it is told of the few with "Y" in the end (byTheYes). So these are asked in the first place, where something comes of them that (nearly) never does of the others.

@@ -11,7 +11,7 @@ import { amountText } from "./amount-text";
 export { amountCell, amountShare, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
 import { personNamed } from "./csv-column-guess";
-import { areYears } from "./number-bands";
+import { areDates, areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt, leanLog } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -447,6 +447,8 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     if (kind === 0 && whole && /(?:^|[^a-z])(?:by|to)$/i.test(key.trim()) && personNamed(key)) continue;
     // Round LM-C183: nor do the years lifts were built in add up to anything.
     if (kind === 0 && whole && areYears([...values])) continue;
+    // Round LM-C340: nor days written as one number ("event_date" 20251103).
+    if (whole && areDates([...values])) continue;
     // Round LM-C310: nor the weights of a survey, by which each person asked counts for more or less than one: they come to as many as were asked.
     if (kind === 1 && !whole && /^(?:weights?|gewicht|poids|peso)$/u.test(own[own.length - 1] ?? "")) {
       let sum = 0, weighed = 0;

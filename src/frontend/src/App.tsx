@@ -179,6 +179,7 @@ import { KeepWholeCases } from "./components/KeepWholeCases";
 import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./system-work";
 import { stillOpenIn } from "./overdue-rows";
 import { showStillOpen } from "./still-open";
+import { statedOpenInXes } from "./stated-open";
 import { watchedIn } from "./watched-until";
 import { carryEndMarks, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
@@ -1176,7 +1177,9 @@ export default function App() {
         const columns = restored ? null : header ? csvHeaderNames(header, usedDelimiter ?? ",") : analysis ? attributeNames(analysis) : null;
         // Round LM-C299: before anything is worked out from its cases, which of them have steps in the file that nobody has done yet.
         const untimed = analysis?.trace_summary?.untimed_rows, spanNow = analysis ? logSpan(analysis) : null, clockNow = analysis ? dataClock(analysis) : undefined;
-        const stillOpen = untimed && !untimed.events && untimed.missing > 0 && spanNow && clockNow ? await stillOpenIn(file, options.delimiter ?? ",", options, clockNow, spanNow[1]) : spanNow ? await watchedIn(file, options.delimiter ?? ",", options, spanNow[1]) : null;
+        const stillOpen = untimed && !untimed.events && untimed.missing > 0 && spanNow && clockNow ? await stillOpenIn(file, options.delimiter ?? ",", options, clockNow, spanNow[1]) : !spanNow ? null : /\.xes(\.gz)?$/i.test(file.name)
+          ? await statedOpenInXes(file, [...analysis?.case_attributes ?? [], ...analysis?.event_attributes ?? []].map(({ key }) => key), xesActivityAttribute ?? "concept:name", spanNow[1])
+          : await watchedIn(file, options.delimiter ?? ",", options, spanNow[1]);
         if (!accepts()) return;
         const chosen = chosenColumns(miningOptions, joinedFileChoice(picked));
         rememberUnnamedZone(descriptor.source_id, noZone);

@@ -36,6 +36,7 @@ import type { AttributeValueRow, DurationStandOut, StepStandOut, WaitStandOut } 
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { ownStandOutSentence, timeLost, withoutOwnLonger, type OwnStandOut } from "./own-standouts";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
+import { ownCheckCases, ownCheckSentence, type OwnChecks } from "./own-checks";
 import { againIds, casesAt, casesOfGroup, casesOfStep, casesWithIds, casesWithValue, type FoundCases } from "./finding-cases";
 import { longerWaitText } from "./times-spared";
 import { growingCasesWords, growingSentence, type GrowingWait } from "./growing-waits";
@@ -74,7 +75,7 @@ import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { FarCounts } from "./how-far";
-import { casesLast, leaversNote, likelyEnd, measuresAnswers, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
+import { casesLast, endsReached, leaversNote, likelyEnd, measuresAnswers, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import { isWaitingStep, stepShareHeader } from "./waiting-steps";
 import { largerJobsSentence, longestWaitedSentence, slowHandsParts, slowHandsSentences, workedSentence, type ResourceWaits, type SlowHands } from "./resource-waits";
@@ -229,6 +230,8 @@ export interface ReportFindings {
   ownerEnds?: ReadonlyMap<string, OwnerEnds> | null;
   /** Round LM-C156: the cases in which somebody approved what they had done themselves, and where that is most of them. */
   ownApprovals?: { result: RuleResult; often: OftenBroken | null } | null;
+  /** Round LM-C340: the steps passed by the one who did them (own-checks.ts). */
+  ownChecks?: OwnChecks | null;
   /** Round LM-C300: whose cases are left lying longer than hardly any others are (long-tails.ts). */
   longTails?: readonly LongTail[];
   /** Round LM-C301: what comes of readings that went over a limit on the way (readings.ts). */
@@ -742,6 +745,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Unless whose cases do so is told already (turned-orders.ts).
   if (f.early && !(turned && activityNames[turned.step] === f.early.result.rule.b && activityNames[turned.before!] === f.early.result.rule.a)) { tell({ view: "rules", kind: "held" }, earlySentence(f.early, f.early.often)); of(casesAt(f.early.result.broken, brokenWords(f.early.result.rule), total)); }
   if (f.ownApprovals) { tell({ view: "rules", kind: "held" }, ownApprovalSentence(f.ownApprovals.result, f.ownApprovals.often)); of(casesAt(f.ownApprovals.result.broken, brokenWords(f.ownApprovals.result.rule), total)); }
+  if (f.ownChecks) { tell({ view: "resources", kind: "held" }, ownCheckSentence(f.ownChecks, activityNames)); of(casesAt(f.ownChecks.cases, ownCheckCases(f.ownChecks), total)); }
   tellNews(news.filter(({ first }) => !first));
   if (stand) tell({ view: "timing", kind: "wait", part: "Where the unfinished cases are" }, stand);
   const top = stand ? undefined : data.variants[0];
@@ -1142,9 +1146,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (running && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${seen ? running === 1 ? "is" : "are" : running === 1 ? "was" : "were"} ${seen ? "not over when the file last shows them" : "probably still running when the log ends"}, so ${running === 1 ? "its duration reads" : "their durations read"} short${over ? ": those that are over typically took " : "."}`, ...(over ? [{ b: over }, "."] : [])]);
   if (!along && mostStop(f.endings?.stopped)) {
     // Round LM-C87: where most cases leave off, how many get to the end is the finding.
-    const { finished, total, usual, steps } = f.endings!.stopped!;
-    tell(null, [{ b: finished && usual.length ? `${finished.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(finished, total)}) end with ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
-      `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
+    const { total, steps } = f.endings!.stopped!, { got, there, failed, wrong } = endsReached(f.endings!.stopped!), named = (names: readonly string[]) => names.slice(0, 3).map((name) => `“${name}”`).join(", ");
+    tell(null, [{ b: got && there.length ? `${got.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(got, total)}) end with ${named(there)}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
+      `${failed ? `, ${count(failed)} with ${named(wrong)}` : ""}; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
   } else if (stopped && !along) { const over = likelyEnd(f.endings!.stopped!); tell(null, over ? [{ b: `${counted(over.cases, "case")} (${shareText(over.cases, f.endings!.stopped!.total)})` }, ` end with “${over.name}”, though most cases go on from there${stopped > over.cases ? `; ${counted(stopped - over.cases, "other")} stop${stopped - over.cases === 1 ? "s" : ""} early too` : ""}.`] : [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]); }
   // Round LM-C211: the rating comes once the order is delivered, whenever the customer finds the time.
   if (asked) tell(null, [`Cases are finished with ${quoted(asked.done, "or")}: ${quoted(asked.asked, "and")} ${asked.asked.length === 1 ? "is" : "are"} up to the customer, and ${asked.asked.length === 1 ? "comes" : "come"} after that in `, { b: shareText(asked.cases, asked.total) }, ` of them.${measuresAnswers(asked) ? ` Up to there a case typically takes ${duration(asked.doneMedian!)}, with the wait for an answer ${duration(asked.median!)}.` : ""}`]);

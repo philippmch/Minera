@@ -42,6 +42,7 @@ import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { longTailSlices } from "./long-tails";
 import { readingSlices } from "./readings";
+import { ownCheckSlices } from "./own-checks";
 import { earlySlices, ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
@@ -398,6 +399,8 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   // Round LM-C156: who approved their own work, unless that is a rule already.
   const own = yield* ownApprovalSlices(traces, cases.table, cases.running, endings.open?.start?.ids);
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
+  // Round LM-C340: and whose steps were passed by themselves, where who let each pass stands beside who did it.
+  const ownChecks = yield* ownCheckSlices(traces);
   // Round LM-C300: what was paid or begun before it was approved, unless that is a rule already.
   const ahead = yield* earlySlices(traces, cases.table, cases.running, endings.open?.start?.ids);
   const early = ahead && !(request.rules ?? []).some(({ kind, a, b }) => kind === "before" && b === ahead.result.rule.b && a === ahead.result.rule.a) ? { ...ahead, often: brokenMostOften(ahead.result, traces, cases.table) } : null;
@@ -407,7 +410,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const longTails = noProcess(traces) ? [] : yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null);
   const readings = noProcess(traces) ? [] : yield* readingSlices(traces, cases, breakdowns);
   const found = {
-    rules, ownApprovals, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, ownChecks, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };

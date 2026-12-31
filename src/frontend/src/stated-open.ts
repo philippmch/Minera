@@ -10,10 +10,14 @@ import { csvHeaderNames, csvRecords, type CsvRoleColumns } from "./app-logic";
 import { CellRows } from "./csv-cells";
 import { forEachPieceOf } from "./csv-date-time";
 import type { StillOpen } from "./still-open";
+import { tableJob } from "./table-jobs";
 import { DONE_WITH, isGivenUp, isRefusal, isVerdict, STILL_OPEN } from "./verdict-words";
+import { element, EVENT, valueOf } from "./xes-text";
+import { tracesRead } from "./xes-traces";
 
 /** How a case stands: "Status", "STATUS_CURRENT", "Ticket status", "Case State"; not of a step or of something else ("Payment status", "Marital status"). */
 const HOW_IT_STANDS = /^(?:(?:current|overall|latest|final|case|ticket|request|permit|application|claim|order|incident|issue|record|project|job|work ?order|file|aktueller?|vorgangs?|fall|antrags?|auftrags?|bearbeitungs)[ -]?)*(?:status|state|zustand|statut|estado|stato|stan)(?: (?:current|now|today|aktuell|actual|actuel|name|desc|description))?$/iu;
+const namesHowItStands = (name: string) => HOW_IT_STANDS.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
 /** That somebody is at it, or it waits for somebody, beside "Open", "Pending" and "In progress" (STILL_OPEN). */
 const AT_IT = /^(?:(?:in|under|pending|awaiting|waiting(?: for| on)?) \p{L}+(?: \p{L}+){0,2}|(?:on|auf) hold|active|laufend|aktiv|wartend|wartet auf .+|in (?:prüfung|klärung|arbeit)|en (?:revisión|trámite|instruction|attente(?: .+)?)|in (?:lavorazione|attesa)|wacht op .+)$/iu;
 /** In words like those, that it is over all the same: "in effect", "in service", "in force". */
@@ -35,7 +39,7 @@ export async function statedOpenIn(file: File, delimiter: string, { caseColumn, 
   const [id, step] = [caseColumn, activityColumn].map((name) => names.indexOf(name ?? ""));
   if (id < 0 || step < 0) return null;
   for (const [at, name] of names.entries()) {
-    if ([caseColumn, activityColumn, timestampColumn, resourceColumn].includes(name) || !HOW_IT_STANDS.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2"))) || !steadyIn(sample, id, at)) continue;
+    if ([caseColumn, activityColumn, timestampColumn, resourceColumn].includes(name) || !namesHowItStands(name) || !steadyIn(sample, id, at)) continue;
     const found = await openBy(file, delimiter, [id, step, at], end);
     if (found) return { ...found, stated: name };
   }
@@ -50,8 +54,9 @@ function steadyIn(rows: readonly (readonly string[])[], id: number, at: number):
   return same > 0 && other <= (1 - STEADY) * (same + other);
 }
 
+interface Standing { status: string; steps: Set<string> }
 async function openBy(file: File, delimiter: string, places: readonly [id: number, step: number, status: number], end: number): Promise<StillOpen | null> {
-  const asked = [...new Set(places)].sort((a, b) => a - b), cells = places.map((place) => asked.indexOf(place)), cases = new Map<string, { status: string; steps: Set<string> }>(), values = new Set<string>();
+  const asked = [...new Set(places)].sort((a, b) => a - b), cells = places.map((place) => asked.indexOf(place)), cases = new Map<string, Standing>(), values = new Set<string>();
   let changing = 0;
   await forEachPieceOf(file, (text) => {
     const rows = new CellRows(text, delimiter, asked);
@@ -64,6 +69,10 @@ async function openBy(file: File, delimiter: string, places: readonly [id: numbe
     }
     return values.size <= MOST;
   });
+  return openOf(cases, values, changing, end);
+}
+
+function openOf(cases: ReadonlyMap<string, Standing>, values: ReadonlySet<string>, changing: number, end: number): StillOpen | null {
   if (values.size > MOST || changing > (1 - STEADY) * cases.size) return null;
   const isOpen = new Set([...values].filter(saysItIsOpen)), all = [...cases], open = all.filter(([, { status }]) => isOpen.has(status)), over = all.filter(([, { status }]) => saysItIsOver(status));
   if (open.length < FEWEST || over.length < FEWEST) return null;
@@ -71,4 +80,38 @@ async function openBy(file: File, delimiter: string, places: readonly [id: numbe
   const share = (of: typeof all, step: string) => of.filter(([, { steps }]) => steps.has(step)).length / of.length;
   const steps = new Set(over.flatMap(([, { steps }]) => [...steps])), told = [...steps].some((step) => share(over, step) >= 0.5 && share(open, step) <= AT_THE_END);
   return told ? { ids: open.map(([id]) => id), until: open.map(() => null), end } : null;
+}
+
+/** Round LM-C340: the traces of a part of an XES log, how each stands by the attributes asked for, on the trace or on its events. */
+interface TraceStanding { id: string; steps: string[]; statuses: { status: string; changes: boolean }[] }
+const standingJob = tableJob<{ step: string; statuses: readonly string[] }, TraceStanding[]>("how traces stand", ({ step, statuses }) => {
+  const name = element("concept:name"), what = element(step), asked = statuses.map(element);
+  return (piece) => (piece.match(/<trace\b[^>]*>[\s\S]*?<\/trace>/g) ?? []).map((trace) => {
+    const events = trace.match(EVENT) ?? [], first = trace.search(/<event\b/), own = first < 0 ? trace : trace.slice(0, first);
+    return {
+      id: valueOf(own, name).trim(), steps: [...new Set(events.map((event) => valueOf(event, what).trim()))],
+      statuses: asked.map((key) => {
+        if (key.test(own)) return { status: valueOf(own, key).trim(), changes: false };
+        const values = events.map((event) => valueOf(event, key).trim());
+        return { status: values[0] ?? "", changes: values.some((value) => value !== values[0]) };
+      }),
+    };
+  });
+});
+
+/**
+ * Round LM-C340: the same of an XES log. A list of permits saved as XES and opened again no longer said that 58 of them are open: "13 cases stop early" stood
+ * in its place, as a table alone was looked at. `attributes`: the names of what the log's cases and events carry.
+ */
+export async function statedOpenInXes(file: File, attributes: readonly string[], step: string, end: number): Promise<StillOpen | null> {
+  const statuses = [...new Set(attributes)].filter((name) => name !== step && namesHowItStands(name));
+  if (!statuses.length || file.size > MOST_BYTES) return null;
+  // The log is open already: where it cannot be read once more, nothing is said of how its cases stand.
+  const traces = (await tracesRead(file, standingJob, { step, statuses }).catch(() => [])).flat().filter(({ id }) => id);
+  for (const [at, name] of statuses.entries()) {
+    const cases = new Map(traces.map(({ id, steps, statuses: own }) => [id, { status: own[at].status, steps: new Set(steps) }]));
+    const found = openOf(cases, new Set([...cases.values()].map(({ status }) => status)), traces.filter(({ statuses: own }) => own[at].changes).length, end);
+    if (found) return { ...found, stated: name };
+  }
+  return null;
 }

@@ -53,6 +53,7 @@ import { turnedDownSlices } from "./turned-down";
 import { durationStats } from "./working-hours";
 import { STOPPED } from "./case-target";
 import { stillUsualSlices, usualWait } from "./usual-waits";
+import { WENT_WRONG } from "./verdict-words";
 import type { SheetTable } from "./sheet-export";
 import { leaversIn, summarizeDurations, type CaseDuration, type DurationBucket, type DurationSummary } from "./timing-overview";
 
@@ -118,8 +119,15 @@ export interface StoppedCases {
   /** The cases with a readable time, and those ending with a usual end step. */
   total: number;
   finished: number;
+  /** Round LM-C340: of these the cases that ended with a step at which something went wrong ("app_exception"), where others got to another end. */
+  failed?: number;
   /** Round LM-C164: the steps cases usually take one after the other, where cases leave off all along them (see `dropOffs`). */
   along?: DropOff[];
+}
+
+/** Round LM-C340: "474 of 1,500 cases end with “purchase” or “app_exception”" counted the visits a crash ended among those that bought: the cases that got to an end, and those that something ended. */
+export function endsReached({ usual, finished, failed = 0 }: Pick<StoppedCases, "usual" | "finished" | "failed">): { got: number; there: string[]; failed: number; wrong: string[] } {
+  return failed ? { got: finished - failed, there: usual.filter((name) => !WENT_WRONG.test(name)), failed, wrong: usual.filter((name) => WENT_WRONG.test(name)) } : { got: finished, there: usual, failed, wrong: [] };
 }
 
 /** Round LM-C193: of the cases that stop early the part at one step, and of those that come to it the part that ends there, for the step to be a likely end. */
@@ -410,7 +418,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   yield;
   const length = measure ?? calendarSeconds;
   // Round OP: "end with “/product/17017” or 36,117 other steps" says nothing: so many ends are names or addresses, not ends.
-  const stopped = early.length && lastOnes.reduce((sum, one) => sum + one, 0) <= MOST_ENDS ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases, unended, over) : null;
+  const stopped = early.length && lastOnes.reduce((sum, one) => sum + one, 0) <= MOST_ENDS ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), activities, lasts, lastOnes, length, farCases, unended, over) : null;
   yield;
   if (stopped) { const along = dropOffs(traces, activities, early, lasts, lastOnes, withStep, unended); if (along) stopped.along = along; }
   yield;
@@ -463,13 +471,13 @@ function* stillAtSlices(traces: readonly Trace[], activities: readonly string[],
   return yield* begunLastSlices(traces, activities.length, end);
 }
 
-function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], lasts: Array<[number, number]>, ends: Uint8Array,
+function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], names: readonly string[], lasts: Array<[number, number]>, ends: Uint8Array,
   length: (from: number, to: number) => number, farCases: ReadonlySet<string>, unended: Uint8Array | null, over: Uint8Array | null): StoppedCases | null {
   const marked = new Uint8Array(traces.length);
   for (const c of early) marked[c] = 1;
   const ids: string[] = [], stopped: number[] = [], finished: number[] = [], others: number[] = [];
-  let total = 0;
-  const source = logStartSource(traces);
+  let total = 0, failed = 0;
+  const source = logStartSource(traces), wrong = names.map((name, step) => ends[step] === 1 && WENT_WRONG.test(name));
   for (let c = 0; c < traces.length; c++) {
     if (marked[c]) ids.push(traces[c].case_id);
     const bounds = caseSpan(traces[c], source);
@@ -480,12 +488,12 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
     if (marked[c]) { stopped.push(duration); continue; }
     others.push(duration);
     const step = lasts[c][0];
-    if (step >= 0 && step < ends.length && (ends[step] || over?.[c]) && !unended?.[c]) finished.push(duration);
+    if (step >= 0 && step < ends.length && (ends[step] || over?.[c]) && !unended?.[c]) { finished.push(duration); if (wrong[step]) failed++; }
   }
   const finishedCount = finished.length;
   // Round LM-C94: where next to no case gets to an end (visits to a site, a machine's alarms), there is none to stop short of.
   if (2 * ids.length > total && finishedCount < 0.01 * total) return null;
-  return { ids, steps, usual, median: median(stopped), finishedMedian: median(finished), othersMedian: median(others), allMedian: median([...stopped, ...others]), total, finished: finishedCount };
+  return { ids, steps, usual, median: median(stopped), finishedMedian: median(finished), othersMedian: median(others), allMedian: median([...stopped, ...others]), total, finished: finishedCount, ...(failed && failed < finishedCount ? { failed } : {}) };
 }
 
 /**
