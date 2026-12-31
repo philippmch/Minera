@@ -11,6 +11,8 @@ export interface TimeSaid {
   side: "within" | "after" | null;
   /** Nothing else is said that tells of a step: "5 Tage", "nach 24 h". */
   only: boolean;
+  /** Round RO: "the same day": before the day is over, however many hours that is. */
+  same?: true;
 }
 
 const COUNTS: Record<string, number> = { one: 1, a: 1, an: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fourteen: 14, ein: 1, eine: 1, einem: 1, einer: 1, eines: 1, zwei: 2, drei: 3, vier: 4, "fünf": 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, "zwölf": 12, vierzehn: 14, un: 1, une: 1, deux: 2, trois: 3, dos: 2, tres: 3 };
@@ -47,6 +49,8 @@ function isoTime(text: string): TimeSaid | null {
   return days ? said(weeks * 7 + days, "day") : said(weeks, "week");
 }
 
+/** Round RO: "we send it the same day", "noch am selben Tag". */
+const SAME_DAY = /(?<!\p{L})(?:(?:on |by the end of )?the |(?:noch )?am )?(?:same|selben|gleichen)[\s-]+(?:(?:working|business|calendar)[\s-]+|arbeits|werk)?(?:day|tage?)(?!\p{L})/iu;
 /** The length of time a text names; null where it names none, or only how often or about how long. */
 export function timeSaid(text: string): TimeSaid | null {
   const iso = isoTime(text);
@@ -55,7 +59,36 @@ export function timeSaid(text: string): TimeSaid | null {
   const found = [...text.matchAll(LENGTH)], often = (at: number) => at >= 0 && NO_LIMIT_BEHIND.test(text.slice(found[at].index + found[at][0].length));
   // The day of "24 hours a day" is none either.
   const all = found.filter((_, at) => !often(at - 1)).map((one) => lengthAt(text, one)).filter((said) => said !== null);
-  return all.find(({ side }) => side !== null) ?? all[0] ?? null;
+  const said = all.find(({ side }) => side !== null) ?? all[0] ?? null;
+  return said ?? (SAME_DAY.test(text) ? { amount: 1, unit: "day", working: false, side: "within", only: !/\p{L}/u.test(text.replace(SAME_DAY, " ").replace(FILLING, " ")), same: true } : null);
+}
+
+/** Round RO: "within 10 days of the repair", "spätestens 10 Tage nach Antragseingang": a time and what it is counted from. */
+export function timeFrom(text: string): { time: TimeSaid; from: string } | null {
+  const own = /^(.*\d.*?|.*?\p{L}+\s+(?:\p{L}+\s+)?)\s+(?:of|after|from|since|following|nach|ab|seit|von|après|después de)\s+(?:(?:the|der|dem|den|die|das|la|le)\s+)?(\p{L}[^,;:()]{1,50})$/iu.exec(text.trim()), time = own && timeSaid(own[1]);
+  return time?.only && !time.same && timeSaid(own![2]) === null ? { time, from: own![2].trim() } : null;
+}
+const VALUE = /^([^:]{1,40}?)\s*[:=]\s*(\S.*)$/u;
+/** Round RO: "P1: within 4 hours": a time for the cases with one value only. */
+export function timeOfValue(text: string): { value: string; time: TimeSaid } | null {
+  const own = VALUE.exec(text.trim()), time = own && timeSaid(own[2]);
+  return time?.only && /[\p{L}\d]/u.test(own![1].replace(FILLING, " ")) && timeSaid(own![1]) === null ? { value: own![1].trim(), time } : null;
+}
+/** Round RO: times for a value each, "P1 within 4 hours, P2 within 1 day", "Send report (urgent: 24 h, normal: 5 days)"; `head`: what stands before them. */
+export function sayTimes(text: string): { head: string; values: string[]; each: string[] } | null {
+  const bracket = /^(.*\S)\s*\(([^()]*)\)\s*\.?$/u.exec(text), parts = (bracket ? bracket[2] : text).split(/\s*[,;]\s*(?:and\s+|und\s+)?|\s+(?:and|und)\s+/iu).filter(Boolean);
+  if (parts.length < 2) return null;
+  const read = parts.map((part) => { const own = /^(.{1,80}?)\s*(?:[:=–—-]\s*|\s)((?:(?:within|in|max\.?|after|under|up to|innerhalb(?: von)?|binnen|unter|bis zu|nach)\s+|[<≤]=?\s*)?\d(?!.*(?:immediately|at once|sofort)$).*|immediately|at once|sofort)$/iu.exec(part.trim()); return own && { value: own[1].replace(/[\s:–—-]+$/u, ""), time: /\d/.test(own[2]) ? timeSaid(own[2]) : null, said: own[2].trim() }; });
+  if (read.some((one) => !one || /\d/.test(one.said) && !one.time?.only) || read.filter((one) => one!.time).length < 2) return null;
+  const all = read.map((one) => one!), many = all[1].value.split(/\s+/).length;
+  let head = bracket?.[1] ?? "";
+  if (!bracket) {
+    const apart = /^(.*\S)\s*(?::|\s[–—-])\s+(.+)$/u.exec(all[0].value), words = all[0].value.split(/\s+/);
+    if (apart) { head = apart[1]; all[0].value = apart[2]; } else if (words.length > many) { head = words.slice(0, -many).join(" "); all[0].value = words.slice(-many).join(" "); }
+  }
+  const values = all.map(({ value }) => value);
+  if (new Set(values).size < values.length || values.some((value) => value.split(/\s+/).length > 4 || !value)) return null;
+  return { head: head.trim(), values, each: all.flatMap(({ value, time, said }) => time ? [`${value}: ${time.side === null ? "max. " : ""}${said}`] : []) };
 }
 
 function lengthAt(text: string, found: RegExpExecArray): TimeSaid | null {
@@ -70,4 +103,4 @@ function lengthAt(text: string, found: RegExpExecArray): TimeSaid | null {
 
 const shown = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** "2 working days", "48 hours". */
-export const saidWords = ({ amount, unit, working }: Pick<TimeSaid, "amount" | "unit" | "working">): string => `${shown(amount)} ${working ? "working " : ""}${unit}${amount === 1 ? "" : "s"}`;
+export const saidWords = ({ amount, unit, working, same }: Pick<TimeSaid, "amount" | "unit" | "working" | "same">): string => same ? "the same day" : `${shown(amount)} ${working ? "working " : ""}${unit}${amount === 1 ? "" : "s"}`;

@@ -17,7 +17,7 @@ import type { Alignments, MineraExport } from "./types";
 
 /** What the check of a path found: does what the model says; does something else; only stops early, which a case still running may not; begun before the log. */
 type Fit = "through" | "differs" | "stops" | "begun";
-interface Checked { /** The names it was checked with. */ key: string; alignments: Alignments; activities: MineraExport["activities"]; uncounted: ReadonlySet<string>; paths: { steps: readonly string[]; fit: Fit }[] | null; }
+interface Checked { /** The names it was checked with. */ key: string; alignments: Alignments; activities: MineraExport["activities"]; uncounted: ReadonlySet<string>; over: ReadonlySet<string> | undefined; paths: { steps: readonly string[]; fit: Fit }[] | null; }
 
 /** The checks made while the page is open, by model, the latest first: a path is judged the same in whichever log it stands. */
 const checks = new Map<string, Checked[]>();
@@ -44,7 +44,7 @@ export function keepModelCheck(own: OwnModel, alignments: Alignments, activities
   const model = modelKey(own), key = namesKey(own), all = checks.get(model) ?? [], same = all.find((one) => one.alignments === alignments);
   if (same && same.key === key && same.uncounted.size === own.uncounted.size && [...own.uncounted].every((name) => same.uncounted.has(name))) return;
   checks.delete(model);
-  checks.set(model, [{ key, alignments, activities, uncounted: own.uncounted, paths: null }, ...all.filter((one) => one !== same)].slice(0, CHECKS));
+  checks.set(model, [{ key, alignments, activities, uncounted: own.uncounted, over: own.over, paths: null }, ...all.filter((one) => one !== same)].slice(0, CHECKS));
   while (checks.size > MODELS) checks.delete(checks.keys().next().value!);
   tell();
 }
@@ -54,7 +54,7 @@ export function forgetModelChecks(): void { checks.clear(); left = null; tell();
 const fitOf = (differs: readonly PathDifference[]): Fit => differs.every(({ kind }) => kind === "begin") ? "begun" : differs.every(({ kind }) => kind === "stop" || kind === "begin") ? "stops" : "differs";
 function pathsOf(one: Checked): NonNullable<Checked["paths"]> {
   if (one.paths) return one.paths;
-  const { alignments, activities, uncounted } = one, keyOf = (steps: readonly string[]) => steps.join("\u0000"), others = new Map(modelCheck(alignments, activities, uncounted).paths.map(({ steps, differs }) => [keyOf(steps), fitOf(differs)]));
+  const { alignments, activities, uncounted, over } = one, keyOf = (steps: readonly string[]) => steps.join("\u0000"), others = new Map(modelCheck(alignments, activities, uncounted, undefined, over).paths.map(({ steps, differs }) => [keyOf(steps), fitOf(differs)]));
   return one.paths = alignments.variants.map(({ activity_names, activities: steps }) => { const names = activity_names ?? steps.map((id) => id === null ? "?" : activities[id]?.name ?? "?"); return { steps: names, fit: others.get(keyOf(names)) ?? "through" }; });
 }
 

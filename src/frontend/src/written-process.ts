@@ -10,8 +10,10 @@ import { numbersSaid, saysNo, saysYes } from "./choice-words";
 import { decodedMarkup } from "./markup-sheets";
 import { xmlEscape } from "./sheet-export";
 import { matchedSteps, guessedSteps } from "./model-steps";
+import { ANY_TIME_LINE } from "./any-time";
+import { asideWords, toldLines, type ReadLine } from "./said-steps";
 import { readStored } from "./storage";
-import { timeSaid } from "./time-said";
+import { timeFrom, timeOfValue, timeSaid } from "./time-said";
 
 /** A step, a question with its ways, things done side by side, the way back to a step, or the end of the process. */
 type Item =
@@ -31,6 +33,11 @@ export interface WrittenProcess {
   bpmn: string | null;
   /** What could not be read as meant, with its line. */
   problems: string[];
+  /** Round RO: what stands there and is not checked, and the lines that were not read word for word. */
+  aside: string[];
+  read: ReadLine[];
+  /** The text with these lines in their plain form. */
+  plain: string;
 }
 
 const ARROW = /\s*(?:-+>|=+>|→|➔|➜|⇒|⟶|➡️?)\s*/u;
@@ -43,7 +50,7 @@ const ALL = /^(?:(?:do (?:both|all|these) )?(?:in any order|in parallel|side by 
 const ONE = /^(?:one of(?: these| the following| them)?|either(?: of these)?|any one of(?: these)?|entweder|eine?[rns]? (?:von|davon|der folgenden)(?: diesen)?|l['’]un des|uno de(?: estos)?|uno dei)\s*(?::|$)\s*/iu;
 const OPTIONAL_WORDS = String.raw`optional(?:ly)?|if (?:needed|necessary|required|applicable|asked|wanted)|(?:where|when|as) (?:needed|necessary|required|applicable)|may be (?:left out|skipped)|not always|sometimes|falls (?:nötig|erforderlich|gewünscht|notwendig)|wenn (?:nötig|erforderlich|gewünscht)|bei bedarf|ggf\.?|gegebenenfalls|evtl\.?|eventuell|kann entfallen|facultatif|si (?:nécessaire|besoin|necesario)|opcional|se necessario|facoltativo|optioneel|indien nodig`;
 const OPTIONAL = new RegExp(`^(?:${OPTIONAL_WORDS})$`, "iu"), OPTIONAL_FIRST = new RegExp(`^(?:${OPTIONAL_WORDS})\\s*[:,]?\\s+(?=\\S)`, "iu"), OPTIONAL_LAST = new RegExp(`\\s*[,–—-]?\\s+(?:${OPTIONAL_WORDS})$`, "iu");
-const REPEATS = /^(?:repeat(?:s|ed(?:ly)?)?|may repeat|can (?:be )?repeat(?:ed)?|several times|once or more|more than once|as often as needed|mehrmals|mehrfach|wiederholt|kann sich wiederholen|beliebig oft|plusieurs fois|varias veces|più volte)$/iu;
+const REPEATS = /^(?:repeat(?:s|ed(?:ly)?)?|may repeat|can (?:be )?repeat(?:ed)?|several times|once or more|more than once|as often as needed|mehrmals|mehrfach|wiederholt|kann sich wiederholen|beliebig oft|plusieurs fois|varias veces|più volte|(?:up to |bis zu )?\d+(?:\s*(?:-|–|to|bis)\s*\d+)?\s*(?:times|x|mal))$/iu;
 const BACK = /^(?:then\s+)?(?:(?:go(?:es)?\s+|start again\s+|continue\s+)?back\s+to|return\s+to|go\s+to|again\s+from|repeat\s+from|(?:gehe?\s+)?(?:zurück|weiter)\s+(?:zu[mr]?|bei|mit|nach)|wieder\s+(?:ab|zu[mr]?|bei)|nochmals?\s+ab|retour\s+à|volver\s+a|torna(?:re)?\s+a|terug\s+naar)\s+(?:step\s+|schritt\s+)?["“„]?(.+?)["”“]?$/iu;
 const END = /^(?:the |das |la )?(?:(?:process |prozess |case )?(?:end|ends|ende|endet|stop|stops|stopp|done|finish(?:ed)?|fertig|fin|fine|einde|cancel|over|closed?))\.?$/iu;
 const STRAIGHT = /^(?:go on|goes on|continue[sd]?|carry on|next step|nothing|skip|weiter(?:machen)?|nichts|überspringen|rien|continuer|nada|seguir)\.?$/iu;
@@ -56,8 +63,8 @@ const question = (text: string) => { const own = plain(text).replace(/\s*[?？:]
 const asYes = (name: string) => saysYes(name) || /^(?:if (?:so|yes)|wenn ja|falls ja|then|dann|si oui)$/iu.test(name), asNo = (name: string) => saysNo(name) || ELSE.test(name) && name.replace(ELSE, "").trim() === "" || /^(?:if no|wenn nein|falls nein|si non)$/iu.test(name);
 
 /** Rows copied out of a table: which column says what is done, who does it, by when, and in which case. */
-const COLUMNS: [keyof Row, RegExp][] = [["step", /^(?:(?:process |prozess)?(?:step|steps|schritt|schritte|activity|activities|task|tasks|action|what|tätigkeit|taetigkeit|aktivität|aufgabe|arbeitsschritt|vorgang|was|étape|activité|tâche|actividad|tarea|paso|attività|activiteit|stap)(?: name| description)?|prozessschritt)$/iu], ["who", /^(?:who|responsible|responsibility|owner|role|department|team|lane|performed by|done by|actor|wer|verantwortlich\p{L}*|zuständig\p{L}*|abteilung|rolle|bereich|stelle|durchführung|qui|responsable|rôle|quién|rol|ruolo|responsabile|wie|afdeling)$/iu], ["time", /^(?:deadline|time|time limit|due|sla|target|target time|by when|within|lead time|frist|fristen|zeit|bis wann|zieldauer|zeitvorgabe|vorgabe|délai|plazo|termine|termijn)$/iu], ["when", /^(?:condition|when|if|only if|case|bedingung|wann|wenn|nur wenn|condición|condizione|voorwaarde)$/iu]];
-interface Row { step: string; who: string; time: string; when: string; }
+const COLUMNS: [keyof Row, RegExp][] = [["step", /^(?:(?:process |prozess)?(?:step|steps|schritt|schritte|activity|activities|task|tasks|action|what|tätigkeit|taetigkeit|aktivität|aufgabe|arbeitsschritt|vorgang|was|étape|activité|tâche|actividad|tarea|paso|attività|activiteit|stap)(?: name| description)?|prozessschritt)$/iu], ["who", /^(?:who|responsible|responsibility|owner|role|department|team|lane|performed by|done by|actor|wer|verantwortlich\p{L}*|zuständig\p{L}*|abteilung|rolle|bereich|stelle|durchführung|qui|responsable|rôle|quién|rol|ruolo|responsabile|wie|afdeling)$/iu], ["time", /^(?:deadline|time|time limit|due|sla|target|target time|by when|within|lead time|frist|fristen|zeit|bis wann|zieldauer|zeitvorgabe|vorgabe|délai|plazo|termine|termijn)$/iu], ["when", /^(?:condition|when|if|only if|case|bedingung|wann|wenn|nur wenn|condición|condizione|voorwaarde)$/iu], ["remark", /^(?:remarks?|comments?|notes?|details|bemerkung(?:en)?|hinweise?|anmerkung(?:en)?|kommentar|erläuterung|remarque|nota|opmerking)$/iu]];
+interface Row { step: string; who: string; time: string; when: string; remark: string; }
 function tableLines(lines: readonly string[]): string[] | null {
   const rows = lines.filter((line) => line.trim()), split = (line: string) => { const text = line.trim(); return line.includes("\t") ? line.split("\t").map((cell) => cell.trim()) : /^\|.*\|$/.test(text) ? text.slice(1, -1).split("|").map((cell) => cell.trim()) : null; };
   // Two steps in from the left are no table.
@@ -69,10 +76,12 @@ function tableLines(lines: readonly string[]): string[] | null {
   if (!at.has("step")) { const own = cells[0].map((_, index) => index).filter((index) => ![...at.values()].includes(index)).find((index) => cells.slice(Number(headed)).filter((row) => /\p{L}{3}/u.test(row[index] ?? "")).length * 2 > cells.length - Number(headed)); if (own === undefined) return null; at.set("step", own); }
   const of = (row: readonly string[], name: keyof Row) => { const index = at.get(name); return index === undefined ? "" : (row[index] ?? "").replace(/\s+/g, " ").trim(); }, none = /^(?:|[-–—/]|n\/?a|always|immer|none|keine?)$/iu;
   return cells.slice(Number(headed)).flatMap((row) => {
-    const step = of(row, "step"), who = of(row, "who"), time = of(row, "time"), when = of(row, "when");
+    const step = of(row, "step"), who = of(row, "who"), time = of(row, "time"), remark = of(row, "remark"), own = of(row, "when");
+    // A remark that says for which cases is a condition; one that says what is done then is a step of its own.
+    const only = /^(?:only|nur)\s+\S/iu.test(remark), when = own || (only ? remark.replace(/^(?:only|nur)\s+(?:(?:for|if|when|bei|für|wenn)\s+)?/iu, "") : ""), also = !only && IF.test(remark) && /[,:]\s*\S/.test(remark) ? [remark] : [];
     if (!step) return [];
-    const said = timeSaid(time), limit = none.test(time) || !said ? "" : said.side === null ? `max. ${time}` : time;
-    return [`${step}${none.test(who) ? "" : ` [${who}]`}${limit ? ` (${limit})` : ""}${none.test(when) ? "" : OPTIONAL.test(when) ? ` (${when})` : ` (if ${when.replace(IF, "")})`}`];
+    const said = timeSaid(time), limit = none.test(time) || !said ? "" : said.side === null || said.side === "after" && /^\d/.test(time) ? `max. ${time}` : time;
+    return [`${step}${none.test(who) ? "" : ` [${who}]`}${limit ? ` (${limit})` : ""}${none.test(when) ? "" : OPTIONAL.test(when) ? ` (${when})` : ` (if ${when.replace(IF, "")})`}`, ...also];
   });
 }
 
@@ -105,6 +114,8 @@ function saidOf(text: string, known: (name: string) => string | undefined): Said
     if (OPTIONAL.test(own)) said.optional = true;
     else if (REPEATS.test(own)) said.repeats = true;
     else if (time?.only) said.times.push(time.side === null ? `max. ${own}` : own);
+    // "Within 10 days of the repair", "P1: within 4 hours".
+    else if (timeFrom(own)?.time.side || timeOfValue(own)) said.times.push(own);
     else if (IF.test(own) || /^(?:only|nur)\s/iu.test(own) && IF.test(own.replace(/^\S+\s+/, ""))) said.when = own.replace(/^(?:only|nur)\s+/iu, "").replace(IF, "");
     else if (!time && numbersSaid(own)) said.when = own;
     else return false;
@@ -121,7 +132,7 @@ function saidOf(text: string, known: (name: string) => string | undefined): Said
     const optional = OPTIONAL_LAST.exec(name) ?? null;
     if (optional && optional.index > 0) { said.optional = true; said.name = name.slice(0, optional.index); continue; }
     // "Approve within 5 days", "Second approval if the amount is over 25,000".
-    const words = [...name.matchAll(/\s+(?=\S)/gu)].map(({ index }) => index), limit = words.find((at) => { const time = timeSaid(name.slice(at)); return time?.only && time.side === "within"; });
+    const words = [...name.matchAll(/\s+(?=\S)/gu)].map(({ index }) => index), limit = words.find((at) => { const time = timeSaid(name.slice(at)); return time?.side === "within" && (time.only || timeFrom(name.slice(at).trim())?.time.side === "within"); });
     if (limit !== undefined && limit > 0) { said.times.push(name.slice(limit).trim()); said.name = name.slice(0, limit); continue; }
     const when = /^(.*\S)\s*,?\s+(?:only\s+|nur\s+)?(?:if|when|wenn|falls|sofern)\s+(\S.*)$/iu.exec(name);
     if (when) { said.when = when[2]; said.name = when[1]; continue; }
@@ -135,8 +146,8 @@ function saidOf(text: string, known: (name: string) => string | undefined): Said
 }
 
 /** Reads the text; `names`: the log's steps, whose names are left whole whatever stands in them. */
-export function writtenProcess(text: string, names: readonly string[] = []): WrittenProcess {
-  const { title, lines } = linesOf(text), exact = new Set(names), folded = new Map([...names].reverse().map((name) => [name.trim().toLocaleLowerCase(), name])), known = (name: string) => exact.has(name) ? name : folded.get(name.toLocaleLowerCase());
+export function writtenProcess(text: string, names: readonly string[] = [], over?: ReadonlySet<string>): WrittenProcess {
+  const raw = linesOf(text), told = toldLines(raw.lines, { names, over }), title = raw.title || told.title, { lines } = told, exact = new Set(names), folded = new Map([...names].reverse().map((name) => [name.trim().toLocaleLowerCase(), name])), known = (name: string) => exact.has(name) ? name : folded.get(name.toLocaleLowerCase());
   const problems: string[] = [];
   let loose: string[] = [];
   const whole: string[] = [];
@@ -177,7 +188,7 @@ export function writtenProcess(text: string, names: readonly string[] = []): Wri
 
   /** "yes: Second approval", "over 25,000 -> Second approval", "no". */
   const wayOf = (words: string): { name: string; rest: string } | null => {
-    const own = known(plain(words)) !== undefined ? null : /^([^:]{1,60}?)\s*:\s*(.*)$/u.exec(words) ?? /^(.{1,60}?)\s*(?:-+>|=+>|→)\s*(.*)$/u.exec(words) ?? (/^(yes|no|ja|nein|oui|non|sí|si|sì)\s*[,–—-]\s*(.*)$/iu.exec(words));
+    const own = known(plain(words)) !== undefined ? null : /^([^:([]{1,60}?|[^:]{1,60}[)\]])\s*:\s*(.*)$/u.exec(words) ?? /^(.{1,60}?)\s*(?:-+>|=+>|→)\s*(.*)$/u.exec(words) ?? (/^(yes|no|ja|nein|oui|non|sí|si|sì)\s*[,–—-]\s*(.*)$/iu.exec(words));
     if (own) return { name: plain(own[1].replace(IF, "")), rest: own[2] };
     return asYes(plain(words)) || asNo(plain(words)) ? { name: plain(words), rest: "" } : null;
   };
@@ -185,8 +196,25 @@ export function writtenProcess(text: string, names: readonly string[] = []): Wri
 
   const read = (from: number, to: number, who: string | null): Item[] => {
     const items: Item[] = [];
+    /** "Otherwise: …" on the lines behind a condition; the choice whose "no" is still open. */
+    const others = (choice: Item & { kind: "choice" }, depth: number, next: number): { last: Item & { kind: "choice" }; at: number } => {
+      let last = choice, at = next;
+      while (at < to && lines[at].depth === depth && known(plain(lines[at].text)) === undefined) {
+        const { text: other, number: line } = lines[at], more = ALSO_IF.exec(other), not = more ? null : ELSE.exec(other) ?? /^(?:no|nein|non|if no|wenn nein)(?=\s*[:,]|\s*$)/iu.exec(other);
+        if (!more && !not) break;
+        let end = at + 1;
+        while (end < to && lines[end].depth > depth) end++;
+        const rest = other.slice((more ?? not)![0].length).replace(/^\s*(?:[:,]|->|→)\s*/, ""), then = more ? /^(.+?)\s*(?::\s*|\s*(?:->|→)\s*|,\s+(?:then\s+|dann\s+)?|$)(.*)$/iu.exec(rest) : null;
+        if (then) { const way: Item & { kind: "choice" } = { kind: "choice", name: question(then[1]), ways: [{ name: "yes", items: [...chain(then[2], line, who, true), ...read(at + 1, end, who)] }], who }; last.ways.push({ name: "no", items: [way] }); last = way; at = end; continue; }
+        last.ways.push({ name: "no", items: [...chain(rest, line, who, true), ...read(at + 1, end, who)] });
+        at = end;
+        break;
+      }
+      return { last, at };
+    };
     for (let at = from; at < to;) {
       const { text: words, depth, number } = lines[at];
+      if (words.startsWith(ANY_TIME_LINE)) { if (words.length > ANY_TIME_LINE.length + 1) whole.push(words); at++; continue; }
       let next = at + 1;
       while (next < to && lines[next].depth > depth) next++;
       const inner = [at + 1, next] as const, deeper = next > at + 1, isKnown = known(plain(words)) !== undefined;
@@ -207,18 +235,8 @@ export function writtenProcess(text: string, names: readonly string[] = []): Wri
         const also = IF.exec(words), given = also ? /^(.+?)\s*(?::\s*|\s*(?:-+>|=+>|→)\s*|,\s+(?:then\s+|dann\s+)?|\s+(?:then|dann)\s+|$)(.*)$/iu.exec(words.slice(also[0].length)) : null;
         if (given && !asYes(plain(words.replace(/:.*$/, ""))) && !asNo(plain(words.replace(/:.*$/, ""))) && (given[2] || deeper)) {
           const choice: Item & { kind: "choice" } = { kind: "choice", name: question(given[1]), ways: [{ name: "yes", items: [...chain(given[2], number, who, true), ...read(...inner, who)] }], who };
-          let last = choice;
-          while (at < to && lines[at].depth === depth && known(plain(lines[at].text)) === undefined) {
-            const { text: other, number: line } = lines[at], more = ALSO_IF.exec(other), not = more ? null : ELSE.exec(other) ?? /^(?:no|nein|non|if no|wenn nein)(?=\s*[:,]|\s*$)/iu.exec(other);
-            if (!more && !not) break;
-            let end = at + 1;
-            while (end < to && lines[end].depth > depth) end++;
-            const rest = other.slice((more ?? not)![0].length).replace(/^\s*(?:[:,]|->|→)\s*/, ""), then = more ? /^(.+?)\s*(?::\s*|\s*(?:->|→)\s*|,\s+(?:then\s+|dann\s+)?|$)(.*)$/iu.exec(rest) : null;
-            if (then) { const way: Item & { kind: "choice" } = { kind: "choice", name: question(then[1]), ways: [{ name: "yes", items: [...chain(then[2], line, who, true), ...read(at + 1, end, who)] }], who }; last.ways.push({ name: "no", items: [way] }); last = way; at = end; continue; }
-            last.ways.push({ name: "no", items: [...chain(rest, line, who, true), ...read(at + 1, end, who)] });
-            at = end;
-            break;
-          }
+          const { last, at: after } = others(choice, depth, at);
+          at = after;
           if (last.ways.length < 2) last.ways.push({ name: "no", items: [] });
           items.push(choice);
           continue;
@@ -245,10 +263,10 @@ export function writtenProcess(text: string, names: readonly string[] = []): Wri
         }
         // "Accounts payable:" with its steps below, "Accounts payable: Register invoice", "After 3 days: Send a reminder".
         const led = /^([^:]{1,60}?)\s*:\s*(.*)$/u.exec(words);
-        if (led && !OPTIONAL.test(plain(led[1])) && (led[2] || deeper) && !timeSaid(led[2])?.only && !ARROW.test(led[1])) {
+        if (led && !/[([][^)\]]*$/.test(led[1]) && !OPTIONAL.test(plain(led[1])) && (led[2] || deeper) && !timeSaid(led[2])?.only && !ARROW.test(led[1])) {
           const time = timeSaid(led[1]);
           // "Ab 400.000 € Darlehensbetrag: Zweitvotum einholen".
-          if (!time && numbersSaid(led[1])) { items.push({ kind: "choice", name: question(led[1]), ways: [{ name: "yes", items: [...chain(led[2], number, who, true), ...read(...inner, who)] }, { name: "no", items: [] }], who }); continue; }
+          if (!time && numbersSaid(led[1])) { const choice: Item & { kind: "choice" } = { kind: "choice", name: question(led[1]), ways: [{ name: "yes", items: [...chain(led[2], number, who, true), ...read(...inner, who)] }], who }, { last, at: after } = others(choice, depth, at); at = after; if (last.ways.length < 2) last.ways.push({ name: "no", items: [] }); items.push(choice); continue; }
           if (time?.only) loose.push(time.side === null ? `max. ${plain(led[1])}` : plain(led[1]));
           const lane = time?.only ? who : plain(led[1]);
           items.push(...chain(led[2], number, lane), ...read(...inner, lane));
@@ -269,7 +287,13 @@ export function writtenProcess(text: string, names: readonly string[] = []): Wri
   tell(items);
   if (loose.length) problems.push(`“${loose.join("”, “")}” stands behind the last step: write it at the step it is for.`);
   const bpmn = steps.length > 1 ? sketchesAsBpmn([sketch]) : null;
-  return { title, steps, bpmn: bpmn && withText(bpmn, text), problems };
+  return { title, steps, bpmn: bpmn && withText(bpmn, text), problems, aside: told.aside.map(asideWords), read: told.read, plain: plainText(title, lines) };
+}
+
+/** Lines with how far in they stand, as text again. */
+function plainText(title: string, lines: readonly Line[]): string {
+  const open: number[] = [];
+  return [...title ? [`# ${title}`] : [], ...lines.map(({ text, depth }) => { while (open.length && open[open.length - 1] > depth) open.pop(); if (!open.length || open[open.length - 1] < depth) open.push(depth); return `${"  ".repeat(open.length - 1)}${text}`; })].join("\n");
 }
 
 /** The boxes and arrows of what was read. */
@@ -332,6 +356,13 @@ export const WRITTEN_KEY = "minera.writtenSteps";
 export function writtenBefore(names: readonly string[]): string | null {
   const text = readStored(WRITTEN_KEY), steps = text ? writtenProcess(text, names).steps : [];
   return steps.length && matchedSteps(guessedSteps(steps.map((name) => ({ name, event: false })), names).match) * 2 >= steps.length ? text : null;
+}
+
+/** Round RO: the steps after which nearly every case that comes to them is over. */
+export function overSteps(paths: readonly { activities: readonly number[]; count: number }[], names: readonly string[]): Set<string> {
+  const has = new Map<number, number>(), last = new Map<number, number>();
+  for (const { activities, count } of paths) { for (const step of new Set(activities)) has.set(step, (has.get(step) ?? 0) + count); const end = activities[activities.length - 1]; if (end !== undefined) last.set(end, (last.get(end) ?? 0) + count); }
+  return new Set([...last].flatMap(([step, times]) => times >= 5 && times >= 0.9 * has.get(step)! ? [names[step]] : []));
 }
 
 /** The way most cases take, as such a text: what to start from. Steps not all of the main paths have are marked as such; `all`: every path, for the order of two steps no main path has both of. */

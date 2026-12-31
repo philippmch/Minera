@@ -4,6 +4,7 @@
 // The drawing has events, diamonds and steps the log does not record between the steps it does. How long cases wait before a step
 // and which way they go at a choice are read on the log, which only knows the latter: everything else is looked through here.
 import { isStep, planeOf, type BpmnFile, type BpmnFlow, type BpmnNode } from "./bpmn-file";
+import { saysAnyTime } from "./any-time";
 import type { StepMatch } from "./model-steps";
 
 /** Where a part of the drawing leads: the log's steps that come next, by their names, and whether a case can be over before any of them. */
@@ -112,7 +113,7 @@ function looseNotes(file: BpmnFile, process: string, tied: ReadonlySet<string>):
   const heights = all.filter(({ kind }) => kind === "task").map(({ box }) => box.h).sort((a, b) => a - b), high = heights[heights.length >> 1] ?? 80;
   return file.notes.flatMap(({ id, text }): [string, string][] => {
     const own = shapes.get(id);
-    if (!text || !own || !(own.w > 0) || tied.has(id)) return [];
+    if (!text || !own || !(own.w > 0) || tied.has(id) || saysAnyTime(text)) return [];
     const near = all.map(({ id: node, box }) => ({ node, gap: Math.hypot(Math.max(0, box.x - own.x - own.w, own.x - box.x - box.w), Math.max(0, box.y - own.y - own.h, own.y - box.y - box.h)) })).sort((a, b) => a.gap - b.gap);
     return near.length && near[0].gap <= BESIDE * high && (near.length < 2 || near[1].gap >= Math.max(FARTHER * near[0].gap, near[0].gap + 0.1 * high)) ? [[id, near[0].node]] : [];
   });

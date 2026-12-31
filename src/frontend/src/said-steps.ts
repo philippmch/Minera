@@ -1,0 +1,322 @@
+// Round RO: a procedure as people write it, line by line in the plain form written-process.ts reads.
+//
+// "One step a line" is what the page asks for, and what is pasted there is a procedure: "Assessor is ordered and the damage assessed",
+// "Ab 400.000 Euro braucht es ein Zweitvotum", "If not handed in within 30 days the label expires". Each such line was one box with
+// a sentence in it, which no case ever did: "No case does all the model says". The log knows what its steps are called. Here they
+// are looked for in the sentences, and what stands between them says whether they follow each other, exclude each other, or are
+// only for some. Lines in which no step of the log is found stay as they are.
+import { numbersSaid } from "./choice-words";
+import { sameStep, spokenOf, wordStem } from "./model-steps";
+import { sayTimes, timeSaid } from "./time-said";
+import { ANY_TIME_LINE, anyTimeIn } from "./any-time";
+
+export interface SaidLine { text: string; depth: number; number: number; /** A number or dot stands before it. */ marked: boolean; }
+/** A line that was not read word for word: what it says, and the lines it amounts to. */
+export interface ReadLine { number: number; said: string; as: string[]; }
+export interface ToldLines { lines: SaidLine[]; title: string; read: ReadLine[]; /** What stands there and is not checked. */ aside: { number: number; text: string }[]; }
+/** What is known of the log: its steps, and those after which nearly every case is over. */
+export interface SaidLog { names: readonly string[]; over?: ReadonlySet<string>; }
+
+const END_WORDS = String.raw`(?:the |das |der )?(?:(?:process|procedure|case|claim|prozess|vorgang|verfahren|ablauf|fall)\s+)?(?:ends?(?: here| there)?|stops?|is over|is closed|done|finished|endet|ende|ist (?:beendet|zu ende)|stoppt)`;
+const ENDS = new RegExp(String.raw`\s*(?:[,;.–—-]|\s(?:and|und|so))\s*(?:then |dann )?${END_WORDS}\s*\.?$`, "iu");
+const IF = /^(?:only\s+|nur\s+)?(?:if|when|whenever|in case(?: of)?|in the case of|wenn|falls|sofern|im falle?(?: von)?|si|en cas de|als|indien)\s+(?=\S)/iu;
+const FOR = /^(?:only\s+|nur\s+)?(?:for|with|bei|für|mit|pour|para)\s+(?=\S)/iu;
+const ELSE = /^(?:(?:or else|else|otherwise|sonst|andernfalls|ansonsten)\s*[,:]?|(?:if not|wenn nicht|falls nicht)\s*[,:])\s+(?=\S)/iu;
+/** "Fehlt etwas, …", "Will der Kunde andere Konditionen: …": German asks with the verb first. */
+const VERB_FIRST = /^(?:fehlt|fehlen|ist|sind|liegt|liegen|wird|werden|will|wollen|kommt|kommen|gibt es|reicht|reichen|passt|stimmt|hat|haben|braucht|brauchen|lehnt|meldet|zahlt|antwortet)\s+[^,:.]+[,:]\s*(?=\S)/iu;
+const IN_ANY_ORDER = /\s*[,–—-]?\s*\(?(?:in any order|in parallel|side by side|(?:at|all at) the same time|simultaneously|gleichzeitig|parallel|in beliebiger reihenfolge)\)?\s*\.?$/iu;
+const AS_NEEDED = /\s*[,–—-]?\s*\(?(?:as|if|when|where) (?:needed|necessary|required|applicable|appropriate|indicated)\)?\s*\.?$|\s*[,–—-]?\s*\(?(?:bei bedarf|falls (?:nötig|erforderlich)|wenn nötig|ggf\.?)\)?\s*\.?$/iu;
+const MAY = /\b(?:may|might|can|could|kann|können|könnte)\b/iu;
+const UNTIL = /\s*,?\s+(?:until|till|bis)\s+(?!zu\b)(\p{L}.*)$/iu;
+const AGAIN = /^(?:(?:then|dann)\s+)?(?:(.+?)\s+(?:once\s+)?again|(?:nochmals?|noch einmal|erneut|wieder)\s+(.+))\s*\.?$/iu;
+const BESIDE = /^(.+?)\s+(?:(?:runs?|running|happens?|is done|goes on|läuft|laufen|erfolgt)\s+)?(?:in\s+)?(?:parallel|alongside|at the same time|side by side|gleichzeitig|zeitgleich)\s*(?:to|with|as|zu[mr]?|mit)?\s+(.+)$/iu;
+const ENDS_AFTER = /^(.+?)\s+(?:ends?|stops?|enden?|endet)\s+(?:after|with|nach|mit)\s+(?:step|schritt|point|punkt|no\.?|nr\.?)\s*(\d{1,3})\.?$/iu;
+const BACK_TO_NUMBER = /((?:back\s+to|return\s+to|zurück\s+(?:zu[mr]?|nach)|weiter\s+(?:bei|mit))\s+)(?:(?:step|schritt|point|punkt|no\.?|nr\.?)\s*)?(\d{1,3})(?!\d|\.\d)/iu;
+const DECIDES = /^(?:the )?(?:decision|decide|outcome|result|entscheidung|entscheiden|ergebnis|décision|decisión)(?!\p{L})\s*([^:]*?)\s*:\s*/iu;
+const HELPS = /^(?:werden|wird|braucht es(?: eine?n?)?|is|are|must|should|soll(?:en)?|muss|müssen)\s+(?=\S)/iu, WAITS = /^(?:(?:and |und )?(?:we )?wait(?:s|ing)? for|warten? auf)\s+(?:the |a |an |die |den |das |ein(?:e|en)? )?(.+)$/iu, THAT = /(?<!\p{L})(?:them|it|these|those|sie|diese)(?!\p{L})/giu;
+/** "The customer sends an estimate" is "Estimate received" in the log of who gets it. */
+const SENT = /^(?:(?:the|a|an|der|die|das|ein|eine)\s+)?(?!we\s|wir\s|you\s)\p{L}+\s+(?:sends?|submits?|provides?|uploads?|delivers?|hands? in|brings?|returns?|schickt|sendet|reicht|liefert|bringt)\s+(?:(?:us|in|back|uns|the|a|an|his|her|their|der|die|das|den|ein|eine|einen|seine?n?|ihren?)\s+)*(.+?)(?:\s+ein)?$/iu;
+/** "…, which we check", "…, die wir prüfen": a second step, with what the first was about. */
+const WHICH = /^(.+\s(\S+)),\s+(?:which|that|den|die|das|welche[nrs]?)\s+(?:(?:is|are|gets?)\s+)?(?:(?:we|they|wir)\s+)?(?:(?:then|dann)\s+)?(\p{L}.*)$/iu;
+const TITLE = /(?<!\p{L})(?:process|procedure|workflow|guideline|instructions?|sop|policy|ablauf|prozess\p{L}*|verfahren\p{L}*|richtlinie|(?:arbeits|dienst)anweisung|leitfaden|processus|proc[ée]dure|proceso|processo)(?!\p{L})|^how\s.+\s(?:goes?|works?|runs?|done|handled)$/iu;
+const OTHER_PERSON = /(?:different|other|another|second|not the same)\s+(?:person|people|employee|user|colleague)|someone else|four[- ]eyes|vier[- ]augen|andere[nr]?\s+(?:person|mitarbeiter)/iu;
+/** Where a clause of a sentence begins. */
+const BEGINS = /^(?:the|a|an|we|they|it|he|she|our|der|die|das|den|dem|ein|eine|einen|wir|sie|er|es|le|la|les|un|une|el|los)$/iu;
+
+const tidy = (text: string) => text.replace(/\s+/g, " ").trim().replace(/^[\s,;:–—-]+|[\s,;:–—-]+$|(?<=[^.\s]{2})\.$/gu, "");
+/** From here on a step of the log is found in some words, and in words of which half stands elsewhere in the sentence. */
+const FOUND = 0.7, HALF = 0.78;
+
+interface Found { name: string; like: number; }
+interface Several { kind: "then" | "one" | "any"; optional: boolean; steps: { words: string; name: string }[]; }
+
+/** What was found for some words, for as long as the log is open: a letter typed changes one line of them. */
+const foundBefore = new WeakMap<readonly string[], Map<string, Found | null>>();
+function foundIn(names: readonly string[]): Map<string, Found | null> { let own = foundBefore.get(names); if (!own || own.size > 50_000) foundBefore.set(names, own = new Map()); return own; }
+
+/** The lines in the plain form. */
+export function toldLines(lines: readonly SaidLine[], { names, over = new Set() }: SaidLog): ToldLines {
+  const told: ToldLines = { lines: [], title: "", read: [], aside: [] };
+  if (!names.length) return { ...told, lines: [...lines] };
+  const exact = new Set(names.map((name) => name.trim().toLocaleLowerCase())), isStep = (text: string) => exact.has(tidy(text).toLocaleLowerCase()) || exact.has(text.trim().toLocaleLowerCase());
+  const kept = foundIn(names);
+  /** The step of the log some words are about. */
+  const stepIn = (text: string): Found | null => {
+    const own = tidy(withoutTime(text.replace(/\([^()]*\)|\[[^[\]]*\]/g, " ")).words.replace(HELPS, ""));
+    let best = kept.get(own);
+    if (best === undefined) {
+      best = null;
+      if (/\p{L}{2}/u.test(own)) for (const name of names) { const like = Math.max(sameStep(own, name), spokenOf(own, name)); if (like >= 0.6 && like > (best?.like ?? 0)) best = { name, like }; }
+      const sent = best && best.like >= FOUND ? undefined : SENT.exec(own)?.[1];
+      if (sent) best = [`${sent} received`, `${sent} eingegangen`].map(stepIn).find((one) => one && one.like >= HALF) ?? best;
+      kept.set(own, best);
+    }
+    return best;
+  };
+  const found = (text: string, least = FOUND) => { const own = stepIn(text); return own && own.like >= least ? own : null; };
+  /** A step by the words that stand there, where it is found by them again; else as the log has it. */
+  const wordsFor = (text: string, { name }: Found) => { const { words, time } = withoutTime(tidy(text)), own = `${tidy(words.replace(HELPS, ""))}${time ? ` (${time})` : ""}`, bare = tidy(own.replace(/\([^()]*\)|\[[^[\]]*\]/g, " ")); return bare.split(" ").length <= 5 && sameStep(bare, name) >= 0.85 && stepIn(own)?.name === name ? own : `${name}${/(?:\s*(?:\([^()]*\)|\[[^[\]]*\]))+$/.exec(own)?.[0] ?? ""}`; };
+
+  /** Several steps in one sentence. */
+  const severalIn = (sentence: string): Several | null => {
+    const which = WHICH.exec(sentence);
+    if (which) { const first = found(which[1]), then = found(`${which[2]} ${which[3]}`, HALF); if (first && then && first.name !== then.name) return { kind: "then", optional: false, steps: [{ words: wordsFor(which[1], first), name: first.name }, { words: then.name, name: then.name }] }; }
+    // "Pay fee (or fee waived)".
+    let text = sentence.replace(/\s*\(((?:or|oder)\s[^()]+)\)/iu, " $1"), any = false, optional = false;
+    for (let turn = 0; turn < 2; turn++) { if (IN_ANY_ORDER.test(text)) { any = true; text = text.replace(IN_ANY_ORDER, ""); } if (AS_NEEDED.test(text)) { optional = true; text = text.replace(AS_NEEDED, ""); } }
+    // What stands in brackets is no part of the list.
+    const held: string[] = [], open = text.replace(/\([^()]*\)|\[[^[\]]*\]/g, (own) => `\u0001${held.push(own) - 1}\u0002`), whole = (part: string) => part.replace(/\u0001(\d+)\u0002/g, (_, at: string) => held[Number(at)]);
+    const cut = open.split(/(\s*(?:,\s*)?\s(?:and\s*\/\s*or|und\s*\/\s*oder|bzw\.)\s+|\s*(?:,\s*)?\s(?:and then|then|und dann|dann|and|or|und|oder)\s+|\s*[,;]\s+|\s+\/\s+)/iu), parts = cut.filter((_, at) => at % 2 === 0).map((part) => tidy(whole(part))), between = cut.filter((_, at) => at % 2 === 1).map((own) => own.trim().toLowerCase().replace(/^,\s*/, ""));
+    if (parts.length < 2 || (stepIn(text)?.like ?? 0) >= 0.95) return null;
+    const list = parts.map((part) => part.replace(/\([^()]*\)/g, " ").split(/\s+/).filter(Boolean)), first = list[0], last = list[list.length - 1], used = new Set<string>();
+    const steps = parts.map((part, at): { words: string; name: string; half?: boolean } | null => {
+      // "Grant or refuse visa", "Order and check goods", "Claim comes in and is registered": the other half stands with another part.
+      const halves = [...(at < list.length - 1 && last.length > 1 ? [`${part} ${last.slice(1).join(" ")}`] : []), ...(at > 0 && first.length > 1 ? [`${first.slice(0, -1).join(" ")} ${part}`, `${first[0]} ${part}`, `${part} ${first.slice(1).join(" ")}`, `${first[first.length - 1]} ${part}`] : [])], waits = WAITS.exec(part)?.[1];
+      if (waits) halves.push(`${waits} received`, `${waits} eingegangen`);
+      const plain = found(part), own = [...(plain ? [{ ...plain, words: part }] : []), ...halves.flatMap((words) => { const one = found(words, HALF); return one && one.like > (plain?.like ?? 0) + 0.1 ? [{ ...one, words }] : []; })].filter(({ name }) => !used.has(name)).sort((a, b) => b.like - a.like)[0];
+      if (!own) return null;
+      used.add(own.name);
+      return { words: wordsFor(own.words, own), name: own.name, ...(own.words !== part ? { half: true } : {}) };
+    });
+    const all = steps.filter((step) => step !== null);
+    // A word between two steps that is none of them belongs to what is said, unless it is half of the sentence.
+    if (all.length < 2 || all.length * 2 < parts.length) return null;
+    const either = between.some((own) => /^(?:or|oder|\/|bzw\.)$/.test(own)), some = between.some((own) => /\/\s*(?:or|oder)$/.test(own));
+    // "Issue or refuse permit (max. 90 days)": the time is for either.
+    const time = either && /\([^()]*\)$/.exec(parts[parts.length - 1])?.[0];
+    if (time && timeSaid(time.slice(1, -1))) for (const step of all.slice(0, -1)) if (step.half && !step.words.endsWith(")")) step.words += ` ${time}`;
+    return { kind: any || some ? "any" : either ? "one" : "then", optional: optional || some, steps: all };
+  };
+
+  /** "The user is not happy the ticket is reopened": where the condition ends and the step begins. */
+  const partedAt = (text: string, least = 1): { given: string; rest: string } | null => {
+    const words = text.split(" ");
+    let best: { at: number; like: number } | null = null;
+    for (let at = least; at < words.length; at++) {
+      const rest = words.slice(at).join(" "), own = found(rest) ?? (severalIn(rest) ? { like: FOUND } : null);
+      if (!own) continue;
+      const like = own.like + (BEGINS.test(words[at]) ? 0.25 : 0) + (/[,:]$/.test(words[at - 1]) ? 0.4 : 0);
+      if (!best || like > best.like + 0.01) best = { at, like };
+    }
+    return best && { given: tidy(words.slice(0, best.at).join(" ")), rest: words.slice(best.at).join(" ") };
+  };
+  /** "Damages above 5,000 EUR an assessor is ordered": the number, and what is done then. */
+  const numberFirst = (text: string): { given: string; rest: string } | null => {
+    const words = text.split(" ");
+    for (let at = 1; at < words.length; at++) {
+      const given = words.slice(0, at).join(" ");
+      if (/[([]/.test(given)) return null;
+      if (!numbersSaid(given)) continue;
+      const end = /^(?:€|\$|£|eur|euros?|usd|dollars?|gbp|pounds?|chf|m2|m²|kg|%)[,:]?$/iu.test(words[at]) ? at + 1 : at, rest = words.slice(end).join(" ");
+      return rest && (found(rest) || severalIn(rest) || partedAt(rest)) ? { given: tidy(words.slice(0, end).join(" ")), rest } : null;
+    }
+    return null;
+  };
+
+  /** What is done, as one line of steps, or as lines below one. */
+  const doneIn = (sentence: string, way: boolean): string[] => {
+    const chain = sentence.split(/\s*(?:-+>|→)\s*/);
+    if (chain.length > 1) { const all = chain.map((part, at) => /^(?:go )?back to |^zurück /iu.test(part) ? [part] : doneIn(part, way && at === chain.length - 1)); return [all.every(({ length }) => length === 1) ? all.map(([one]) => one).join(" -> ") : sentence]; }
+    let text = sentence.trim(), ending = "";
+    const back = isStep(text) ? null : /^(.+?),\s*((?:(?:then|and|dann|und)\s+)*(?:(?:go\s+)?back to|zurück\s)\s*\S.*)$/iu.exec(text);
+    if (back) { const done = doneIn(back[1], false); return done.length === 1 ? [`${done[0]}, ${back[2]}`] : [sentence]; }
+    const over_ = ENDS.exec(text);
+    if (over_ && over_.index > 0 && !isStep(text)) { text = text.slice(0, over_.index); ending = ", end"; }
+    const until = UNTIL.exec(text);
+    let repeats = "";
+    if (until && !timeSaid(until[0]) && !isStep(text) && found(text.slice(0, until.index))) { text = text.slice(0, until.index); repeats = " (may repeat)"; }
+    const several = isStep(text) ? null : severalIn(text), ends = (name: string) => way && over.has(name) ? ", end" : "";
+    if (several) {
+      const { kind, optional, steps } = several, also = optional ? " (if needed)" : "";
+      if (kind === "then") return [`${steps.map(({ words }) => `${words}${also}${repeats}`).join(" -> ")}${ending || ends(steps[steps.length - 1].name)}`];
+      if (kind === "any") return ["In any order:", ...steps.map(({ words }) => `  ${words}${also}${repeats}`)];
+      // Of two ways out the one that ends the cases in the log ends here as well, if the other goes on.
+      const last = steps.filter(({ name }) => over.has(name));
+      return ["One of:", ...steps.map(({ words, name }) => `  ${words}${repeats}${ending || (last.length < steps.length && over.has(name) ? ", end" : "")}`)];
+    }
+    const one = way || ending || repeats ? found(text) : null;
+    return [`${text}${repeats}${ending || (one ? ends(one.name) : "")}`];
+  };
+  /** "If documents are missing, request them", "Refunds over 200: approval by the team lead": what it is about stands in the condition. */
+  const aboutIt = (given: string, rest: string): string => {
+    const about = /^((?:\p{L}+[\s-]+){0,2}?\p{L}+)(?=\s+(?:is|are|was|were|has|have|ist|sind|hat|haben|fehlt|fehlen|not|nicht|over|above|under|below|über|unter|ab|from|of|[<>≥≤])(?!\p{L}))/iu.exec(given.replace(/^(?:any |some |the |a |an |die |der |das |ein(?:e|er|en)? )/iu, ""))?.[1];
+    if (!about) return rest;
+    const said = rest.replace(THAT, about);
+    if (said !== rest) return said;
+    if (found(rest) || severalIn(rest)) return rest;
+    const own = found(`${about} ${rest}`, HALF);
+    return own ? own.name : rest;
+  };
+  /** Something done only in some cases. */
+  const only = (head: string, about: string): string[] => { const rest = aboutIt(head.replace(IF, "").replace(/[:?]$/, ""), about); const done = doneIn(rest, true); return done.length === 1 ? [`${head} ${done[0]}`] : [head, ...done.map((line) => `  ${line}`)]; };
+
+  const [head, ...others] = lines, top = Math.min(...lines.map(({ depth }) => depth)), titled = head && !head.marked && others.length > 1 && TITLE.test(tidy(head.text)) && !found(head.text, 0.6) && !/[:?？]$/u.test(head.text);
+  if (titled) told.title = tidy(head.text);
+  const own = titled ? others : [...lines], out = told.lines, numbered = own.filter(({ marked, depth }) => marked && depth === top), firstOf = new Map<number, SaidLine>();
+  const later: { after: number; line: SaidLine; text: string }[] = [];
+  const say = (line: SaidLine, as: string[], at = out.length) => {
+    const next = as.map((text): SaidLine => { const inside = text.length - text.trimStart().length; return { ...line, text: text.trimStart(), depth: line.depth + inside * 0.2 }; });
+    out.splice(at, 0, ...next);
+    return next;
+  };
+  own.forEach((line, index) => {
+    const deeper = (own[index + 1]?.depth ?? -1) > line.depth, more = !inWay(index) && own.slice(index + 1).some(({ depth }) => depth <= line.depth);
+    // "Unterlagen prüfen. Fehlt etwas, werden Unterlagen nachgefordert": two sentences are two lines.
+    const sentences = isStep(line.text) ? [line.text] : line.text.split(/(?<=\p{L}{3}|\)|\])\.\s+(?=\p{Lu})/u), cut = sentences.length > 1 && sentences.filter((one) => found(one, 0.6)).length > 1 ? sentences : [line.text];
+    const before = out.length, whole: string[] = [];
+    cut.forEach((sentence, place) => {
+      const as = plain(line, sentence, deeper && place === cut.length - 1, more || place < cut.length - 1, index);
+      if (as) whole.push(...as);
+    });
+    if (!firstOf.has(line.number) && out.length > before) firstOf.set(line.number, out[before]);
+    if (whole.length !== 1 || whole[0] !== line.text) told.read.push({ number: line.number, said: line.text, as: whole });
+  });
+  for (const { after, line, text } of later) {
+    // Behind the line it names and all that is below it.
+    const marked = numbered[after - 1];
+    let at = marked ? out.findIndex(({ number }) => number === marked.number) : -1;
+    if (at < 0) continue;
+    const { depth } = out[at];
+    for (at++; at < out.length && (out[at].depth > depth || out[at].number === marked.number); at++);
+    say({ ...line, depth }, ["One of:", `  ${text}, end`, "  go on"], at);
+  }
+  // One step of the log is called alike wherever it stands: "Angebot verschicken" and further down "Angebot verschickt".
+  const called = new Map<string, string>();
+  for (const line of out) if (!line.text.startsWith(ANY_TIME_LINE)) line.text = line.text.split(" -> ").map((part) => {
+    const lead = /^(?:[^:?]{1,60}[:?]\s+)?/u.exec(part)![0], own_ = /^[^,([:?]+/u.exec(part.slice(lead.length))?.[0] ?? "", bare = tidy(withoutTime(own_).words), step = found(bare, 0.85);
+    if (!step) return part;
+    const before = called.get(step.name);
+    if (before === undefined) { called.set(step.name, bare); return part; }
+    return before === bare || exact.has(bare.toLocaleLowerCase()) && exact.has(before.toLocaleLowerCase()) ? part : `${lead}${part.slice(lead.length).replace(bare, () => before)}`;
+  }).join(" -> ");
+  // "Back to 3" is back to the line with that number, however many steps stand before it.
+  for (const line of out) line.text = line.text.replace(BACK_TO_NUMBER, (whole, back: string, number: string) => { const to = numbered[Number(number) - 1], first = to && firstOf.get(to.number)?.text; return first && !IF.test(first) && !/[:?]$/.test(first) ? `${back}${tidy(first.split(/\s*->\s*|\s*[([]|,\s/)[0])}` : whole; });
+  return told;
+
+  /** One sentence put into plain lines; what it was read as, or null for nothing. */
+  function plain(line: SaidLine, sentence: string, deeper: boolean, more: boolean, index: number): string[] | null {
+    const as = (text: string[]): string[] => { say(line, text); return text; }, text = sentence.trim(), base = tidy(text.replace(ENDS, ""));
+    if (isStep(text) || isStep(base) || text.split(/\s*(?:-+>|→)\s*/).every(isStep)) return as([text]);
+    // "Close" is the log's "Closed", and no end that nobody recorded.
+    if (new RegExp(`^${END_WORDS}\\.?$|^(?:close|finish|cancel)d?$`, "iu").test(base)) { const step = found(base, 0.85); return as([step ? step.name : text]); }
+    const any = anyTimeIn(text);
+    if (any !== null) {
+      const below: string[] = [];
+      if (!any && deeper) { for (let at = index + 1; at < own.length && own[at].depth > line.depth; at++) below.push(own[at].text); own.splice(index + 1, below.length); }
+      const marked = new Set<string>(), unmarked = (part: string) => part.replace(/([^,;]+?)\s*\((?:then )?(?:end|ends|ende|endet)\)/giu, (_, words: string) => { const step = found(words, 0.6)?.name; if (step) marked.add(step); return words; });
+      const list = (any ? [any] : below).map(unmarked).flatMap((part) => { const more_ = isStep(part) ? null : severalIn(part); if (more_) return more_.steps.map(({ name }) => name); return part.split(/\s*[,;]\s*/).map((one) => found(one, 0.6)?.name ?? tidy(one)); }).filter(Boolean);
+      return as([`${ANY_TIME_LINE} ${list.map((name) => over.has(name) || marked.has(name) ? `${name} (end)` : name).join(", ")}`]);
+    }
+    const after = ENDS_AFTER.exec(text);
+    if (after && Number(after[2]) <= numbered.length) { const step = found(after[1]), said = step ? step.name : tidy(after[1]); later.push({ after: Number(after[2]), line, text: said }); return [`after ${after[2]}: One of:`, `  ${said}, end`, "  go on"]; }
+    // Times for one value each: "P1 within 4 hours, P2 within 1 day" stands at the step before.
+    const times = sayTimes(text), last = out[out.length - 1];
+    if (times && !times.head && last && !isWay(last.text)) { last.text = `${last.text}${times.each.map((time) => ` (${time})`).join("")}`; return [last.text]; }
+    if (times?.head && (found(times.head) || !found(text))) return as([`${times.head}${times.each.map((time) => ` (${time})`).join("")}`]);
+    const decides = DECIDES.exec(text);
+    if (decides && (!decides[1] || timeSaid(decides[1])?.only)) {
+      const rest = text.slice(decides[0].length), time = decides[1] ? ` (${decides[1]})` : "";
+      if (deeper) return as([`${tidy(rest || decides[0])}?`]);
+      const done = doneIn(rest, false);
+      if (rest) return as(done.length === 1 ? [`${done[0]}${time}`] : done.map((one, at) => at && time ? one.replace(/(?=, end$)|$/, time) : one));
+    }
+    const otherwise = ELSE.exec(text);
+    if (otherwise && !/^\s*(?:if|wenn|falls)\s/iu.test(text.slice(otherwise[0].length))) { const said = only("Otherwise:", text.slice(otherwise[0].length)); return as(deeper && said.length > 1 ? [text] : said); }
+
+    // Only for some: "If …", "For … above 5,000", "Ab 400.000 Euro …", "Fehlt etwas, …".
+    const verb = VERB_FIRST.exec(text), given = IF.test(text) ? text.replace(IF, "") : null;
+    let parted: { given: string; rest: string } | null = null;
+    if (verb) parted = { given: tidy(verb[0]), rest: text.slice(verb[0].length) };
+    else if (given !== null) { const sign = /^([^:,]+?)\s*(?::|,(?!\d)|\s->)\s*(?:then\s+|dann\s+|so\s+)?(\S.*)$/u.exec(given); const early = !sign || /^\s*->/.test(given.slice(sign[1].length)) ? partedAt(sign ? sign[1] : given, 2) : null; parted = early ? { ...early, rest: sign ? `${early.rest} -> ${sign[2]}` : early.rest } : sign && { given: sign[1], rest: sign[2] }; }
+    else if (/^[^:]{1,60}:\s/.test(text)) { const own_ = /^([^:]+):\s+(\S.*)$/u.exec(text)!; if (numbersSaid(own_[1]) && !timeSaid(own_[1])) parted = { given: own_[1], rest: own_[2] }; }
+    else parted = numberFirst(FOR.test(text) ? text.replace(FOR, "") : text);
+    // "Ab 400.000 Euro: …" and "Fehlt etwas? …" are said without an "if".
+    const first = parted && (given !== null ? `${IF.exec(text)![0].replace(/^(?:only|nur)\s+/iu, "").trim()} ${parted.given}:` : verb ? `${parted.given}?` : `${parted.given[0].toLocaleUpperCase()}${parted.given.slice(1)}:`);
+    if (parted) parted = { ...parted, rest: aboutIt(parted.given, parted.rest) };
+    if (parted && (!deeper || doneIn(parted.rest, true).length === 1) && (found(parted.rest, 0.6) || severalIn(parted.rest) || ENDS.test(`,${parted.rest}`))) {
+      const step = lastStep(), turned = given !== null && step ? withoutNot(parted.given) : null;
+      // "Hand in the parcel" and then "if not handed in within 30 days the label expires": instead of it, or before it.
+      if (turned !== null && step && sameStep(tidy(turned.replace(/\s+(?:within|after|in|innerhalb|binnen|nach)\s.*$/iu, "")), step.name) >= 0.5) {
+        const time = timeSaid(parted.given), wait = time ? ` (after ${/\d.*$/.exec(parted.given.slice(parted.given.search(/\d/)))?.[0] ?? ""})` : "", done = doneIn(parted.rest, true), last_ = out.pop()!;
+        const said = done.map((one) => one.replace(/(, end)?$/, (ends) => `${wait}${ends}`));
+        const all = /, end$/.test(said[said.length - 1]) ? ["One of:", `  ${last_.text}`, ...said.map((one) => `  ${one}`)] : [...said.map((one) => `${one} (if needed)`), last_.text];
+        say({ ...line, depth: last_.depth }, all);
+        return all;
+      }
+      const said = doneIn(parted.rest, true).map((one) => one.replace(/^(\s*)(\S.*?)\.?$/u, (_, inside: string, words: string) => inside + words.replace(HELPS, "")));
+      return as(said.length === 1 ? [`${first} ${said[0]}`] : verb ? [first!, "  yes:", ...said.map((one) => `    ${one}`)] : [first!, ...said.map((one) => `  ${one}`)]);
+    }
+    if (given !== null || verb) return as([text]);
+
+    const led = /^([^:]{1,60}?)\s*:\s+(\S.*)$/u.exec(text);
+    if (led && !deeper && !timeSaid(led[1]) && !timeSaid(led[2])?.only) {
+      // Whoever does a step does not end the process: "Exchange wanted: send exchange, done" is a condition, and so is the line like it before.
+      if (ENDS.test(led[2]) && more && !numbersSaid(led[1])) {
+        const last_ = out[out.length - 1], beside = last_ && last_.depth === line.depth && !IF.test(last_.text) ? /^([^:]{1,60}?)\s*:\s+(\S.*)$/u.exec(last_.text) : null;
+        if (beside && !numbersSaid(beside[1])) last_.text = `If ${beside[1]}: ${beside[2]}`;
+        return as(only(`If ${led[1]}:`, led[2]));
+      }
+      const done = severalIn(led[2]) ? doneIn(led[2], numbersSaid(led[1]) !== null) : null;
+      return as(done ? done.length === 1 ? [`${led[1]}: ${done[0]}`] : [`${led[1]}:`, ...done.map((one) => `  ${one}`)] : [text]);
+    }
+    if (/[:?？]\s*$/u.test(text)) return as([text]);
+    const asked = /^(.*?[?？])\s*(\S.*)$/u.exec(text);
+    if (asked && !deeper) { const done = doneBack(asked[2]); return as(done.length === 1 ? [`${asked[1]} ${done[0]}`] : [asked[1], "  yes:", ...done.map((one) => `    ${one}`)]); }
+
+    // "Background check runs in parallel to the interview".
+    const beside = BESIDE.exec(text), other = beside && lastStep();
+    if (beside && other && !deeper && stepIn(beside[2])?.name === other.name || beside && other && !deeper && spoken(beside[2], other.name)) { const last_ = out.pop()!, all = ["In any order:", `  ${last_.text}`, `  ${tidy(beside![1])}`]; say({ ...line, depth: last_.depth }, all); return all; }
+
+    // A remark behind the step: "Validate - must be a different person than in step 4".
+    const remark = /^(.*\S)\s+[–—-]\s+(\S.*)$/u.exec(text);
+    if (remark && found(remark[1]) && !found(remark[2]) && !timeSaid(remark[2]) && !IF.test(remark[2]) && !numbersSaid(remark[2]) && !/^(?:optional|if|falls|only|nur|repeat|ggf|bei bedarf)/iu.test(remark[2])) { told.aside.push({ number: line.number, text: remark[2] }); return plain(line, remark[1], deeper, more, index); }
+
+    const done = doneBack(text);
+    // The process does not end in the middle of the list: what ends there is only for some.
+    if (more && !deeper && done.length === 1 && /, end$/.test(done[0])) return as(["One of:", `  ${done[0]}`, "  go on"]);
+    // "Photos may be requested".
+    if (done.length === 1 && MAY.test(text) && !/ if | wenn | falls /iu.test(text)) { const step = found(text); if (step) return as([`${wordsFor(text.replace(MAY, " "), step)} (if needed)`]); }
+    return as(deeper && done.length > 1 ? [text] : done);
+  }
+  /** Whether a line stands below a condition or a question. */
+  function inWay(index: number): boolean { for (let at = index - 1, { depth } = own[index]; at >= 0; at--) if (own[at].depth < depth) { if (isWay(own[at].text) || /:\s*$|^[^:]{1,40}:\s/.test(own[at].text)) return true; ({ depth } = own[at]); } return false; }
+  /** The step that stands before the one that is read. */
+  function lastStep(): Found | null { const last = out[out.length - 1]; return last && !isWay(last.text) ? found(last.text.replace(/\s*(?:\([^()]*\)|\[[^[\]]*\])\s*$/g, "")) : null; }
+  function spoken(words: string, name: string) { const own = words.split(/[^\p{L}]+/u).filter((word) => word.length > 3).map(wordStem), all = name.split(/[^\p{L}]+/u).map(wordStem); return own.length > 0 && own.every((word) => all.includes(word)); }
+  /** "Request more documents, wait for upload, check again": the last of them leads back. */
+  function doneBack(text: string): string[] {
+    const cut = /^(.*\S)\s*(?:,|;|\s(?:and|und)(?: then| dann)?)\s+(\S[^,;]*)$/iu.exec(text), again = cut && AGAIN.exec(cut[2]);
+    if (cut && again) { const words = tidy(again[1] ?? again[2]), stems = words.split(/[^\p{L}]+/u).filter((word) => word.length > 2).map(wordStem), to = [...out].reverse().map((line) => ({ line, first: tidy(line.text.split(/\s*[([]|\s*->\s*/)[0]) })).find(({ line, first }) => !isWay(line.text) && stems.length > 0 && stems.every((stem) => first.split(/[^\p{L}]+/u).map(wordStem).includes(stem))); if (to) { const done = doneIn(cut[1], false); if (done.length === 1) return [`${done[0]}, back to ${to.first}`]; } }
+    return doneIn(text, false);
+  }
+}
+/** "The ticket closes automatically after 5 days": the words and the time. */
+function withoutTime(text: string): { words: string; time: string } {
+  const cut = /^(.*?\p{L}.*?)[\s,]+((?:(?:no|not) later than|at the latest|at most|spätestens|innerhalb(?: von)?|within|after|binnen|nach|max\.?)\s+\d.*)$/iu.exec(text);
+  return cut && timeSaid(cut[2]) ? { words: cut[1], time: cut[2] } : { words: text, time: "" };
+}
+const isWay = (text: string) => /[:?？]\s*$/u.test(text) || IF.test(text) || /^(?:go on|otherwise|yes|no|ja|nein)(?!\p{L})/iu.test(text);
+/** "Not handed in within 30 days" without its "not"; null where it has none. */
+function withoutNot(text: string): string | null { const own = text.replace(/(?<!\p{L})(?:not|nicht|no|kein[en]?|never)(?!\p{L})\s*/iu, ""); return own === text ? null : own; }
+/** Of what is only said and not checked, what the page Rules can hold the cases to. */
+export const asideWords = ({ number, text }: { number: number; text: string }): string => `Line ${number}: “${text}” is a remark and is not checked${OTHER_PERSON.test(text) ? "; “Two steps by different people” on the Rules page does that" : ""}.`;

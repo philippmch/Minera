@@ -3700,6 +3700,13 @@ a.btn-ghost { text-decoration: none; }
 .written-steps-how dd { margin: 0; font-size: 13px; color: var(--ink-70); }
 .own-model > p.written-steps-problem { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--copper); font-size: 14px; }
 @media (max-width: 900px) { .written-steps-both { grid-template-columns: minmax(0, 1fr); } }
+/* Round RO: what was read otherwise than it is written. */
+.own-model > p.written-steps-aside { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--line); font-size: 14px; color: var(--ink-70); }
+.written-steps-read { margin: 0 0 12px; font-size: 14px; }
+.written-steps-read summary { cursor: pointer; }
+.written-steps-read table { margin: 8px 0; table-layout: fixed; width: 100%; }
+.written-steps-read td { vertical-align: top; overflow-wrap: anywhere; white-space: normal; }
+.written-steps-read code { white-space: pre-wrap; font: 13px/1.45 var(--font-mono); }
 .own-extra { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
 .own-extra h3 { margin: 0 0 6px; font-size: 1rem; }
 .own-extra-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; font-size: 14px; }

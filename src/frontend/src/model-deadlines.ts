@@ -12,11 +12,13 @@ import type { RuleResult } from "./case-rules";
 import { MET, MISSED, NOT_FOR, OPEN, RUNNING } from "./case-target";
 import { clockOffset, clockWall, type LogClock } from "./log-clock";
 import { modelFlow, notesOf } from "./model-flow";
+import type { FlatCases } from "./flat-cases";
 import type { LogCases } from "./over-time";
 import type { OwnModel } from "./own-model";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
-import { saidWords, timeSaid, type TimeSaid } from "./time-said";
+import { sameStep } from "./model-steps";
+import { saidWords, timeFrom, timeOfValue, timeSaid, type TimeSaid } from "./time-said";
 import { middleOf, workingDuration, type Measure } from "./timing-overview";
 import type { Trace } from "./types";
 
@@ -45,7 +47,13 @@ export interface Deadline {
   whole?: true;
   /** Round RN: of `within`: the log's steps drawn farther ahead. A case that did none of `from` is counted from the last of these it did. */
   earlier?: ReadonlySet<string>;
+  /** Round RO: steps that lead to another place the drawing has `by` at: "Closed after 5 days" is not for whom "User confirms" closed. */
+  elsewhere?: ReadonlySet<string>;
+  /** Round RO: only for the cases with this value ("P1: within 4 hours"); `column`: the log's column that has it, and how it is written there. */
+  only?: { value: string; column?: string; shown?: string };
 }
+/** "15 minutes after arrival": the first step of the case. */
+const ARRIVAL = /(?<!\p{L})(?:arrival|arriving|ankunft|eintreffen|beginning|(?:process|case) (?:start|begins?)|start of the (?:process|case)|prozessbeginn|arriv[ée]e|llegada)(?!\p{L})/iu;
 const WHOLE = /(?<!\p{L})(?:insgesamt|gesamt\p{L}*|durchlaufzeit\p{L}*|bearbeitungszeit gesamt|overall|in total|total (?:time|duration|lead time)|end[- ]to[- ]end|lead time|throughput time|turnaround(?: time)?|cycle time|whole (?:process|case)|au total|d[ée]lai global|en total|doorlooptijd)(?!\p{L})/iu;
 const USUAL = /(?<!\p{L})(?:average|avg|mean|typical(?:ly)?|usual(?:ly)?|durchschnitt\p{L}*|im schnitt|[üu]blich\p{L}*|typisch\p{L}*|ca|circa|about|etwa|moyenne|gemiddeld)(?!\p{L})|[øØ~≈]/iu;
 
@@ -62,6 +70,8 @@ export interface DeadlineKept {
   broken: readonly DeadlineCase[];
   /** Round RN: cases counted from an earlier step, as they left out the one right before. */
   farther?: number;
+  /** Round RO: whether it is for a case, where it is not for all. */
+  holds?: (index: number) => boolean;
   /** How long it typically takes (seconds); NaN where nothing was counted. */
   typical: number;
 }
@@ -87,7 +97,8 @@ export function drawnDeadlines(own: OwnModel, names: readonly string[]): Deadlin
     // From each step it is counted from, only these come next: else a case may have gone elsewhere.
     const alone = nodes.every((node) => !inLog(node).some((name) => own_.from.has(name)) || [...goes(node.id).steps].every((name) => may.has(name)) && !goes(node.id).ends);
     const ahead = own_.kind === "within" && !own_.whole ? without(without(earlier(own_.id), own_.from), may) : null;
-    found.push({ ...own_, alone, ...(ahead?.size ? { earlier: ahead } : {}) });
+    const twin = own_.whole || !byId.has(own_.id) ? [] : nodes.filter((node) => node.id !== own_.id && inLog(node).some((name) => own_.by.has(name))), elsewhere = without(without(new Set(twin.flatMap(({ id }) => [...comes(id).steps])), own_.from), may);
+    found.push({ ...own_, alone, ...(ahead?.size ? { earlier: ahead } : {}), ...(elsewhere.size ? { elsewhere } : {}) });
   };
   for (const node of nodes) {
     const time = waits(node);
@@ -118,12 +129,25 @@ export function drawnDeadlines(own: OwnModel, names: readonly string[]): Deadlin
     // The first step begins the case once: done again it does not begin it anew.
     add({ id: `whole ${text}`, kind: "within", text, at: null, time, from, by, then: new Set(), leads: null, whole: true });
   }
+  /** Round RO: "within 10 days of the repair": from that step, however many others stand between. */
+  const since = (text: string, id: string): ReadonlySet<string> | null => {
+    const said = timeFrom(text)?.from;
+    if (!said) return null;
+    const near = comes(id).steps, ahead = new Set([...earlier(id), ...near]), best = nodes.flatMap((node) => { const steps = inLog(node).filter((name) => ahead.has(name)); return steps.length ? [{ steps, like: Math.max(sameStep(said, node.name), ...steps.map((name) => sameStep(said, name))) }] : []; }).sort((a, b) => b.like - a.like || Number(b.steps.some((name) => near.has(name))) - Number(a.steps.some((name) => near.has(name))))[0];
+    if (best && best.like >= 0.5) return new Set(best.steps);
+    if (!ARRIVAL.test(said)) return null;
+    const first = nodes.filter(({ kind, within, byEvent }) => kind === "start" && within === null && !byEvent).flatMap((node) => { const step = inLog(node); return step.length ? step : [...goes(node.id).steps]; });
+    return first.length && first.every((name) => ahead.has(name)) ? new Set(first) : null;
+  };
   /** A remark that gives a time has a word for it, or holds nothing else. */
   const limits = (texts: readonly string[]) => { for (const text of texts) { const time = whole(text) ? null : timeSaid(text); if (time && (time.side !== null || time.only)) return { text, time }; } return null; };
   for (const node of nodes) {
     if (node.sign === "timer" && timeSaid(node.name)) continue;
-    const step = inLog(node), named = timeSaid(node.name), said = limits(notes.get(node.id) ?? []) ?? (named?.side === "within" ? { text: node.name, time: named } : null);
-    if (said && step.length) add({ id: node.id, kind: said.time.side === "after" ? "pause" : "within", ...said, at: node.name, from: comes(node.id).steps, by: new Set(step), then: new Set(), leads: null });
+    const step = inLog(node), named = timeSaid(node.name), texts = notes.get(node.id) ?? [], valued = texts.flatMap((text) => { const own_ = timeOfValue(text); return own_ ? [{ text, ...own_ }] : []; });
+    // "P1: within 4 hours" and "P2: within 1 day" at one step: each for its own cases.
+    if (step.length && valued.length > 1) for (const { text, value, time } of valued) add({ id: `${node.id} ${value}`, kind: time.side === "after" ? "pause" : "within", text, time, at: node.name, from: since(text.slice(text.indexOf(":") + 1), node.id) ?? comes(node.id).steps, by: new Set(step), then: new Set(), leads: null, only: { value } });
+    const said = limits(valued.length > 1 ? texts.filter((text) => !valued.some((one) => one.text === text)) : texts) ?? (named?.side === "within" ? { text: node.name, time: named } : null);
+    if (said && step.length) add({ id: node.id, kind: said.time.side === "after" ? "pause" : "within", ...said, at: node.name, from: since(said.text, node.id) ?? comes(node.id).steps, by: new Set(step), then: new Set(), leads: null });
   }
   for (const { id, from, to, name } of flows) {
     // At a choice a time says which way is gone.
@@ -140,8 +164,9 @@ interface Reading { /** How long it is, as it is counted. */ took: Measure; late
 /** The hours of a working day, for a time given in working hours. */
 const dayHours = (slots: readonly (readonly [number, number])[]) => slots.length ? slots.reduce((sum, [from, to]) => sum + to - from, 0) / 3600 / new Set(slots.map(([from]) => Math.floor(from / 86_400))).size : 8;
 
-function readingOf({ amount, unit, working }: TimeSaid, { clock, daysOff = [], hours }: DeadlineClock): Reading {
+function readingOf({ amount, unit, working, same }: TimeSaid, { clock, daysOff = [], hours }: DeadlineClock): Reading {
   const day = (time: number) => Math.floor(clockWall(clock, time).getTime() / DAY);
+  if (same) return { took: calendarSeconds, late: (from, to) => day(to) > day(from), soon: () => false, words: (seconds, long) => long(seconds) };
   if (working && unit !== "month" && unit !== "year") {
     // Working days are weekdays from midnight to midnight: what comes in on Monday at 16:00 has two of them until Wednesday at 16:00. A working week has five.
     const small = SECONDS[unit] < SECONDS.day, parsed = parseBusinessHours(small ? hours : "Mon-Fri 00:00-24:00"), slots = "error" in parsed ? [] : parsed.slots, took = workingSeconds(slots, (time) => clockOffset(clock, time), daysOff), most = amount * (unit === "week" ? 5 * 86_400 : SECONDS[unit]), long = small ? dayHours(slots) : 24;
@@ -157,22 +182,49 @@ function readingOf({ amount, unit, working }: TimeSaid, { clock, daysOff = [], h
   return { took: calendarSeconds, late: (from, to) => to - from > most * 1000, soon: SECONDS[unit] >= SECONDS.day ? (from, to) => (day(to) - day(from)) * 86_400 < most : (from, to) => to - from < most * 1000 - 60_000 * Math.min(1, most / 600), words };
 }
 
+const plain = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, " ");
+/** Round RO: the column whose values the times at one step are for: "P1" there is "P1" or "P1 - critical" in the log, "triage level 1" its "1". */
+function valueColumn(values: readonly string[], columns: FlatCases["columns"]): { label: string; at: Map<string, number>; values: readonly string[]; of: ArrayLike<number> } | null {
+  let best: { label: string; at: Map<string, number>; values: readonly string[]; of: ArrayLike<number>; named: number } | null = null;
+  for (const { label, values: all, of } of columns?.values() ?? []) {
+    const has = all.map(plain), at = new Map<string, number>();
+    let named = 0;
+    for (const value of values) {
+      const own = plain(value), last = own.split(" ").at(-1)!, before = own.split(" ").slice(0, -1).join(" "), speaks = before !== "" && plain(label).includes(before), start = (one: string, said: string) => one.startsWith(said) && !/^[\p{L}\d]/u.test(one.slice(said.length));
+      const found = [has.indexOf(own), ...speaks ? [has.indexOf(last)] : [], has.findIndex((one) => start(one, own)), ...speaks ? [has.findIndex((one) => start(one, last))] : [], has.findIndex((one) => one.length > 3 && own.length > 3 && sameStep(one, own) >= 0.85)].find((place) => place >= 0);
+      if (found !== undefined && ![...at.values()].includes(found)) { at.set(value, found); named += Number(speaks); }
+    }
+    if (at.size && at.size * 2 >= values.length && (!best || at.size > best.at.size || at.size === best.at.size && (named > best.named || named === best.named && all.length < best.values.length))) best = { label, at, values: all, of, named };
+  }
+  return best;
+}
+
 /** Holds every case against the times of the drawing. `left`: the ones set aside by hand. */
-export function* modelDeadlinesSlices(own: OwnModel, { table: { names, offsets, steps, ends }, running, end }: Pick<LogCases, "table" | "running" | "end">, how: DeadlineClock): Slices<DeadlineKept[]> {
+export function* modelDeadlinesSlices(own: OwnModel, { table: { names, offsets, steps, ends, columns }, running, end }: Pick<LogCases, "table" | "running" | "end">, how: DeadlineClock): Slices<DeadlineKept[]> {
   const place = new Map(names.map((name, step) => [name, step])), size = offsets.length - 1, kept: DeadlineKept[] = [];
-  for (const deadline of drawnDeadlines(own, names)) {
+  const drawn = drawnDeadlines(own, names), byStep = new Map<string | null, string[]>();
+  for (const { at, only } of drawn) if (only) { const held = byStep.get(at); if (held) held.push(only.value); else byStep.set(at, [only.value]); }
+  const columnOf = new Map([...byStep].map(([at, values]) => [at, valueColumn(values, columns)]));
+  for (let deadline of drawn) {
     yield;
-    const FROM = 1, BY = 2, THEN = 4, AHEAD = 8, role = new Uint8Array(names.length), { took, late, soon } = readingOf(deadline.time, how), { kind } = deadline, tells = deadline.then.size > 0;
-    for (const [all, bit] of [[deadline.from, FROM], [deadline.by, BY], [deadline.then, THEN], [deadline.earlier ?? [], AHEAD]] as const) for (const name of all) role[place.get(name)!] |= bit;
+    // A time for cases the log cannot tell from the others is held against none.
+    const column = deadline.only && columnOf.get(deadline.at), value = column?.at.get(deadline.only!.value);
+    if (deadline.only && value === undefined) continue;
+    if (column) deadline = { ...deadline, only: { ...deadline.only!, column: column.label, shown: column.values[value!] } };
+    const holds = column ? (index: number) => column.of[index] === value : null;
+    const FROM = 1, BY = 2, THEN = 4, AHEAD = 8, ELSEWHERE = 16, role = new Uint8Array(names.length), { took, late, soon } = readingOf(deadline.time, how), { kind } = deadline, tells = deadline.then.size > 0;
+    for (const [all, bit] of [[deadline.from, FROM], [deadline.by, BY], [deadline.then, THEN], [deadline.earlier ?? [], AHEAD], [deadline.elsewhere ?? [], ELSEWHERE]] as const) for (const name of all) role[place.get(name)!] |= bit;
     const lasted: number[] = [], broken: DeadlineCase[] = [];
     let of = 0, over = 0, followed = 0, farther = 0;
     yield* inChunks(size, (first, last) => { for (let index = first; index < last; index++) {
+      if (holds && !holds(index)) continue;
       let since = NaN, open = false, begun = false, last = -1, then = false, asked = false, past = false, came = false, ahead = NaN, far = false, worst: DeadlineCase | null = null;
       const wrong = (one: Omit<DeadlineCase, "index">) => { if (!worst || (one.how === "soon" ? one.took < worst.took : one.took > worst.took || worst.how === "soon")) worst = { index, ...one }; };
       for (let at = offsets[index]; at < offsets[index + 1]; at++) {
         const step = steps[at], is = role[step], time = ends[at];
         if (!is) continue;
         if (deadline.whole) { if (is & FROM && !begun) { begun = open = true; since = time; } if (is & BY && begun && !Number.isNaN(time)) last = at; continue; }
+        if (is & ELSEWHERE) { open = false; begun = true; }
         // Round RN: "Geldwäsche geprüft" left out: the time to the next step runs from the one before it.
         if (is & AHEAD && !begun && !Number.isNaN(time)) ahead = time;
         if (is & BY && !begun && !Number.isNaN(ahead)) { since = ahead; open = far = true; begun = true; }
@@ -195,7 +247,7 @@ export function* modelDeadlinesSlices(own: OwnModel, { table: { names, offsets, 
       of += Number(asked); over += Number(past); followed += Number(came); farther += Number(far && asked);
       if (worst) broken.push(worst);
     } });
-    if (of) kept.push({ deadline: tells || kind !== "timer" ? deadline : { ...deadline, then: new Set() }, of, over, followed, broken, ...(farther ? { farther } : {}), typical: lasted.length ? middleOf(Float64Array.from(lasted).sort()) : NaN });
+    if (of) kept.push({ deadline: tells || kind !== "timer" ? deadline : { ...deadline, then: new Set() }, of, over, followed, broken, ...(farther ? { farther } : {}), ...(holds ? { holds } : {}), typical: lasted.length ? middleOf(Float64Array.from(lasted).sort()) : NaN });
   }
   return kept;
 }
@@ -204,7 +256,8 @@ export function* modelDeadlinesSlices(own: OwnModel, { table: { names, offsets, 
 export const setAside = ({ columns }: Pick<OwnModel, "columns">, { deadline: { id } }: Pick<DeadlineKept, "deadline">): boolean => columns?.get(id) === "";
 
 const count = (value: number) => value.toLocaleString("en-US");
-const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}`;
+/** ", with Priority “P1”": whom a time is for. */
+const whom = ({ only }: Pick<Deadline, "only">) => only?.column ? ` with ${only.column} “${only.shown}”` : "";
 const verb = (value: number, many: string, one: string) => value === 1 ? one : many;
 
 /** "“Unterlagen prüfen”: innerhalb von 2 Arbeitstagen"; a clock by its own name. */
@@ -213,13 +266,19 @@ export const deadlineName = ({ text, at }: Pick<Deadline, "text" | "at">): strin
 export const tookWords = ({ time }: Pick<Deadline, "time">, how: DeadlineClock, long: (seconds: number) => string): ((seconds: number) => string) => { const { words } = readingOf(time, how); return (seconds) => words(seconds, long); };
 
 /** What does not keep to it, a sentence each, and one for how it goes otherwise. */
-export function deadlineWords({ deadline: { kind, time, from, by, then, leads }, of, over, followed, broken, farther = 0, typical }: DeadlineKept, long: (seconds: number) => string): { broken: string[]; line: string } {
+export function deadlineWords({ deadline: { kind, time, from, by, then, leads, only }, of, over, followed, broken, farther = 0, typical }: DeadlineKept, long: (seconds: number) => string): { broken: string[]; line: string } {
   const lasts = saidWords(time), told: string[] = [], late = broken.filter(({ how }) => how === "late").length, waits = broken.filter(({ how }) => how === "waits").length, soon = broken.filter(({ how }) => how === "soon").length, all = late + waits;
   const still = waits ? all === 1 ? " It still waits." : waits === all ? " They still wait." : ` ${count(waits)} of them still ${verb(waits, "wait", "waits")}.` : "", after = from.size <= 2 ? ` after ${quoted(from)}` : "";
+  const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}${whom({ only })}`;
   const usual = Number.isNaN(typical) ? "" : `Typically it takes ${long(typical)}`;
   if (kind === "pause") {
     if (soon) told.push(`${count(soon)} of ${cases(of)} ${verb(soon, "come", "comes")} to ${quoted(by)} sooner than ${lasts}${after}.`);
     return { broken: told, line: `${soon ? "" : `${of === 1 ? "The one case comes" : `All ${cases(of)} come`} to ${quoted(by)} ${lasts} or more${after}. `}${usual}.` };
+  }
+  if (time.same) {
+    const day = from.size <= 2 ? `the day of ${quoted(from)}` : "that day";
+    if (all) told.push(`${count(all)} of ${cases(of)} ${verb(all, "come", "comes")} to ${quoted(by)} only after ${day}.${still}`);
+    return { broken: told, line: `${all ? "" : `${of === 1 ? "The one case comes" : `All ${cases(of)} come`} to ${quoted(by)} on ${day}. `}${usual ? `${usual}.` : ""}` };
   }
   if (kind === "within" || !then.size) {
     if (all) told.push(`${count(all)} of ${cases(of)} ${verb(all, "take", "takes")} longer than ${lasts} to come to ${quoted(by)}${after}.${still}`);
@@ -232,11 +291,12 @@ export function deadlineWords({ deadline: { kind, time, from, by, then, leads },
 }
 
 /** The cases meant, as a filter and the comparison name them. */
-export function deadlinePicked({ deadline: { kind, time, by, then }, broken }: DeadlineKept): string {
-  const lasts = saidWords(time);
-  if (kind === "pause") return `cases that come to ${quoted(by)} sooner than ${lasts}`;
-  if (then.size && broken.some(({ how }) => how === "soon")) return `cases that do not keep to the ${lasts} for ${quoted(by)}`;
-  return `cases that take longer than ${lasts} to come to ${quoted(by)}${then.size ? ` and do not go on to ${quoted(then)}` : ""}`;
+export function deadlinePicked({ deadline: { kind, time, by, then, only }, broken }: DeadlineKept): string {
+  const lasts = saidWords(time), cases = `cases${whom({ only })}`;
+  if (time.same) return `${cases} that come to ${quoted(by)} only on a later day`;
+  if (kind === "pause") return `${cases} that come to ${quoted(by)} sooner than ${lasts}`;
+  if (then.size && broken.some(({ how }) => how === "soon")) return `${cases} that do not keep to the ${lasts} for ${quoted(by)}`;
+  return `${cases} that take longer than ${lasts} to come to ${quoted(by)}${then.size ? ` and do not go on to ${quoted(then)}` : ""}`;
 }
 /** "“Unterlagen geprüft” after 3.2 working days": what a case did instead. */
 export function deadlineCaseWords({ how, step, took }: DeadlineCase, names: readonly string[], words: (seconds: number) => string): string {
@@ -244,11 +304,12 @@ export function deadlineCaseWords({ how, step, took }: DeadlineCase, names: read
 }
 
 /** The time as a rule the cases are held to, for with which value it is broken most often and since when. */
-export function deadlineRule({ deadline, broken, of }: DeadlineKept, { table: { names, offsets, steps }, running }: Pick<LogCases, "table" | "running">): RuleResult {
-  const wrong = new Set(broken.map(({ index }) => index)), asks = names.map((name) => deadline.by.has(name) || deadline.then.has(name)), starts = names.map((name) => deadline.from.has(name)), ahead = names.map((name) => deadline.earlier?.has(name) ?? false), met = new Int8Array(offsets.length - 1);
+export function deadlineRule({ deadline, broken, of, holds }: DeadlineKept, { table: { names, offsets, steps }, running }: Pick<LogCases, "table" | "running">): RuleResult {
+  const wrong = new Set(broken.map(({ index }) => index)), asks = names.map((name) => deadline.by.has(name) || deadline.then.has(name)), starts = names.map((name) => deadline.from.has(name)), ahead = names.map((name) => deadline.earlier?.has(name) ?? false), elsewhere = names.map((name) => deadline.elsewhere?.has(name) ?? false), met = new Int8Array(offsets.length - 1);
   for (let index = 0; index < met.length; index++) {
+    if (holds && !holds(index)) { met[index] = NOT_FOR; continue; }
     let from = false, asked = false, early = false;
-    for (let at = offsets[index]; at < offsets[index + 1] && !asked; at++) { if ((from || early) && asks[steps[at]]) asked = true; if (ahead[steps[at]]) early = true; if (starts[steps[at]]) from = true; }
+    for (let at = offsets[index]; at < offsets[index + 1] && !asked; at++) { if ((from || early) && asks[steps[at]]) asked = true; if (ahead[steps[at]]) early = true; if (elsewhere[steps[at]]) from = early = false; if (starts[steps[at]]) from = true; }
     met[index] = wrong.has(index) ? MISSED : asked && !(deadline.whole && running[index] === RUNNING) ? MET : from && running[index] === RUNNING ? OPEN : NOT_FOR;
   }
   return { rule: { kind: "has", a: "", b: "" }, met, kept: { met: of - wrong.size, missed: wrong.size }, broken: [...wrong], how: null, groups: null, missing: null, cut: 0 };

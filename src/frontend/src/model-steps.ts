@@ -4,7 +4,7 @@
 // as they are, no case did a single thing the model says: "Each of the 3,778 cases does something else". The names are matched
 // here by their words, whoever knows better can change it, and what the log does not record is left out of the check instead of
 // being missing in every case.
-import { isStep, mayLack, type BpmnFile } from "./bpmn-file";
+import { isBeginOrEnd, isStep, mayLack, type BpmnFile } from "./bpmn-file";
 import { likeliestFirst } from "./same-steps";
 import { stepSpelling } from "./step-names";
 
@@ -20,19 +20,19 @@ const NOT = new Set("not no non un nicht kein keine ohne without never nie pas n
 const FORMS = new Map(Object.entries({ sent: "send", paid: "pay", made: "make", done: "do", held: "hold", told: "tell", bought: "buy", chosen: "choose", written: "write", withdrawn: "withdraw", taken: "take", given: "give", built: "build", met: "meet", brought: "bring",
   gesendet: "send", gesandt: "send", versandt: "versend", geschrieben: "schreib", unterschrieben: "unterschreib", eingegangen: "eingeh", ausgegangen: "ausgeh", abgeschlossen: "abschliess", angenommen: "annehm", uebernommen: "uebernehm", vorgenommen: "vornehm", entschieden: "entscheid", beschlossen: "beschliess", getroffen: "treff", gestrichen: "streich", erhalten: "erhalt", angeboten: "anbiet", bezogen: "bezieh", eingezogen: "einzieh", ueberwiesen: "ueberweis", abgewiesen: "abweis", zurueckgewiesen: "zurueckweis", angerufen: "anruf", abgebrochen: "abbrech", besprochen: "besprech", begonnen: "beginn", geliefert: "liefer" }));
 /** Round RK: words for one and the same work, by their stems: "Erinnerung senden" is "Erinnerung verschickt". */
-const ALIKE = new Map(Object.entries({ verschick: "send", versend: "send", schick: "send", zuschick: "send", zusend: "send", abschick: "absend", dispatch: "send" }));
+const ALIKE = new Map(Object.entries({ verschick: "send", versend: "send", schick: "send", zuschick: "send", zusend: "send", abschick: "absend", dispatch: "send", arriv: "receiv", eintreff: "eingeh", eintriff: "eingeh", eintraf: "eingeh", eingetroff: "eingeh" }));
 /** "geprüft" has a "ge" of its form, "eingehen" and "freigeben" one of their own. */
 const PREFIXED = /^(ab|an|auf|aus|bei|durch|ein|fest|frei|gegen|her|hin|los|mit|nach|nieder|um|unter|vor|weg|weiter|wieder|zu|zurueck|zusammen|bereit|statt|teil)ge(?![bh]en$)(?=[a-z]{3})/;
 const ENDING = /(?:ations?|ierungen|ierung|ungen|ung|ments?|ings?|ed|ieren|iert|tion|ions?|als?|en|et|te|es|er|e|t|s|n)$/;
 
 const unprefixed = (word: string) => word.replace(PREFIXED, "$1").replace(/^ge(?=[a-z]{3,}(?:t|en)$)/, "");
-/** A word down to what its forms share: "geprüft", "prüfen" and "Prüfung" are "pruef", "approved" and "approval" "approv". */
+/** Round RO: the "t" of "grant" and "count" is no ending. A word down to what its forms share: "geprüft", "prüfen" and "Prüfung" are "pruef", "approved" and "approval" "approv". */
 export function wordStem(word: string): string {
   const own = stepSpelling(word), known = FORMS.get(own);
   if (known) return ALIKE.get(known) ?? known;
   if (/\d/.test(own)) return own;
   let stem = unprefixed(own);
-  for (let turn = 0; turn < 2; turn++) { const cut = stem.replace(ENDING, ""); if (cut.length < 3) break; stem = cut; }
+  for (let turn = 0; turn < 2; turn++) { const cut = stem.replace(ENDING, ""); if (cut.length < 3 || cut.length === stem.length - 1 && /(?<!n)nt$/.test(stem) && !own.startsWith("ge")) break; stem = cut; }
   stem = stem.replace(/([bdfglmnprt])\1$/, "$1");
   return ALIKE.get(stem) ?? stem;
 }
@@ -49,7 +49,14 @@ function joinedVerb(words: string[]): string[] {
 }
 
 interface Words { stems: string[]; not: boolean; numbers: string; /** Its words as one, for a name written together elsewhere. */ whole: string; }
+/** Round RO: the words of what was looked at lately. A procedure is read again with each letter typed, every part of it beside every step of the log. */
+const lately = new Map<string, Words>(), LATELY = 20_000;
 function wordsOf(name: string): Words {
+  let own = lately.get(name);
+  if (!own) { if (lately.size >= LATELY) lately.clear(); lately.set(name, own = wordsIn(name)); }
+  return own;
+}
+function wordsIn(name: string): Words {
   // "2.1 Antrag prüfen", "A07 - Check": how a drawing numbers its steps is no part of their names.
   const bare = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replace(/^\s*(?:[A-Za-z]{0,2}\d+(?:\.\d+)*[.):]?\s*[-–:.)]*\s+)(?=\p{L})/u, "");
   const all = joinedVerb(bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean)), said = all.map((word) => stepSpelling(word)), kept = all.filter((_, index) => !SMALL.has(said[index]) && !NOT.has(said[index]));
@@ -57,7 +64,8 @@ function wordsOf(name: string): Words {
   return { stems, not: said.some((word) => NOT.has(word)), numbers: said.filter((word) => /^\d+$/.test(word)).join(" "), whole: kept.map((word) => unprefixed(stepSpelling(word))).join("") };
 }
 
-function pairsIn(text: string): Map<string, number> { const own = new Map<string, number>(); for (let at = 0; at + 1 < text.length; at++) { const pair = text.slice(at, at + 2); own.set(pair, (own.get(pair) ?? 0) + 1); } return own; }
+const pairsLately = new Map<string, ReadonlyMap<string, number>>();
+function pairsIn(text: string): ReadonlyMap<string, number> { let own = pairsLately.get(text); if (!own) { const pairs = new Map<string, number>(); for (let at = 0; at + 1 < text.length; at++) { const pair = text.slice(at, at + 2); pairs.set(pair, (pairs.get(pair) ?? 0) + 1); } if (pairsLately.size >= LATELY) pairsLately.clear(); pairsLately.set(text, own = pairs); } return own; }
 /** Letters two words share, for words written together in one name and apart in the other. */
 function sameLetters(a: string, b: string): number {
   const one = pairsIn(a), two = pairsIn(b);
@@ -96,12 +104,21 @@ export function sameStep(a: string, b: string): number {
   return Math.min(0.98, Math.max(words, letters >= (more > fewer ? 0.72 : 0.85) ? letters : 0));
 }
 
+/** Round RO: whether a sentence speaks of a step: all words of its name are in it, "The customer hands the parcel in at a shop" has "Parcel handed in". 0 to 0.8. */
+export function spokenOf(sentence: string, name: string): number {
+  const one = wordsOf(sentence), two = wordsOf(name), left = [...one.stems];
+  if (one.not !== two.not || !two.stems.length || !two.stems.some((word) => word.length > 2)) return 0;
+  for (const word of two.stems) { const at = left.findIndex((other) => alikeWord(word, other) >= (two.stems.length > 1 ? 0.8 : 1)); if (at < 0) return 0; left.splice(at, 1); }
+  // A single word says less the more others there are.
+  return left.length > (two.stems.length > 1 ? 8 : 4) ? 0.6 : left.length > 3 && two.stems.length === 1 ? 0.7 : 0.8;
+}
+
 /** From here on two names are taken for one step, and from here on without a question. */
 const TAKEN = 0.6, SURE = 0.85;
 
 /** Finds the log's step for each of the model's, the surest first; none is taken twice. */
 export function guessedSteps(model: readonly ModelStep[], log: readonly string[]): GuessedSteps {
-  const pairs = model.flatMap((step, place) => log.map((name, at) => ({ step, place, name, at, like: sameStep(step.name, name) }))).filter(({ like }) => like >= TAKEN);
+  const pairs = model.flatMap((step, place) => log.map((name, at) => ({ step, place, name, at, like: sameStep(step.name, name) }))).filter(({ step, like }) => like >= (step.event && isBeginOrEnd(step.name) ? SURE : TAKEN)); // Round RO: a drawing's "Start" was taken for "Search started".
   // Where the work and its outcome are both drawn, "Darlehen auszahlen" and then the end "Darlehen ausgezahlt", the log's step is the work.
   const less = ({ event, clock }: ModelStep) => event || clock ? 0.1 : 0;
   pairs.sort((a, b) => b.like - less(b.step) - (a.like - less(a.step)) || a.place - b.place || a.at - b.at);

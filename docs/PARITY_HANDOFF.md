@@ -17502,6 +17502,54 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RO, the hundred-ninety-first usability round: a procedure is read as people write it, sentences and all, and steps may come at any time
+(big logs/speed/memory line, on RN). Frontend only.
+
+RN reads one step a line. What people paste is a procedure: "For damages above 5,000 EUR an assessor is ordered and the damage assessed", "If not handed in within 30 days the label expires". Eight such texts were written for eight logs before looking at the app. Each long sentence became one box that no case ever did, so the check said "0 of 9,000 cases" or "No case does just what the model says".
+
+| | before | now |
+|---|---|---|
+| A help desk's procedure (9,000 tickets) | 0 cases do it | 93%; the rest are the reopened ones |
+| An insurer's (4,800 claims), a consulate's (6,000 visas) | sentences as steps | 47% and over 99% |
+| "… is ordered and the damage assessed", "User confirms or ticket closes", "grant or refuse visa", "an estimate, which we check", "Measure metals (1-2 times) and count germs, in any order" | one step | two, one after the other, either, or in any order |
+| "If not handed in within 30 days the label expires", "Ab 400.000 Euro braucht es ein Zweitvotum", "Declined claims end after step 2", "check again", "back to 3" | one step, or a problem | the condition, the end, the way back |
+| What a line was read as | – | "3 lines were not read word for word": as written beside as read, and "Write them like that" |
+| A step with no place in the order ("Customer calls", "Applicants can withdraw at any point") | a difference in every case that has it | "At any time: …", in the list or as a remark in a drawing; "(end)" for one that may end a case; one click for all that are in the log and not written |
+| "P1 within 4 hours, P2 within 1 day" | one time for all, or none | each for its own cases: "365 of 2,638 cases with priority “P2” take longer than 1 day …" |
+| "within 10 days of the repair", "90 days after application", "the same day" | counted from the step before, or not read | from the step it names; by the calendar day |
+| "Closed (after 5 days)" on one way, "Closed" at the end of the other | 8,911 cases "too soon" | 1,172, those that came that way |
+| A drawing's "Start" beside "Search started" in the log | taken for that step: 6,806 cases "leave it out" | not a step |
+| "44% of the cases take the most common path" in "In short" | leads to the process map | also "Check against how it should go", which opens the list |
+
+What changed:
+- said-steps.ts (new): `toldLines` puts sentences into RN's plain lines, by the names of the log's steps. A line in which none is found stays as it is. written-process.ts calls it and gives back `read`, `plain`, `aside`; `overSteps`: after which steps nine in ten cases are over.
+- any-time.ts (new): read out of the drawing's remarks, so it travels in the BPMN file and works for any drawing. `OwnModel.any` and `.over`; `untilOver` in model-check.ts.
+- time-said.ts: `timeFrom`, `timeOfValue`, `sayTimes`, `same`. model-deadlines.ts: `only`, `elsewhere`, `holds`, `valueColumn`.
+- model-steps.ts: `spokenOf` (a sentence that has all words of a step's name), a bare "Start" needs its own name, the words of names are kept. ask-to-write.ts (new) and InShort.tsx: the way to the list.
+
+Timed: with 400 different steps in the log a letter typed took 0.35 to 0.6 s with the first version and takes 2 to 4 ms now; pasting takes under 0.1 s, sixty long sentences 1.6 s.
+
+Checked: the whole frontend test run without LM-C328 (17,265 tests, two shards, 14 minutes): 17,261 passed, four ran into their 5 seconds while the browser and the switched-off rules ran beside it, and pass by themselves. Merged with LM-C328 (96b7c8b) in a copy, without a conflict: the 2,267 tests of what either touches pass. In Chrome: seven of the eight logs with their texts; four of them from "In short" to the list, the check, the BPMN file opened again and a reload, one of these on a phone in dark. The report as a web page (the help desk's). Counted apart from the app in Python, all the same: the three priorities' late tickets, 1,172 closed without a confirmation, 24 labels on a later day. Twenty-nine rules of this round switched off one at a time: a test fails for each, for one of them only after a test was sharpened. No C++ changed.
+
+Lessons:
+- Write the texts first, as their authors would, then open the app. RN's own examples were all in the form it reads.
+- "No case does what the model says" is mostly a misread model. Look at the picture and the names before believing it.
+- The harness that prints how a text is read hid its "Start" lines; the wrong match stood there all along.
+
+Ideas for RP, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The former version is only checked against a log if it was opened in it; it could check both by itself. Compare holds groups against one version, not against both.
+- "Lab analysis" and "CT report" are asked of every patient, though their samples are only taken "as needed": where a step always follows one that is optional, ask whether it is optional too (3,895 of 5,000 cases).
+- "triage level 1 immediately" is dropped from the times without a word. A claim that "comes in and is registered" keeps only one of the log's two steps.
+- "must be a different person than in step 4" is said to be a remark; it could set the rule on the Rules page.
+- The report does not offer the list; only "In short" does.
+- Drawings: a process that goes on on another page is read as one process a page; SmartArt, PlantUML, ARIS (.aml) and XPDL are not read. A diamond that is a step ("Approval") is one in the check but not in a simulation.
+- A way that ends everything (a "terminate" end) while others go on: the others are still asked for.
+- Token replay, footprints and decisions of a drawing use the log's names; "Simulate this model" still takes the drawing's own.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and "Simulate a log" were not redone.
+- Object-centric comparison: nothing is said of how kinds go together, and it has no download.
+- The smaller ones under "Ideas for RJ" below stand.
+
 Round RN, the hundred-ninetieth usability round: whoever has no drawing of the process writes its steps down as a list, and the scores of a check against one's own model agree with each other
 (big logs/speed/memory line, on RM, with LM-C327 merged). Frontend only.
 

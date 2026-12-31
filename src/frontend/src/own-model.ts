@@ -4,12 +4,13 @@
 // were two steps, and what the drawing shows as an event was no step at all. The answer was that no case does what the model
 // says, 100% of them something it does not have. Which step is which is found here first (model-steps.ts), can be changed, and is
 // remembered for the log's next export; the model is then written with the log's names (bpmn-for-log.ts) and checked.
+import { anyTimeSteps } from "./any-time";
 import { bpmnForLog, pnmlForLog } from "./bpmn-for-log";
 import { isStep, mayLack, processName, readBpmn, type BpmnFile } from "./bpmn-file";
 import { drawingAsBpmn } from "./drawing-file";
 import { bpmnDrawing, type BpmnDrawing, type StepFigure } from "./bpmn-picture";
 import { markupText } from "./markup-sheets";
-import type { ModelCheck } from "./model-check";
+import { untilOver, type ModelCheck } from "./model-check";
 import { exchangePetriModel, requestModelExchange, defaultModelExchange } from "./model-exchange";
 import { drawnSteps, guessedSteps, matchedSteps, onlyInLog, type ModelStep, type StepMatch } from "./model-steps";
 import { shareText } from "./share-words";
@@ -37,6 +38,9 @@ export interface OwnModel {
   uncounted: ReadonlySet<string>;
   /** Round RJ: which column decides a choice of the drawing, by the choice's id, where that was chosen by hand; "" for none. */
   columns?: ReadonlyMap<string, string>;
+  /** Round RO: the log's steps a remark lets come at any time, and those of them that may end a case wherever it stands. */
+  any?: ReadonlySet<string>;
+  over?: ReadonlySet<string>;
 }
 /** What is remembered of a model besides its file. */
 export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; columns?: [string, string][]; }
@@ -58,10 +62,12 @@ const uncountedIn = (names: Names, kept: Iterable<string>) => { const has = new 
 export function drawnModel(name: string, text: string, names: Names, before: Partial<RememberedModel> = {}): OwnModel | null {
   const bpmn = readBpmn(text), all = bpmn ? drawnProcesses(bpmn) : [];
   if (!bpmn || !all.length) return null;
-  const read = (process: string) => matched(drawnSteps(bpmn, process), names, before.chosen);
+  // Round RO: "At any time: Reassigned" says of a step that it has no place in the order: it is none of those drawn, and counts nowhere.
+  const { any, over } = anyTimeSteps(bpmn.notes.map(({ text: said }) => said), names);
+  const read = (process: string) => { const steps = drawnSteps(bpmn, process), own = new Set(steps.map(({ name: step }) => step)); return matched(steps, any.size ? names.filter((step) => !any.has(step) || own.has(step)) : names, before.chosen); };
   // Of several pools the one the log is of: with the most of its steps in it.
   const pool = all.some(({ id }) => id === before.process) ? before.process! : all.map(({ id, steps }) => ({ id, steps, found: all.length > 1 ? matchedSteps(read(id).match) : 0 })).sort((a, b) => b.found - a.found || b.steps - a.steps)[0].id;
-  return { name, text, bpmn, process: pool, pnml: null, ...read(pool), uncounted: uncountedIn(names, before.uncounted ?? []), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}) };
+  return { name, text, bpmn, process: pool, pnml: null, ...read(pool), uncounted: uncountedIn(names, [...before.uncounted ?? [], ...before.uncounted && before.text === text ? [] : any]), ...(any.size ? { any, over } : {}), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}) };
 }
 
 /** Opens a model file, or throws a DrawingError in words; null where it is checked as it is: a net whose steps are all named as in the log, or a file only the server can say what is wrong with. */
@@ -180,9 +186,10 @@ export function stepCases({ match }: Pick<OwnModel, "match">, alignments: Alignm
 }
 
 /** Round RN: the alignments as the cases are told of: a step only the log has that does not count is no difference in the scores and paths either. */
-export function countedAlignments(alignments: Alignments, activities: MineraExport["activities"], uncounted: ReadonlySet<string>): Alignments {
+export function countedAlignments(alignments: Alignments, activities: MineraExport["activities"], uncounted: ReadonlySet<string>, over?: ReadonlySet<string>): Alignments {
   if (!uncounted.size) return alignments;
-  const aside = (move: AlignmentMove) => move.type === "log" && uncounted.has(move.activity_name ?? (move.activity === null ? "" : activities[move.activity]?.name ?? "")), without = (moves: AlignmentMove[]) => moves.some(aside) ? moves.filter((move) => !aside(move)) : moves;
+  const ended = (moves: AlignmentMove[]) => over?.size ? untilOver(moves, (move) => move.activity_name ?? (move.activity === null ? "" : activities[move.activity]?.name ?? ""), over) : moves;
+  const aside = (move: AlignmentMove) => move.type === "log" && uncounted.has(move.activity_name ?? (move.activity === null ? "" : activities[move.activity]?.name ?? "")), without = (all: AlignmentMove[]) => { const moves = ended(all); return moves.some(aside) ? moves.filter((move) => !aside(move)) : moves; };
   const variants = alignments.variants.map((variant) => { const moves = without(variant.moves); return moves === variant.moves ? variant : { ...variant, moves, ...(variant.alternatives ? { alternatives: variant.alternatives.map(without) } : {}), ...(variant.optimal_alignments ? { optimal_alignments: variant.optimal_alignments.map(without) } : {}) }; });
   return { ...alignments, variants, ...(alignments.activity_deviations ? { activity_deviations: alignments.activity_deviations.filter(({ activity, activity_name }) => !uncounted.has(activity_name ?? (activity === null ? "" : activities[activity]?.name ?? ""))) } : {}) };
 }

@@ -7,6 +7,7 @@ import { isMermaid } from "../mermaid-file";
 import { onlyInLog } from "../model-steps";
 import { drawnModel, matchedStepsOf } from "../own-model";
 import { writeStored } from "../storage";
+import { ANY_TIME_LINE } from "../any-time";
 import { withText, WRITTEN_KEY, writtenProcess } from "../written-process";
 import { BpmnPanel } from "./OwnModel";
 
@@ -21,14 +22,15 @@ const HOW: readonly [string, string][] = [
   ["Approve invoice (max. 5 days)", "a time to hold the cases to"],
   ["rejected: back to Register invoice", "the way back; “end” where the process is over"],
   ["Purchasing: Post goods receipt", "who does it"],
+  ["At any time: Customer calls", "a step with no place in the order"],
 ];
 /** A whole model in the text: what an assistant or a wiki gives (Mermaid), or a file opened in an editor. */
 const isModel = (text: string) => isMermaid(text) || /^\s*(?:<\?xml|<(?:[\w.-]+:)?(?:definitions|mxfile|mxGraphModel)\b)/.test(text);
 
 /** Round RN: the process written down step by step, drawn while it is written, and then checked like a drawing. */
-export function WrittenSteps({ start, names, busy, error, usual, onCheck, onClose }: { start: string; names: readonly string[]; busy: boolean; error: string | null; /** The way most cases take, to start from. */ usual: string; onCheck: (file: File) => void; onClose: () => void }) {
+export function WrittenSteps({ start, names, over, busy, error, usual, onCheck, onClose }: { start: string; names: readonly string[]; /** Steps after which cases are over. */ over?: ReadonlySet<string>; busy: boolean; error: string | null; /** The way most cases take, to start from. */ usual: string; onCheck: (file: File) => void; onClose: () => void }) {
   const [text, setText] = useState(start), later = useDeferredValue(text), [all, setAll] = useState(false), area = useRef<HTMLTextAreaElement>(null);
-  const written = useMemo(() => isModel(later) ? null : writtenProcess(later, names), [later, names]);
+  const written = useMemo(() => isModel(later) ? null : writtenProcess(later, names, over), [later, names, over]);
   // Mermaid and the like go the way a file goes.
   const [pasted, setPasted] = useState<{ of: string; bpmn: string | null; problem: string | null } | null>(null);
   useEffect(() => {
@@ -44,26 +46,32 @@ export function WrittenSteps({ start, names, busy, error, usual, onCheck, onClos
   const found = useMemo(() => own ? matchedStepsOf(own, names) : new Set<string>(), [own, names]);
   const steps = own?.steps.filter(({ name: step, clock }) => !clock || own.match.get(step)?.length) ?? [], lacking = own ? steps.filter(({ name: step }) => !own.match.get(step)?.length).map(({ name: step }) => step) : [];
   const figures = useMemo(() => own?.bpmn ? new Map(own.bpmn.nodes.flatMap((node): [string, StepFigure][] => node.process === own.process && isStep(node, own.bpmn!) && !own.match.get(node.name)?.length && !mayLack(node) ? [[node.id, { figure: null, wrong: null, tint: 0, absent: true, title: `${node.name}\nNot found in the log` }]] : [])) : null, [own]);
-  const left = useMemo(() => own ? onlyInLog(own.match, names) : names.filter((step) => !written?.steps.includes(step)), [own, names, written]);
+  const left = useMemo(() => own ? onlyInLog(own.match, names).filter((step) => !own.any?.has(step)) : names.filter((step) => !written?.steps.includes(step)), [own, names, written]);
   /** A step of the log goes in below the line the cursor stands in, as far in as that one. */
   const add = (step: string) => {
     const at = area.current && document.activeElement !== document.body && area.current.selectionEnd || text.length, end = text.indexOf("\n", at) < 0 ? text.length : text.indexOf("\n", at), line = text.slice(text.lastIndexOf("\n", end - 1) + 1, end), indent = /^\s*/.exec(line)![0], own_ = line.trim() || !text.trim() ? `${text.trim() ? "\n" : ""}${indent}${step}` : step, next = text.slice(0, end) + own_ + text.slice(end);
     setText(next);
     requestAnimationFrame(() => { area.current?.focus(); area.current?.setSelectionRange(end + own_.length, end + own_.length); });
   };
-  const problem = pasted?.problem;
+  const write = (next: string) => { setText(next); writeStored(WRITTEN_KEY, next); };
+  const read = written?.read ?? [], problem = pasted?.problem;
   return <section className="panel conf-panel own-model written-steps" aria-label="The steps written down">
     <div className="panel-head"><h2>How the process should go</h2><span className="panel-meta">one step a line</span></div>
-    <p>Write its steps as they should come, or paste them from a procedure, a table or a Mermaid chart. Steps may be named differently from the log's.</p>
+    <p>Write its steps as they should come, or paste a procedure, a table or a Mermaid chart. Whole sentences are read too, and steps may be named differently from the log's.</p>
     <div className="written-steps-both">
       <div>
         <textarea ref={area} aria-label="The steps, one a line" spellCheck={false} value={text} rows={Math.min(24, Math.max(12, text.split("\n").length + 2))} placeholder={"Register invoice\nIf Amount over 25,000: Second approval\nPayment run (max. 14 days)"} onChange={(change) => { setText(change.target.value); writeStored(WRITTEN_KEY, change.target.value); }}
           onKeyDown={(key) => { if (key.key === "Enter" && (key.ctrlKey || key.metaKey) && own && found.size) { key.preventDefault(); onCheck(new File([bpmn!], name, { type: "application/xml" })); } }} />
-        {left.length > 0 && <div className="written-steps-left"><span>In the log and not written:</span>{(all ? left : left.slice(0, CHIPS)).map((step) => <button type="button" className="written-step" key={step} title="Add it below the line the cursor stands in" onClick={() => add(step)}>+ {step || "“ ”"}</button>)}{!all && left.length > CHIPS && <button type="button" className="link-button" onClick={() => setAll(true)}>{count(left.length - CHIPS)} more</button>}</div>}
+        {left.length > 0 && <div className="written-steps-left"><span>In the log and not written:</span>{(all ? left : left.slice(0, CHIPS)).map((step) => <button type="button" className="written-step" key={step} title="Add it below the line the cursor stands in" onClick={() => add(step)}>+ {step || "“ ”"}</button>)}{!all && left.length > CHIPS && <button type="button" className="link-button" onClick={() => setAll(true)}>{count(left.length - CHIPS)} more</button>}{own && <button type="button" className="link-button" title="Adds a line “At any time: …”: they have no place in the order, and count nowhere" onClick={() => write(`${text.trimEnd()}\n${ANY_TIME_LINE} ${left.join(left.some((step) => step.includes(",")) ? "; " : ", ")}`)}>{left.length > 1 ? "They may all" : "It may"} come at any time</button>}</div>}
       </div>
       <details className="written-steps-how" open><summary>Choices, times and who does it</summary><dl>{HOW.map(([example, words]) => <div key={example}><dt><code>{example}</code></dt><dd>{words}</dd></div>)}</dl></details>
     </div>
     {(written?.problems ?? []).map((line) => <p className="written-steps-problem" key={line}>{line}</p>)}
+    {(written?.aside ?? []).map((line) => <p className="written-steps-aside" key={line}>{line}</p>)}
+    {read.length > 0 && <details className="written-steps-read"><summary>{read.length === 1 ? "1 line was" : `${count(read.length)} lines were`} not read word for word</summary>
+      <table className="activity-table"><thead><tr><th>As it is written</th><th>As it is read</th></tr></thead><tbody>{read.map(({ number, said, as }, at) => <tr key={`${number} ${at}`}><td>{said}</td><td>{as.map((one, place) => <code key={place}>{one}{"\n"}</code>)}</td></tr>)}</tbody></table>
+      <p><button type="button" className="link-button" title="Puts the lines there as they are read, to go on from" onClick={() => write(written!.plain)}>Write them like that</button></p>
+    </details>}
     {error && <p className="miner-card-error" role="alert">{error}</p>}
     {problem && <p className="miner-card-error" role="alert">{problem}</p>}
     {own && <p role="status">{lacking.length ? `${count(steps.length - lacking.length)} of ${count(steps.length)} steps are in the log. Not found: ${quoted(lacking.slice(0, 5))}${lacking.length > 5 ? ` and ${count(lacking.length - 5)} more` : ""}. No case is asked for ${lacking.length === 1 ? "it" : "them"}; which step of the log ${lacking.length === 1 ? "it is" : "each is"} can be chosen after the check.` : `All ${count(steps.length)} steps are in the log.`}</p>}

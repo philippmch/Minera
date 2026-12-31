@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { askToWrite } from "../ask-to-write";
 import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
 import { wholeFlatCases } from "../flat-cases";
@@ -118,6 +119,7 @@ function Sentences({ items, hold: holdTo, keep, busy, first = items.length }: Ac
         {/* Round LM-C253: "Timing" led to a page where the sentence had to be found again before its cases could be kept. */}
         {keep && cases && <button type="button" className="link-button in-short-keep" disabled={busy} title={`Filter the log to the ${cases.words}, on every view. Undo brings the others back.`} onClick={() => keep(cases)}>{cases.count === 1 ? "Keep only that one" : `Keep only those ${cases.count.toLocaleString("en-US")}`}</button>}
         {keep && parts?.map(({ name, cases: own }) => <button key={name} type="button" className="link-button in-short-keep" disabled={busy} title={`Filter the log to the ${own.words}, on every view. Undo brings the others back.`} onClick={() => keep(own)}>{`Keep “${name}” (${own.count.toLocaleString("en-US")})`}</button>)}
+        {at!.way && <>{" "}<a href="#/view/conformance" title="Write or paste the steps as they should come. Every case is then held against them." onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) askToWrite(); }}>Check against how it should go</a></>}
         {steps && <>{" "}<KeepMainSteps of={steps} plain /></>}
         {hold && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => holdTo(hold)}>Hold cases to it</button>}</li>))}</ul>
   );

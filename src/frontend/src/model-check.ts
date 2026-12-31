@@ -75,15 +75,27 @@ function differencesOf(moves: readonly AlignmentMove[], nameOf: (move: Alignment
   return found.sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind));
 }
 
-/** What the alignments of a log say of its cases. `uncounted`: steps only the log has that are no difference (round RI); `has`: steps the model has, also where no case does one as it says (round RM). */
-export function modelCheck(alignments: Alignments, activities: MineraExport["activities"], uncounted?: ReadonlySet<string>, has?: Iterable<string>): ModelCheck {
+/** Round RO: of a case that ended with a step that may end it anywhere ("Application withdrawn") nothing more is asked. */
+export function untilOver(moves: AlignmentMove[], nameOf: (move: AlignmentMove) => string, over: ReadonlySet<string>): AlignmentMove[] {
+  let last = moves.length - 1;
+  while (last >= 0 && (moves[last].type === "model" || silent(moves[last]))) last--;
+  if (last < 0 || moves[last].type !== "log" || !over.has(nameOf(moves[last]))) return moves;
+  // Where the search put the step among those left out says nothing.
+  let from = last;
+  while (from > 0 && (moves[from - 1].type === "model" || silent(moves[from - 1]) || moves[from - 1].type === "log" && over.has(nameOf(moves[from - 1])))) from--;
+  return moves.filter((move, at) => at < from || move.type !== "model" || silent(move));
+}
+
+/** What the alignments of a log say of its cases. `uncounted`: steps only the log has that are no difference (round RI); `has`: steps the model has, also where no case does one as it says (round RM); `over`: steps that may end a case anywhere (round RO). */
+export function modelCheck(alignments: Alignments, activities: MineraExport["activities"], uncounted?: ReadonlySet<string>, has?: Iterable<string>, over?: ReadonlySet<string>): ModelCheck {
   const nameOf = (move: AlignmentMove) => move.activity_name ?? (move.activity === null ? "?" : activities[move.activity]?.name ?? "?");
   const inModel = new Set<string>(has), looked = new Set<object>();
   // A step any case does as the model says, or should have done, is one the model has.
   for (const { moves } of alignments.variants) for (const move of moves) if (move.type !== "log" && !silent(move) && !looked.has(move)) { looked.add(move); inModel.add(nameOf(move)); }
   const paths: DifferingPath[] = [];
   let differing = 0;
-  for (const { moves: every, count, activities: steps, activity_names } of alignments.variants) {
+  for (const { moves: all, count, activities: steps, activity_names } of alignments.variants) {
+    const every = over?.size ? untilOver(all, nameOf, over) : all;
     const moves = uncounted?.size ? every.filter((move) => move.type !== "log" || !uncounted.has(nameOf(move))) : every;
     if (!moves.some((move) => move.type !== "sync" && !silent(move))) continue;
     paths.push({ steps: activity_names ?? steps.map((id) => id === null ? "?" : activities[id]?.name ?? "?"), count, differs: differencesOf(moves, nameOf, inModel) });

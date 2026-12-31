@@ -8,7 +8,8 @@ import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-ch
 import { DRAWING_FILES, DrawingError } from "../drawing-file";
 import { countedAlignments, differencesIn, knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, stepsThatFit, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
 import { keepFormer, knownOfVersion } from "../model-versions";
-import { pathsAsText, textOf, writtenBefore } from "../written-process";
+import { takeAskToWrite } from "../ask-to-write";
+import { overSteps, pathsAsText, textOf, writtenBefore } from "../written-process";
 import { WrittenSteps } from "./WrittenSteps";
 import { OwnModelNames, OwnModelResult, type OwnModelView } from "./OwnModel";
 import { modelPaths } from "../model-paths";
@@ -364,6 +365,9 @@ export function Conformance({
   // Round QJ: who has no model to check against still has the way most cases take.
   const mainPaths = useMemo(() => onCheckModel ? modelPaths(data).find(({ label }) => label === "Main paths") ?? null : null, [data, onCheckModel]);
   const usual = useMemo(() => mainPaths ? pathsAsText(mainPaths.variants, logNames, data.variants ?? undefined) : "", [mainPaths, logNames, data.variants]);
+  const over = useMemo(() => overSteps(data.variants ?? [], logNames), [data.variants, logNames]);
+  // Round RO: come here from "Check against how it should go" (ask-to-write.ts).
+  useEffect(() => { if (onCheckModel && takeAskToWrite()) { setAsked(null); setImportError(null); setStep("miner"); setWriting(writtenBefore(logNames) ?? usual); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const checkMainPaths = async (method?: string) => {
     if (!mainPaths) return;
     const sequence = ++uploadSequence.current, requestedAnalysis = analysisId;
@@ -477,7 +481,7 @@ export function Conformance({
             <p className="check-model-kinds">Your own model can be a drawing from draw.io, Visio, PowerPoint or Mermaid, or a BPMN, PNML or PTML file. Its steps may be named differently from the log's. Without one, write down how the process should go, step by step.</p>
             {(pathsError ?? (writing === null ? importError : null)) && <p className="miner-card-error" role="alert">{pathsError ?? importError}</p>}
           </section>
-          {writing !== null && <WrittenSteps start={writing} names={logNames} busy={importing} error={importError} usual={usual} onCheck={(file) => void openModel(file)} onClose={() => { setWriting(null); setImportError(null); }} />}
+          {writing !== null && <WrittenSteps start={writing} names={logNames} over={over} busy={importing} error={importError} usual={usual} onCheck={(file) => void openModel(file)} onClose={() => { setWriting(null); setImportError(null); }} />}
           {asked && <OwnModelNames own={asked} names={logNames} busy={importing} onChange={setAsked} onCheck={() => void checkOwn({ ...asked, chosen: new Set([...asked.chosen, ...asked.unsure]), unsure: new Set() })} onClose={() => setAsked(null)} />}
           <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={qualityRows} />
           <Advanced title="Other ways to check" hint="Pick a mined model, then token replay, alignments, footprints or decision mining" defaultOpen={!qualityRows && !mainPaths}>
@@ -2765,7 +2769,7 @@ export function AlignmentResultView({
   fieldChosen?: boolean;
 }) {
   // Round RN: with a model of one's own a step that does not count is told of nowhere: "75% of the cases" stood above "0.0% cases that fit".
-  const aside = own?.own.uncounted, alignments = useMemo(() => aside ? countedAlignments(found, data.activities, aside) : found, [found, data.activities, aside]);
+  const aside = own?.own.uncounted, alignments = useMemo(() => aside ? countedAlignments(found, data.activities, aside, own?.own.over) : found, [found, data.activities, aside, own?.own.over]);
   const fittingShare =
     alignments.trace_count > 0
       ? alignments.fitting_traces / alignments.trace_count
@@ -2783,7 +2787,7 @@ export function AlignmentResultView({
   const negativeScores = (alignments.fitness ?? 0) < 0 || alignments.variants.some((v) => v.fitness < 0);
 
   // Round QJ: what the cases do instead, told by the case; the scores come after it, how many fit first of them.
-  const check = useMemo(() => modelCheck(found, data.activities, own?.own.uncounted, own ? [...own.own.match.values()].flat() : undefined), [found, data.activities, own?.own.uncounted, own?.own.match]);
+  const check = useMemo(() => modelCheck(found, data.activities, own?.own.uncounted, own ? [...own.own.match.values()].flat() : undefined, own?.own.over), [found, data.activities, own?.own.uncounted, own?.own.match, own?.own.over]);
   const [settled, setSettled] = useState<ModelCheck | null>(null);
   const loose = typeof alignments.precision === "number" && !alignments.precision_incomplete && alignments.precision < 0.5;
 
