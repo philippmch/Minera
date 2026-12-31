@@ -9,6 +9,8 @@ import {combinedLogOf} from "./combined-log";
 import {logColumnRoles} from "./components/LogColumnsLine";
 import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
+import {fileWithoutJobParts} from "./csv-job-parts";
+import {fileWithWaitsAhead} from "./csv-queued-for";
 import {fileWithTimesRead, timeColumnRewrite} from "./csv-date-time";
 import {fileWithChangesOnly, fileWithStatesOnce} from "./csv-snapshots";
 import {keepsVersions, versionsReadText} from "./record-versions";
@@ -188,6 +190,30 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
       asPicked = picked;
       if (miningOptions?.caseColumn) keepStepsTogether(parts, {...stepsReadTogether(parts)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
       picked = file = keepLeftOutColumns(file, parts);
+      if (choice) rememberJoinedFile(picked, choice);
+    }
+  }
+  // Round LM-C331: what ran within a cluster's job is no job of its own.
+  if (joinSteps && id && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+    const jobs = await fileWithoutJobParts(file, delimiter, id, rows, picked);
+    if (!live()) return null;
+    if (jobs) {
+      const choice = joinedFileChoice(picked);
+      asPicked = picked;
+      if (miningOptions?.caseColumn) keepStepsTogether(jobs, {...stepsReadTogether(jobs)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
+      picked = file = keepLeftOutColumns(file, jobs);
+      if (choice) rememberJoinedFile(picked, choice);
+    }
+  }
+  // Round LM-C331: when the work came in, beside when it was begun and done, is the wait for a case's first step.
+  if (joinSteps && id && step && time && begun && !lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+    const waited = await fileWithWaitsAhead(file, delimiter, {id, step, time, who: roles.resourceColumn, start: begun}, rows, picked);
+    if (!live()) return null;
+    if (waited) {
+      const choice = joinedFileChoice(picked);
+      asPicked = picked;
+      if (miningOptions?.caseColumn) keepStepsTogether(waited, {...stepsReadTogether(waited)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
+      picked = file = keepLeftOutColumns(file, waited);
       if (choice) rememberJoinedFile(picked, choice);
     }
   }

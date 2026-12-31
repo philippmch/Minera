@@ -125,6 +125,30 @@ export function dayFirstColumn(cells: readonly string[]): boolean {
   return dots > 0;
 }
 
+/** Whether these cells say by themselves which number is the day: one over 12, or dots between them; null where they do not. */
+const orderSaid = (cells: readonly string[]): boolean | null => dayFirstColumn(cells) || (cells.some((cell) => { const match = NUMERIC_DATE.exec(cell.trim()); return match && Number(match[3]) > 12; }) ? false : null);
+const ordersKnown = new WeakMap<readonly Trace[], Map<string, boolean | null>>();
+/**
+ * Round LM-C331: which number of a column's dates is the day, where its first cells are all of days before the 13th: the first later one says it. Null
+ * where none does, as in the first week of a log that a filter keeps.
+ */
+function dayFirstFurther(traces: readonly Trace[], key: string, cells: readonly string[]): boolean | null {
+  const first = orderSaid(cells);
+  if (first !== null || !cells.some((cell) => NUMERIC_DATE.test(cell.trim()))) return first ?? false;
+  let known = ordersKnown.get(traces);
+  if (!known) ordersKnown.set(traces, known = new Map());
+  let said = known.get(key);
+  if (said === undefined) {
+    said = null;
+    outer: for (const trace of traces) for (const event of trace.events) {
+      const cell = cellAt(event, key), order = cell ? orderSaid([cell]) : null;
+      if (order !== null) { said = order; break outer; }
+    }
+    known.set(key, said);
+  }
+  return said;
+}
+
 /** How plainly a name says start. Round LM-C101: "visit_start_datetime" goes before "visit_start_date", which leaves out the hour. */
 const plainest = (name: string) => (/start/i.test(name) ? 1e9 : TAKEN_ON.test(name.trim()) ? 1e8 : 0) + (/date[ _-]?time$/i.test(name) ? 0.5 : 0);
 
@@ -153,13 +177,13 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     }
   }
   if (starts > 0 && completes > 0) return { kind: "lifecycle" };
-  const read: { key: string; dayFirst: boolean; score: number }[] = [];
+  const read: { key: string; dayFirst: boolean | null; score: number }[] = [];
   for (const [key, cells] of candidates) {
     // Round LM-C13: a date that stays the same through each case ("Created" of a ticket export) is the case's
     // date, not each step's start: taken as one, every step ran from the ticket's creation ("Close" 3.3 days).
     if (caseLevelColumn(traces, key, sampleEvents)) continue;
-    const dayFirst = dayFirstColumn(cells);
-    const readable = cells.filter(cell => Number.isFinite(parseStartTime(cell, dayFirst))).length;
+    const dayFirst = dayFirstFurther(traces, key, cells);
+    const readable = cells.filter(cell => Number.isFinite(parseStartTime(cell, dayFirst ?? false))).length;
     if (readable < cells.length * 0.8) continue;
     // Prefer the name that says start most plainly; a planned start ("Planned Start" beside "Actual Start") last
     // (round LM-C7: steps measured from the plan took two hours instead of thirty minutes).
@@ -168,27 +192,28 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
   }
   // The starts must come before the ends, or the column is something else (a "created" date of the case).
   // Round LM-C106: a column that repeats the event's own time is no start either: every step would have taken nothing.
-  const comesBefore = (key: string, dayFirst: boolean) => {
-    let checked = 0, before = 0, took = false;
-    for (const trace of traces) for (const event of trace.events) {
+  /** How long before the ends they come on average (ms); null where they do not. */
+  const comesBefore = (key: string, dayFirst: boolean): number | null => {
+    let checked = 0, before = 0, took = 0;
+    outer: for (const trace of traces) for (const event of trace.events) {
       const raw = cellAt(event, key);
       if (raw === undefined || raw === null) continue;
       const start = parseStartTime(raw, dayFirst), end = parseTime(event.timestamp);
       if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
       checked++;
-      if (start <= end && end - start < 366 * 86400_000) before++;
-      if (start < end) took = true;
-      if (checked >= 2000) return took && before >= checked * 0.9;
+      if (start <= end && end - start < 366 * 86400_000) { before++; took += end - start; }
+      if (checked >= 2000) break outer;
     }
-    return took && before >= checked * 0.9;
+    return took > 0 && before >= checked * 0.9 ? took / before : null;
   };
   // Round LM-C183: where no day over twelve says which comes first (a file of one week), the order in which the starts are before the ends.
   // Round LM-C328: and where the plainest name is no start ("Follow Up/Start Date", a day in the future), the next one is asked ("Entered Date").
   for (const [at, { key, dayFirst: first }] of read.sort((a, b) => b.score - a.score).entries()) {
     // A plan is only a start where nothing else was written down.
     if (at && plannedColumnName(key)) break;
-    const dayFirst = [first, !first].find((order) => comesBefore(key, order));
-    if (dayFirst !== undefined) return { kind: "column", key, dayFirst };
+    const orders = [first ?? false, !(first ?? false)].flatMap((order) => { const took = comesBefore(key, order); return took === null ? [] : [{ order, took }]; });
+    // Round LM-C331: "03/11/2025" read as the eleventh of March is before its end as well, by eight months.
+    if (orders.length) return { kind: "column", key, dayFirst: (first === null && orders.length > 1 && orders[1].took < orders[0].took ? orders[1] : orders[0]).order };
   }
   return null;
 }

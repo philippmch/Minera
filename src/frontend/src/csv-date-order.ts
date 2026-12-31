@@ -73,6 +73,16 @@ class Course {
  * do (the reader learns it from the column) and for any other text. `certain` false: nothing in the table tells.
  */
 export async function datesOrder(file: File, delimiter: string, columns: { id?: string; time: string }): Promise<(DateOrder & { certain: boolean }) | null> {
+  const found = await orderFound(file, delimiter, columns);
+  return found?.further ? null : found;
+}
+
+/**
+ * Round LM-C331: `further`: the dates do say it themselves, but not in the first rows. Whatever reads the times of a table or of its log looks at the
+ * first of them for which number is the day; a workshop with 3,600 jobs a day has none over 12 in its first 36,000 rows, and "typically 119 days" was said
+ * of steps of twelve minutes, as their starts were read month first beside ends read day first.
+ */
+async function orderFound(file: File, delimiter: string, columns: { id?: string; time: string }): Promise<(DateOrder & { certain: boolean; further?: true }) | null> {
   const start = await file.slice(0, SAMPLE).text(), cut = file.size > SAMPLE, line = csvHeaderLine(start);
   if (!line) return null;
   const names = csvHeaderNames(line, delimiter), time = names.indexOf(columns.time), id = columns.id === undefined ? -1 : names.indexOf(columns.id);
@@ -96,7 +106,8 @@ export async function datesOrder(file: File, delimiter: string, columns: { id?: 
   if (rows.some((row) => { look(row); return evidence !== "none"; })) return null;
   // A table in the order of its times shows further days at its end: no need to read all of it.
   if (cut) for (const row of csvRecords((await file.slice(-SAMPLE).text()).replace(/^[^\n]*\n/, ""), false, Infinity)) { const values = csvHeaderNames(row, delimiter); if (values.length === names.length) look(values); }
-  if (evidence !== "none") return null;
+  const further = () => evidence === "day" && own.separator !== "." ? { dayFirst: true, columns: [columns.time, ...others.filter((index) => said.get(index) !== "month").map((index) => names[index])], example, dots: false, certain: true, further: true as const } : null;
+  if (evidence !== "none") return further();
   await forEachPieceOf(file, (text) => {
     for (const record of csvRecords(text, false, Infinity).slice(1)) {
       const values = csvHeaderNames(record, delimiter), found = look(values);
@@ -113,7 +124,8 @@ export async function datesOrder(file: File, delimiter: string, columns: { id?: 
     }
     return true;
   });
-  if (evidence !== "none" || !days.size || [...days].every((day) => /^(\d+)\/\1\//.test(day))) return null;
+  if (evidence !== "none") return further();
+  if (!days.size || [...days].every((day) => /^(\d+)\/\1\//.test(day))) return null;
   // The columns read along with it: a due date over 12 elsewhere says its order itself, one that says the other stays.
   const along = (day: boolean) => [columns.time, ...others.filter((index) => said.get(index) === "none" || said.get(index) === (day ? "day" : "month")).map((index) => names[index])];
   const shown = (dayFirst: boolean, certain: boolean) => ({ dayFirst, columns: along(dayFirst), example: /^\S+/.exec(example)![0], dots: own.separator === ".", certain });
@@ -157,11 +169,12 @@ const datesJob = tableJob("dates", ({ delimiter, columns, as }: { delimiter: str
 
 /** The file with its dates written so that every part of the app reads them in the right order; the file itself where nothing is to be done. */
 export async function fileWithDatesRead(file: File, delimiter: string, columns: { id?: string; time: string }): Promise<File> {
-  const order = await datesOrder(file, delimiter, columns);
+  const order = await orderFound(file, delimiter, columns);
   if (!order) return file;
   if (!order.dayFirst) { reading.set(file, { ...order, written: false }); return file; }
   const written = await fileRewrittenBy(file, datesJob, { delimiter, columns: order.columns, as: "day" });
-  reading.set(written, { ...order, written: true });
+  // What the dates say themselves needs no word, nor a way to read them otherwise.
+  if (!order.further) reading.set(written, { ...order, written: true });
   return written;
 }
 

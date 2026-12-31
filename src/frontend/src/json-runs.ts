@@ -4,7 +4,7 @@
 // that name the state only inside; read as they came, the kinds were the steps. Argo Workflows (and Kubeflow's
 // pipelines, which run on it) holds the steps of a run under their ids, so each run was one event in a table of hundreds
 // of columns. A case is a run here and a step the state or task, with its start.
-import { count, inner, isObject, known, most, objects, under, word, type Json, type JsonFeed, type JsonObject } from "./json-values";
+import { count, inner, inWords, isObject, known, most, objects, under, word, type Json, type JsonFeed, type JsonObject } from "./json-values";
 
 const several = (n: number) => n.toLocaleString("en-US");
 const ENTERED = /StateEntered$/, EXITED = /StateExited$/, FAILED = /^Execution(Failed|TimedOut|Aborted)$/;
@@ -54,6 +54,34 @@ function argo(value: Json): JsonFeed | null {
   }
   if (!records.length) return null;
   return { records, plain: isObject(value) && Array.isArray(value.items) ? "items" : undefined, text: `Read as Argo's workflows: a case is a run (${several(runs.length)} of them), a step one of its tasks, with its start and its result.${waiting ? ` ${count(waiting, "task")} that never started ${waiting === 1 ? "is" : "are"} left out.` : ""}` };
+}
+
+/** What an ARN names, without its version: "job-queue/spot-low" is "spot-low". */
+const named = (arn: string) => arn.replace(/:\d+$/, "").replace(/^arn:.*[:/]/, "");
+/**
+ * Round LM-C331: "aws batch describe-jobs": each job with when it was handed in and its attempts, in milliseconds. The jobs opened with the reason they
+ * stopped for as their step; that those of one queue wait 47 minutes for a machine, and lose it in the middle of the work, was nowhere.
+ */
+function awsBatch(value: Json): JsonFeed | null {
+  const found = under(value, "jobs");
+  if (!found || !most(found.items, (job) => word(job.jobId) !== "" && word(job.jobQueue) !== "" && typeof job.createdAt === "number" && Array.isArray(job.attempts))) return null;
+  const records: JsonObject[] = [], time = (at: Json | undefined) => typeof at === "number" ? new Date(at).toISOString() : "";
+  let waiting = 0;
+  for (const job of [...found.items].sort((a, b) => Number(a.createdAt) - Number(b.createdAt))) {
+    const about = { job: word(job.jobName), queue: named(word(job.jobQueue)), definition: named(word(job.jobDefinition)), "job result": inWords(word(job.status)) }, id = word(job.jobId), before = records.length;
+    // A job without a finished attempt says itself since when it runs.
+    const attempts = objects(job.attempts).filter((attempt) => typeof attempt.startedAt === "number"), runs = attempts.length ? attempts : typeof job.startedAt === "number" ? [job] : [];
+    let since = job.createdAt;
+    for (const run of runs) {
+      records.push(known({ case_id: id, activity: "Wait in the queue", timestamp: time(run.startedAt), start_timestamp: time(since), ...about }));
+      if (typeof run.stoppedAt !== "number") break;
+      records.push(known({ case_id: id, activity: "Run", timestamp: time(run.stoppedAt), start_timestamp: time(run.startedAt), reason: word(run.statusReason).replace(/ \(instance i-\w+\)/, ""), "exit code": word(inner(run, "container", "exitCode")), ...about }));
+      since = run.stoppedAt;
+    }
+    if (records.length === before) waiting++;
+  }
+  if (!records.length) return null;
+  return { records, plain: found.path, ordered: true, text: `Read as jobs of AWS Batch: a case is a job (${several(found.items.length - waiting)} of them), its steps are “Wait in the queue” and “Run”, once for each attempt.${waiting ? ` ${count(waiting, "job")} that never ran ${waiting === 1 ? "is" : "are"} left out.` : ""}` };
 }
 
 /** Temporal's kinds of event, as its newer ("EVENT_TYPE_ACTIVITY_TASK_STARTED") and its older histories ("ActivityTaskStarted") write them. */
@@ -126,4 +154,4 @@ function alertmanager(value: Json): JsonFeed | null {
   return { records, text: `Read as alerts of Prometheus' Alertmanager: a case is an alert (${several(alerts.size)} of them), its steps are when it began to fire and when it was resolved.${again ? ` ${count(again, "reminder")} of alerts still firing ${again === 1 ? "is" : "are"} left out.` : ""}` };
 }
 
-export const runFeeds = [stepFunctions, temporal, argo, alertmanager];
+export const runFeeds = [stepFunctions, temporal, argo, awsBatch, alertmanager];

@@ -86,7 +86,7 @@ describe("round LM-C307: events that stand in lists within lists", () => {
     expect(partOfStep(head, rows, "segmentType", note.nested!.between)).toBe("purpose");
     // Said by the step alone, or where no list says it.
     expect(partOfStep(head, rows.filter((row) => row[8] === "alert" || row[4] === "customer"), "segmentType", note.nested!.between)).toBeNull();
-    expect(partOfStep(head, rows, "segmentType", undefined)).toBeNull();
+    expect(partOfStep(head.map((name) => name === "segmentType" ? "action" : name), rows, "action", undefined)).toBeNull();
   });
   it("are found in JSON Lines too", async () => {
     const csv = (await jsonRecordsTable(new File([calls.map((call) => JSON.stringify(call)).join("\n")], "calls.jsonl")))!;

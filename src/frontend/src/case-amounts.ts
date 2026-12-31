@@ -116,8 +116,10 @@ const NAMES = /^(?:at|ts|type|typ|kind|class|category|block|lot|epoch|timestamp|
 /** Round LM-C326: "Zipcode of Incident", wherever in the name it says so. */
 const POSTAL = /^(?:zip|zipcodes?|postcodes?|postleitzahl|plz)$/u;
 const SAP_KEY = /^(?:mandt|bukrs|werks|gjahr|vkorg|vtweg|spart|ekorg|ekgrp|kokrs|gsber|kostl|prctr|hkont|saknr|lifnr|kunnr|matnr|ebeln|ebelp|vbeln|posnr|belnr|buzei|aufnr|banfn|bnfpo|bwart|lgort|objnr|vgbel|vgpos|cpudt|cputm)$/u;
+/** How many steps must have an amount for the one all cases begin with to be left out of account: a sum asked for and one granted are two. */
+const WORKS = 3;
 /** Amounts that come one by one, each on its own event. */
-const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand)$/u;
+const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand|labou?r)$/u;
 /** Amounts that already are the sum so far, or what is left. */
 const STANDING = /^(?:totals?|cumulative|cumulated|accumulated|balance|open|outstanding|remaining|saldo|offen|kumuliert|gesamt\p{L}*|restbetrag|requested|approved)$/u;
 const TOTAL = /^(?:totals?|gesamt\p{L}*)$/u, RUNNING = /^(?:cumulative|cumulated|accumulated|balance|saldo|kumuliert)$/u;
@@ -397,6 +399,8 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     const values = new Set<number>(), steps = new Set<number>(), all = new Set<number>();
     // Round LM-C98: a number each step has its own of ("0010" beside "Sawing") is the step's, no amount.
     const codes = kind === 0 ? new Map<number, number>() : null;
+    // Round LM-C331: the cases that begin with a step without one, by that step.
+    const opened = new Map<number, number>();
     let coded = codes !== null;
     const note = (value: number) => { if (values.size < 5000) values.add(value); if (!Number.isInteger(value)) whole = false; cells++; if (value > 0) above++; else if (value < 0) below++; };
     const eachEvent = eventNumbers(traces, level === "event" && alone ? key : null, read), eventsOf = startsApart && level === "event" ? stepNumbers(traces, eachEvent) : eachEvent;
@@ -411,9 +415,10 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
           if (!Number.isNaN(value)) { last[index] = value; if (value > 0) up[index] = value; else if (value < 0) down[index] = -value; note(value); }
           continue;
         }
-        let before = NaN, sum = 0;
+        let before = NaN, sum = 0, first = true;
         steps.clear();
         events += eventsOf(index, (value, activity) => {
+          if (first) { first = false; if (Number.isNaN(value)) opened.set(activity, (opened.get(activity) ?? 0) + 1); }
           if (Number.isNaN(value)) return;
           note(value); sum += value;
           if (coded) { const own = codes!.get(activity); if (own === undefined) codes!.set(activity, value); else if (own !== value) coded = false; }
@@ -451,8 +456,10 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     // Round LM-C100: a visit's cost goes up and down with the visits, though many cost the same, and so does each one's
     // "total cost"; a total of the case so far does not fall, and one put right stays near.
     const swings = own.some((word) => FLOWS.test(word)) && !own.some((word) => STANDING.test(word) && !TOTAL.test(word)) && rises >= 0.1 * pairs && falls >= 0.1 * pairs && near - same < 0.5 * (rises + falls);
+    // Round LM-C331: that a case came in ("Booked In") costs nothing: a garage's labour stands on each piece of work, and came to half of what it was, the last one of each job.
+    const works = all.size < WORKS ? events : events - [...opened].reduce((sum, [step, times]) => all.has(step) ? sum : sum + times, 0);
     // Round LM-C324: nor does what a customer pays a month add up over the months in which its state changed.
-    const comes = !(ofStates && level === "event") && (charged || swings || !own.some((word) => STANDING.test(word)) && (flips >= 0.25 * pairs && flips > 0 || same < 0.5 * pairs && (flows || near < 0.5 * pairs) && (flows || cells >= 0.8 * events || again >= 0.5 * pairs)));
+    const comes = !(ofStates && level === "event") && (charged || swings || !own.some((word) => STANDING.test(word)) && (flips >= 0.25 * pairs && flips > 0 || same < 0.5 * pairs && (flows || near < 0.5 * pairs) && (flows || cells >= 0.8 * works || again >= 0.5 * pairs)));
     const units = kind === 1 && inUnits && own.some((word) => COUNTED.test(word)) ? inUnits : null, likely = kind && !units ? varies && comes ? "added" as const : "last" as const : null, label = labelOf(key);
     let sides: AmountSides | undefined;
     if (kind && (names || Math.min(above, below) >= A_SIDE * cells && below > 0 && above > 0)) {

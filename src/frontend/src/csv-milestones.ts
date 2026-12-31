@@ -1071,12 +1071,14 @@ const TASK_NAME = /(^|[^a-z])(task|activity|step|operation|action|aufgabe|schrit
  * Round LM-C111: whether the rows are the tasks of cases named beside them (IBM's and other workflow engines' task lists:
  * "Task ID", "Instance name", "Task subject", when it came in and when it was closed). Each task was a case of two steps,
  * "Received" and "Closed"; a case does each of a few tasks about once.
+ * Round LM-C331: so do a warehouse's orders ("Task ID", "Order No", "Task Type": Pick, Pack, Load), whose tasks were cases of "Created", "Started" and
+ * "Completed" each; two types alone ("User", "System") say nothing of the work.
  */
 function listsTasks(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): boolean {
-  if (rows.length < 20 || dates.filter((date) => date.step).length > 3) return false;
+  if (rows.length < 20 || dates.filter((date) => date.step).length > 4) return false;
   const cells = (index: number) => rows.map((row) => (row[index] ?? "").trim()), kinds = (values: readonly string[]) => new Set(values.filter(Boolean)).size;
   const free = names.map((name, index) => ({ name: plain(name), index })).filter(({ index }) => !dates.some(({ name }) => name === names[index]) && !personNamed(names[index]));
-  const tasks = free.filter(({ name, index }) => TASK_NAME.test(name) && !/(id|key|no|nr|number|status|state|type)$/.test(name) && kinds(cells(index)) > 1 && kinds(cells(index)) <= rows.length * 0.2);
+  const tasks = free.filter(({ name, index }) => TASK_NAME.test(name) && !/(id|key|no|nr|number|status|state)$/.test(name) && kinds(cells(index)) > (/type$/.test(name) ? 2 : 1) && kinds(cells(index)) <= rows.length * 0.2);
   return tasks.length > 0 && free.some(({ name, index }) => {
     if (!TASK_OF.test(name) || TASK_NAME.test(name)) return false;
     const of = cells(index), count = kinds(of);

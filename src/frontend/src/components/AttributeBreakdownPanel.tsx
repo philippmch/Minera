@@ -639,6 +639,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               : entry.list ? <>{`. The values are lists, read item by item (${count(entry.list.items)} item${entry.list.items === 1 ? "" : "s"}): a case counts under each item it holds${entry.values.length > 1 ? `, “${listExample(entry)}” under both` : ""}.`}</> : "."}
             {entry.values.length === 0 && (entry.dates ? " These are dates, different in most cases, so the cases are not broken down by them." : " Too many different values to break the cases down by it (an id or free text).")}
             {entry.restates === "duration" && " It goes up and down with how long the cases take, so it is taken for that and left out of what goes with longer cases."}
+            {entry.restates === "work" && " It goes up and down with how long each step took, so it is taken for that and left out of what goes with longer steps and cases."}
             {entry.restates === "code" && ` It says the same as “${entry.sameAs}”, whose words are told instead of its numbers.`}
             {entry.restates === "piece" && " It numbers the parts of each case, so nothing is told of one number."}
             {entry.restates === "path" && " It says which way a case went, so nothing is told of it by itself."}

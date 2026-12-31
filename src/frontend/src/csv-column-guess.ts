@@ -1176,11 +1176,11 @@ export function statusOfStep(names: readonly string[], rows: readonly string[][]
 
 /** What says which part someone or something has in a case: a phone call's customer, its queue and its agent. */
 const PART_IN_IT = /(?:^|[^a-z])(?:purpose|role|rolle|party|participant[ _]?type|leg[ _]?type|kind)$/;
-/** Round LM-C307: that column of the lists the events stand in (`between`), where the same step is done by several: "interact" of a call is the customer's, the queue's or the agent's. */
+/** Round LM-C307: that column of the lists the events stand in (`between`), where the same step is done by several: "interact" of a call is the customer's, the queue's or the agent's. Round LM-C331: so do the segments of calls in a table of their own ("segmentType" beside "purpose"): waiting in the queue and talking were one step. */
 export function partOfStep(names: readonly string[], rows: readonly string[][], step: string | undefined, between: readonly string[] | undefined): string | null {
-  const at = step === undefined ? -1 : names.indexOf(step);
-  if (at < 0 || !between) return null;
-  return between.find((name) => {
+  const at = step === undefined ? -1 : names.indexOf(step), among = between ?? (at >= 0 && /^segment[ _]?type$/i.test(names[at].trim()) ? names : undefined);
+  if (at < 0 || !among) return null;
+  return among.find((name) => {
     const by = names.indexOf(name), whose = new Map<string, Set<string>>();
     if (by < 0 || by === at || !PART_IN_IT.test(folded(name).trim())) return false;
     for (const row of rows) { const what = (row[at] ?? "").trim(), who = (row[by] ?? "").trim(); if (!who) return false; whose.set(what, (whose.get(what) ?? new Set()).add(who)); }

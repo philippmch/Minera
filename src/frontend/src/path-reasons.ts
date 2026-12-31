@@ -283,16 +283,18 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       counted.push({ label: key, level, sizes });
     };
     const persons = people.length > 1 ? who.all() : null;
+    /** Round LM-C331: an amount in the very order of the times is what they cost ("Labour" of a garage, by the hour), whatever an hour does. */
+    const isPrice = (key: string) => work && amountKind(key) === 2;
     /** Round LM-C183: the time itself, as a column has it: "Minutes of 140 or more: “Repair” typically takes 2.9 hours" says nothing of what makes it longer. */
     /** Round LM-C267: a step's time on hold, and its time without that (the hours clocked on a job card), are parts of the time it takes. */
     const holds = work && eventKeys.includes(HOLD_COLUMN);
-    const seconds = times.all(), saysTime = (textAt: (position: number) => string | null | undefined) => restatesSpan(size, textAt, (position) => seconds[position], 1, true)
+    const seconds = times.all(), saysTime = (textAt: (position: number) => string | null | undefined, price = false) => restatesSpan(size, textAt, (position) => seconds[position], 1, !price)
       || holds && restatesSpan(size, textAt, (position) => seconds[position] - 3600 * (Number(cellAt(traces[caseOf[position]].events[at[position]], HOLD_COLUMN)) || 0), 1, true);
     for (const key of persons && !eventKeys.includes("org:resource") ? ["org:resource", ...eventKeys] : eventKeys) {
       if (holds && key === HOLD_COLUMN) continue;
       const coded = persons && key === "org:resource" ? null : codedColumn(traces, key);
       if (!coded) {
-        if (key !== "org:resource" && saysTime((position) => cellAt(traces[caseOf[position]].events[at[position]], key))) continue;
+        if (key !== "org:resource" && saysTime((position) => cellAt(traces[caseOf[position]].events[at[position]], key), isPrice(key))) continue;
         const lacking = key === "org:resource" ? persons : null;
         if (!lacking) count("event", key, (position) => cellAt(traces[caseOf[position]].events[at[position]], key));
         yield* byRange("event", key, (position) => cellAt(traces[caseOf[position]].events[at[position]], key) || (lacking && people[lacking[position]]));
@@ -300,7 +302,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       }
       const { codes, texts } = coded;
       const textAt = (position: number) => { const code = codes[starts[caseOf[position]] + at[position]]; return code ? texts[code - 1] : null; };
-      if (key !== "org:resource" && texts.length && !Number.isNaN(numberOrClock(texts[0].trim())) && saysTime(textAt)) continue;
+      if (key !== "org:resource" && texts.length && !Number.isNaN(numberOrClock(texts[0].trim())) && saysTime(textAt, isPrice(key))) continue;
       count("event", key, textAt);
       if (key !== "org:resource" && !NOT_COMPARED.has(key) && texts.length > MOST_NUMBERS && NUMBER.test(texts[0].trim())) { yield* byRange("event", key, textAt); continue; }
       yield* take("event", key, () => {

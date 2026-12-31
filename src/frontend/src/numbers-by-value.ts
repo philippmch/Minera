@@ -120,7 +120,9 @@ const compares = (entry: AttributeBreakdown): boolean => !entry.dates && !entry.
 
 /** The numbers whose values go with others of the log's columns, those that come of the work first. */
 export function* numberStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], runningSlices?: () => Slices<ArrayLike<number>>, timesSlices?: () => Slices<StepTimes[]>): Slices<NumberStandOut[]> {
-  const size = traces.length, fewest = fewestOf(size), breakdowns = tellingColumns(columns), restated = new Set(columns.filter(({ restates }) => restates).map(({ level, key }) => `${level}:${key}`));
+  const size = traces.length, fewest = fewestOf(size), breakdowns = tellingColumns(columns), restated = new Set(columns.filter(({ restates }) => restates && restates !== "work").map(({ level, key }) => `${level}:${key}`));
+  // Round LM-C331: how long each step took is told of the steps; what the hours of a case come to is not.
+  const worked = new Set(columns.filter(({ restates }) => restates === "work").map(({ level, key }) => `${level}:${key}`));
   if (size < 2 * fewest) return [];
   const ofCases: Measured[] = [], ofSteps: OfSteps[] = [], amounts = yield* amountsOfLogSlices(traces, activities), sizes = quantitiesOf(amounts);
   for (const column of amounts.columns) {
@@ -128,7 +130,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     if (column.against || column.sides || column.running || restated.has(column.id) || !kind && !result || kind === 2 && amounts.currencies.length > 1) continue;
     const measured = { id: column.id, label: column.label, result, paid, score: SCORE.test(spacedName(column.label)) };
     ofCases.push(sized({ ...measured, values: withoutUnset(column.label, amountValues(column, { how: column.likely ?? (result && column.added ? "added" : "last") })) }, sizes));
-    if (column.added && column.id.startsWith("event:")) {
+    if (column.added && column.id.startsWith("event:") && !worked.has(column.id)) {
       const own = yield* stepNumbers(traces, column.id.slice("event:".length));
       if (own) ofSteps.push(sized({ ...measured, ...own }, sizes.filter(({ id }) => id !== column.id).map((size) => ({ ...size, values: atSteps(traces, size, own) }))));
     }

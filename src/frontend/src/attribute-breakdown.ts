@@ -20,7 +20,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
-import { saysStayLength, saysStepLength } from "./step-lengths";
+import { costsStepLength, saysStayLength, saysStepLength } from "./step-lengths";
 import { cutShort, givenUpSooner, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
 import { stepGivenUp } from "./verdict-words";
 import { paidForSteps } from "./paid-for";
@@ -148,9 +148,10 @@ export interface AttributeBreakdown {
    * Round LM-C227: nor of the variant a process mining tool wrote down ("path"), nor of a number whose word stands in another column ("code"),
    * round LM-C305: or is the name of whoever did the step.
    * Round LM-C301: nor of a yes or no to whether a step was done, or of the stage a case has come to ("path" as well, done-flags.ts).
+   * Round LM-C331: nor of the hours booked on each step, or what these cost ("work"); what they come to for a case is still compared.
    * Round LM-C327: nor of the number of a case's part ("A1", "A2" of a sample's blocks, "piece"): see case-pieces.ts.
    */
-  restates?: "step" | "duration" | "case" | "path" | "code" | "result" | "piece";
+  restates?: "step" | "duration" | "work" | "case" | "path" | "code" | "result" | "piece";
   /** Round LM-C227: the column with the words of a "code". */
   sameAs?: string;
   /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
@@ -1309,6 +1310,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   // take longer is that they went through it.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.numeric && !entry.dates && !entry.list && saysStepLength(traces, entry.key)) entry.restates = "duration";
+  // Round LM-C331: nor the hours a mechanic booked on a step, nor what these cost. What they come to for a case is still a number to compare (numbers-by-value.ts).
+  for (const entry of result) if (!entry.restates && entry.level === "event" && entry.numeric && !entry.perCase && !entry.dates && !entry.list && (saysStepLength(traces, entry.key) || isPrice(entry) && costsStepLength(traces, entry.key))) entry.restates = "work";
   // Round LM-C329: nor how long a deal stayed at each of its stages.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && saysStayLength(traces, entry.key)) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case";

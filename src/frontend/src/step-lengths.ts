@@ -40,6 +40,30 @@ export function saysStepLength(traces: readonly Trace[], key: string): boolean {
   });
 }
 
+/** How many of the steps must cost the same for each hour, and how far from it a rounded amount may be. */
+const ONE_RATE = 0.9, RATE_APART = 0.05;
+/**
+ * Round LM-C331: an amount that is the time of its own step at an hourly rate, as a garage bills its mechanics: "“Brakes” typically takes longer with
+ * Labour (£) of 200 or more" and four lines like it said of each step that long work costs more. `key`: a column of amounts.
+ */
+export function costsStepLength(traces: readonly Trace[], key: string): boolean {
+  const source = findStartSource(traces);
+  if (!source) return false;
+  const every = Math.max(1, Math.floor(traces.length / SAMPLED)), costs: number[] = [], took: number[] = [];
+  for (let index = 0; index < traces.length; index += every) {
+    const { events } = traces[index];
+    for (const { event, start, end, startEvent } of caseSteps(traces[index], source)) {
+      const cost = startEvent === undefined ? NaN : Number(cellAt(events[event], key)?.trim() || NaN);
+      if (cost > 0 && end > start) { costs.push(cost); took.push((end - start) / 1000); }
+    }
+  }
+  if (costs.length < FEWEST || new Set(costs).size < FEWEST / 2) return false;
+  // A step written down to the minute may have taken half a minute more or less.
+  const rates = costs.map((cost, at) => cost / took[at]).sort((a, b) => a - b), rate = rates[rates.length >> 1];
+  return costs.filter((cost, at) => Math.abs(cost / rate - took[at]) <= Math.max(60, RATE_APART * took[at])).length >= ONE_RATE * costs.length
+    && Math.max(...took) > 2 * Math.min(...took);
+}
+
 /** "Days in stage", "Time in status", "Hours at step", which name no duration. */
 const STAYED = /(?:^|[^\p{L}])(?:days?|hours?|minutes?|time|tage|stunden|zeit)[\s_-]+(?:spent[\s_-]+)?(?:in|at|im|in der)[\s_-]+(?:the[\s_-]+)?(?:stage|status|state|step|phase|queue|schritt)(?:$|[^\p{L}])/iu;
 /** Stays shorter than so many units agree with any small number. */
