@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
+import { calendarSeconds } from "../calendar-seconds";
+import { durationWords } from "../duration-words";
 import type { LogClock } from "../log-clock";
+import { shownLogName } from "../opened-log-file";
 import type { ReportSection } from "../report";
 import type { SheetTable } from "../sheet-export";
 import { known } from "../slices";
 import { readStored, writeStored } from "../storage";
 import type { MineraExport, Trace } from "../types";
 import { checkUsualWay, usualWayChecked, usualWayDiagram, usualWaySlices, usualWayTitle, type CheckRequests, type UsualWay } from "../usual-way";
+import { doerOf, useSystemMarks } from "../system-work";
+import { useWorkingHours, workingSchedule } from "../working-hours";
 import { modelFlow } from "./FlowDiagram";
 import { useSliced } from "./useSliced";
 
@@ -43,7 +48,9 @@ export function useUsualWay({ data, requests, traces, ready, logEnd, clock, smal
   const names = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
   const way = wants ? of?.way ?? null : null;
   const diagram = useMemo(() => { const flow = way?.tree ? modelFlow(way.tree, data) : null, picture = flow && usualWayDiagram(flow.layout); return picture ? { picture, through: flow!.through } : null; }, [way, data]);
-  const made = useSliced(() => way && clock ? usualWaySlices(way, { traces, names, logEnd, clock, diagram }) : known(null), [way, traces, names, logEnd, clock, diagram], small);
+  const [marks] = useSystemMarks(shownLogName(data.dataset ?? "")), [working] = useWorkingHours(), drawn = !!way?.drawn;
+  const read = useMemo(() => { if (!drawn || !clock) return undefined; const schedule = workingSchedule(working, clock); return { measure: schedule?.measure ?? calendarSeconds, duration: durationWords(traces, clock, schedule), person: (name: string) => doerOf(name, marks) === "person" }; }, [drawn, clock, working, traces, marks]);
+  const made = useSliced(() => way && clock ? usualWaySlices(way, { traces, names, logEnd, clock, diagram, read }) : known(null), [way, traces, names, logEnd, clock, diagram, read], small);
   const error = wants ? of?.error ?? null : null;
   return {
     title, wanted: wanted && title !== null, waiting: wanted && title !== null && !made && !error, error, section: way && made ? made.section : null, tables: way && made ? made.tables : [],

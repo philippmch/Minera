@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RJ, the hundred-eighty-sixth usability round: a company's own process drawing (BPMN) also says where the cases wait, whether its choices are kept to, and who works in its lanes
+(big logs/speed/memory line, on RI). Frontend only.
+
+RI told which cases do the steps of a drawing. Whoever has one asks three more things of it: "Loans from 400,000 € need a second vote: do they get one?", "Where does it stand still?", "Does each department do its own part?". A check of the steps answers none of them, as either way at a choice is one the drawing allows.
+
+| | before | now |
+|---|---|---|
+| "Ab 400.000 €?" with "ja" to a second vote, 3,778 loans | nothing: with or without it, the case fits | "71 of the 619 cases with Darlehensbetrag of 400,000 or more do not go “ja”, to “Zweitvotum einholen”", their list, with which values it happens and since when, compare them, keep only these |
+| "Supplier group?" with "Materials" and "others", 5,200 invoices | nothing | "754 of the 3,325 cases with Supplier Group not “Materials” do not go “others”" (all of them IT) |
+| Any choice | nothing | how many cases go each way, at the arrow and in a sentence; "Decided by" names the column and can be changed, also to none; kept for the next filter and export |
+| Time | Timing and the process map, by the log's steps | a switch Cases / Waits at the drawing: above each step the typical wait before it, the box tinted by its part of all waiting; "Most waiting is before “Vertrag unterschrieben”: … 11 days …, 40% of all waiting" |
+| Lanes | drawn | who does the steps of each; where the log has roles or teams called like the lanes, the steps done in another one; where it has people, the cases in which one person did steps of two lanes |
+| The report and "Figures for Excel" | the drawing with its cases | all three, and five sheets |
+
+What changed:
+- model-flow.ts (new): `modelFlow` reads the arrows as a way from one step of the log to the next, through events, diamonds, subprocesses and steps the log does not have; `lanesOf`: by the file's flowNodeRef, else by where a step is drawn.
+- choice-words.ts (new): `numbersSaid` reads "> 10.000", "bis zu 25.000 £", "1,000 – 5,000", "${amount > 5000}" in six languages, not times ("nach 14 Tagen"); `saysYes`, `saysNo` (also "others", "sonst"), `valuesSaid`.
+- model-choices.ts (new): `modelChoicesSlices`. A column decides a choice unasked if the drawing names it, or if at least 70% of the cases of each way go by it (`AGREES`); one that only becomes known later is never taken.
+- model-times.ts (new): `modelTimesSlices`. Waited is from the latest step the drawing has before it, so that a step the drawing does not know does not cut the wait short. Working hours count as set.
+- model-hands.ts (new): `modelHandsSlices`. One person in both lanes of nearly every case (95%) is a case's owner on each row, and no finding.
+- model-report.ts (new) for the report; components/ModelFindings.tsx (new) on Conformance; own-model.ts keeps the chosen columns; bpmn-picture.ts writes shares at arrows and waits above steps; bpmn-file.ts reads conditions and what stands in a lane.
+
+Checked against counts made apart from the app in Python: 71 loans; 754, 220 and 219 invoices; 266 approvals in the wrong lane. In Chrome on both processes, the next export, a file without a drawing, desktop, phone and dark, the report with its Excel file; 865,500 events take 3.4 s for the whole check with these three. No C++ changed. The whole frontend test run: 17,045 of 17,045; with LM-C323 merged the 16,028 tests that reach either change pass. Fourteen rules of this round switched off one at a time: a test fails for each.
+
+Lessons:
+- A limit in a drawing need not be the one people go by: for "> 25,000 £" 220 of 230 cases do otherwise. That is the finding, so a column the drawing names is taken however few keep to it.
+- What leads to a step in a drawing is often something the log does not record. Name the next question ("Unterlagen vollständig?"), not the step behind it.
+- When rules are switched off in a copy of the sources, run the unchanged copy as well: at first every rule was "caught" only because the copy lacked a file and no test ran at all.
+
+Ideas for RK, biggest first:
+- Times written in the drawing ("14 Tage", a timer event, "within 2 days") held against the waits.
+- What a choice goes by in the log where the drawing does not say, or where the limit it names is not kept to ("they go by 50,000").
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- Two versions of a drawing, or two periods against one: kept to better or worse than before.
+- Inclusive gateways without a partner are still refused, with the gateway's id and not its name.
+- Token replay, footprints and decisions of a drawing use the log's names; "Simulate this model" still takes the drawing's own.
+- Without places in the file there is no picture, and so no switch to the waits; the report has the sentence.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and "Simulate a log" were not redone.
+- Object-centric comparison: nothing is said of how kinds go together, and it has no download.
+- The smaller ones under "Ideas for RJ" below stand.
+
 Round RI, the hundred-eighty-fifth usability round: a company's own process drawing (BPMN) is held against the log by what its steps are called there, and shown as it was drawn with the cases on it
 (big logs/speed/memory line, on RH). Frontend only.
 

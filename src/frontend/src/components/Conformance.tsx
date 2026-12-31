@@ -2802,7 +2802,7 @@ export function AlignmentResultView({
           </p>
         )}
       <CheckedCases check={check} log={log} loose={loose} onSettled={own && setSettled} />
-      {own && log && <OwnModelResult {...own} data={log.data} alignments={alignments} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
+      {own && log && <OwnModelResult {...own} log={log} data={log.data} alignments={alignments} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
       <section className="conf-metrics">
         {metrics.map((metric) => <GaugeTile metric={metric} key={metric.label} />)}
       </section>

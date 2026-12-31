@@ -3670,6 +3670,11 @@ a.btn-ghost { text-decoration: none; }
 .bpmn-drawing { font-family: var(--font-ui); }
 .bpmn-legend i { font-style: normal; font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 8px; border: 1px solid var(--ink-45); }
 .bpmn-legend .bpmn-legend-left { background: var(--copper-deep); border-color: var(--copper-deep); color: var(--paper); }
+.bpmn-legend .bpmn-legend-wait { border-color: var(--ink); }
+.bpmn-most { margin: 0 0 12px; font-size: 15px; line-height: 1.5; }
+.own-choice-by { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-70); }
+.own-choice-by select { max-width: 220px; min-width: 0; font-size: 13px; }
+.own-lanes td { vertical-align: top; }
 .bpmn-legend .bpmn-legend-absent { display: inline-block; width: 16px; height: 10px; padding: 0; border-style: dashed; border-radius: 3px; vertical-align: -1px; }
 .own-model > p, .own-extra > p { margin: 0 0 10px; max-width: 80ch; font-size: 15px; line-height: 1.5; }
 .own-model .query-table-wrap { margin: 0 0 12px; }

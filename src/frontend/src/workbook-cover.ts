@@ -87,6 +87,11 @@ export const SHEET_WORDS: Readonly<Record<string, string>> = {
   "Weeks without entries": "Who booked nothing in which weeks",
   "When in the week": "How often cases start and each step is done, at each hour of each weekday",
   "Rounds once": "The ways through the process if steps done over and over count once",
+  "Waits in the model": "How long the cases wait before each step of the model as it was drawn",
+  "The model's choices": "How many cases go each way at the model's choices, and whether it is the way the model says",
+  "Another way": "Every case that goes another way at a choice than the model says",
+  "Who works in the lanes": "Who does the steps of each lane of the model, and how often",
+  "Across lanes": "Every case with a step done in another lane than drawn, or with one person at work in two",
   "People and systems": "Which steps people do and which a system does",
 };
 

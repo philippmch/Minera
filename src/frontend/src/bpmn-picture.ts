@@ -4,7 +4,7 @@ import { nameLines, type ViewBox } from "./layout";
 import { xmlEscape } from "./sheet-export";
 
 /** What is said of a step: a figure below it, one above it for what goes wrong there, and all of it in words. */
-export interface StepFigure { figure: string | null; wrong: string | null; title: string; /** 0 to 1: how much its box is tinted. */ tint: number; /** The log does not have it. */ absent: boolean; }
+export interface StepFigure { figure: string | null; wrong: string | null; title: string; /** 0 to 1: how much its box is tinted. */ tint: number; /** The log does not have it. */ absent: boolean; /** Round RJ: above it, how long it is waited for. */ wait?: string | null; }
 export interface Palette { ink: string; soft: string; line: string; paper: string; box: string; accent: string; accentDeep: string; }
 export const PAGE_PALETTE: Palette = { ink: "var(--ink)", soft: "var(--ink-70)", line: "var(--ink-45)", paper: "var(--paper)", box: "var(--paper-raised)", accent: "var(--copper)", accentDeep: "var(--copper-deep)" };
 export const PRINT_PALETTE: Palette = { ink: "#201d18", soft: "#6b655b", line: "#8c867b", paper: "#ffffff", box: "#fbf9f4", accent: "#b04a1e", accentDeep: "#8f3f17" };
@@ -20,8 +20,8 @@ export interface BpmnDrawing {
 }
 type Part =
   | { of: "frame"; box: Box; name: string; across: boolean; head: number; dashed: boolean; round: number }
-  | { of: "line"; path: string; kind: "flow" | "message" | "note"; end: boolean }
-  | { of: "node"; node: BpmnNode; box: Box }
+  | { of: "line"; path: string; kind: "flow" | "message" | "note"; end: boolean; /** Round RJ: a flow's id, and where a figure of it stands. */ id?: string; figure?: { x: number; y: number; anchor: "start" | "middle" } }
+  | { of: "node"; node: BpmnNode; box: Box; /** Round RJ: above its name, where that stands above it. */ over?: number }
   | { of: "text"; x: number; y: number; lines: readonly string[]; anchor: "start" | "middle" }
   | { of: "note"; box: Box; lines: readonly string[] }
   | { of: "thing"; box: Box; store: boolean };
@@ -53,10 +53,17 @@ export function bpmnDrawing(file: BpmnFile, process: string): BpmnDrawing | null
   for (const { id, kind, name } of file.things) { const box = drawn(id); if (box && kind === "group") parts.push({ of: "frame", box, name: "", across: true, head: 0, dashed: true, round: 8 * unit }); if (box && kind === "group") text(name, box.x + box.w / 2, box.y + line, box.w); }
   for (const node of nodes) if (opened(node)) { const box = drawn(node.id)!; parts.push({ of: "frame", box, name: "", across: true, head: 0, dashed: node.byEvent, round: 10 * unit }); text(node.name, box.x + box.w / 2, box.y + line * 1.2, box.w - 10); }
   const shownFlow = (id: string) => lines.get(id);
+  /** Round RJ: behind its name, or beside the first piece of the line that has room for it. */
+  const besideLine = ({ points, label }: { points: readonly { x: number; y: number }[]; label: Box | null }, name: string): { x: number; y: number; anchor: "start" | "middle" } => {
+    if (name && label) { const own = wrapped(name, Math.max(label.w + 8, 60 * unit), unit), x = label.x + label.w / 2; return { x: x + (wide(own[own.length - 1]) / 2 + 3) * unit, y: label.y + line * (own.length - 0.2), anchor: "start" }; }
+    const long = (at: number) => at + 1 < points.length ? Math.hypot(points[at + 1].x - points[at].x, points[at + 1].y - points[at].y) : 0, from = !name && long(1) > long(0) ? 1 : 0, a = points[from], b = points[from + 1];
+    // Beside its name, which stands above a line that goes across and right of one that goes down.
+    return Math.abs(b.x - a.x) > Math.abs(b.y - a.y) ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + (name ? line : -5 * unit), anchor: "middle" } : { x: a.x + 5 * unit, y: (a.y + b.y) / 2 + (name ? line : 0), anchor: "start" };
+  };
   const draw = (id: string, name: string, kind: "flow" | "message" | "note") => {
     const own = shownFlow(id);
     if (!own || own.points.length < 2) return;
-    parts.push({ of: "line", kind, end: kind !== "note", path: own.points.map((point, index) => `${index ? "L" : "M"} ${at(point.x)} ${at(point.y)}`).join(" ") });
+    parts.push({ of: "line", kind, end: kind !== "note", ...(kind === "flow" ? { id, figure: besideLine(own, name) } : {}), path: own.points.map((point, index) => `${index ? "L" : "M"} ${at(point.x)} ${at(point.y)}`).join(" ") });
     if (!name) return;
     if (own.label) text(name, own.label.x + own.label.w / 2, own.label.y + line * 0.8, Math.max(own.label.w + 8, 60 * unit));
     else { const a = own.points[0], b = own.points[1]; text(name, Math.abs(b.x - a.x) > Math.abs(b.y - a.y) ? (a.x + b.x) / 2 : a.x + (wide(name) / 2 + 5) * unit, (a.y + b.y) / 2 - (Math.abs(b.x - a.x) > Math.abs(b.y - a.y) ? 5 * unit : 0), 90 * unit); }
@@ -68,9 +75,12 @@ export function bpmnDrawing(file: BpmnFile, process: string): BpmnDrawing | null
   for (const node of nodes) {
     if (opened(node)) continue;
     const box = drawn(node.id)!;
-    parts.push({ of: "node", node, box });
+    const part: Part & { of: "node" } = { of: "node", node, box };
+    parts.push(part);
     if (node.kind === "task" || node.kind === "subprocess" || !node.name) continue;
     const own = box.label, below = !/^(?:exclusive|parallel|inclusive|events|complex)$/.test(node.kind), width = Math.max(own?.w ?? 0, 92 * unit), count = wrapped(node.name, width, unit).length;
+    const high = own ? own.y : box.y - line * count - 2 * unit;
+    if (!below && high < box.y && high + line * count > box.y - 12 * unit && Math.abs((own ? own.x + own.w / 2 : box.x + box.w / 2) - box.x - box.w / 2) < width) part.over = high - 7 * unit;
     text(node.name, own ? own.x + own.w / 2 : box.x + box.w / 2, own ? own.y + line * 0.8 : below ? box.y + box.h + line * 1.1 : box.y - line * (count - 1) - 5 * unit, width);
   }
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -90,7 +100,7 @@ const SIGNS: Record<string, string> = { conditional: "≡", signal: "△", escal
 const GATES: Record<string, string> = { exclusive: "×", parallel: "+", inclusive: "○", events: "⬠", complex: "✱" };
 
 /** The drawing as SVG, its colours from the palette and what is known of each step on it. */
-export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<string, StepFigure> | null, colors: Palette, prefix: string): string {
+export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<string, StepFigure> | null, colors: Palette, prefix: string, /** Round RJ: what is said at an arrow, by its id. */ onLines?: ReadonlyMap<string, string>): string {
   const { ink, soft, line, paper, box: plain, accent, accentDeep } = colors, size = FONT * unit, step = LINE * unit, stroke = (width: number) => `stroke-width="${at(width * unit)}"`;
   const words = (x: number, y: number, lines: readonly string[], more = "") => lines.map((own, index) => `<text x="${at(x)}" y="${at(y + index * step)}" font-size="${at(size)}"${more ? ` ${more}` : ""}>${xmlEscape(own)}</text>`).join("");
   const pill = (x: number, y: number, figure: string, fill: string, color: string, edge: string) => { const half = (figure.length * 6.3 + 12) * unit / 2, high = 15 * unit; return `<rect x="${at(x - half)}" y="${at(y - high / 2)}" width="${at(2 * half)}" height="${at(high)}" rx="${at(high / 2)}" fill="${fill}" stroke="${edge}" ${stroke(0.8)}/><text x="${at(x)}" y="${at(y + 3.6 * unit)}" text-anchor="middle" font-size="${at(10.5 * unit)}" font-weight="600" fill="${color}">${xmlEscape(figure)}</text>`; };
@@ -104,7 +114,7 @@ export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<strin
         const along = part.across ? h : w, lines = wrapped(part.name, along - 12 * unit, unit).slice(0, 2), cx = part.across ? x + part.head / 2 : x + w / 2, cy = part.across ? y + h / 2 : y + part.head / 2;
         out.push(`<g${part.across ? ` transform="rotate(-90 ${at(cx)} ${at(cy)})"` : ""}>${words(cx, cy + 4 * unit - step * (lines.length - 1) / 2, lines, `text-anchor="middle" fill="${soft}"`)}</g>`);
       }
-    } else if (part.of === "line") out.push(`<path d="${part.path}" fill="none" stroke="${part.kind === "flow" ? ink : line}" ${stroke(part.kind === "flow" ? 1.2 : 1)}${part.kind === "flow" ? "" : ` stroke-dasharray="${part.kind === "message" ? `${at(7 * unit)} ${at(5 * unit)}` : `${at(1.5 * unit)} ${at(4 * unit)}`}"`} stroke-linejoin="round"${part.end ? ` marker-end="url(#${prefix}${part.kind})"` : ""}/>`);
+    } else if (part.of === "line") { const said = part.id === undefined ? undefined : onLines?.get(part.id); if (said && part.figure) pills.push(words(part.figure.x, part.figure.y, [said], `text-anchor="${part.figure.anchor}" font-weight="600" fill="${ink}" stroke="${paper}" stroke-width="${at(3 * unit)}" paint-order="stroke" stroke-linejoin="round"`)); out.push(`<path d="${part.path}" fill="none" stroke="${part.kind === "flow" ? ink : line}" ${stroke(part.kind === "flow" ? 1.2 : 1)}${part.kind === "flow" ? "" : ` stroke-dasharray="${part.kind === "message" ? `${at(7 * unit)} ${at(5 * unit)}` : `${at(1.5 * unit)} ${at(4 * unit)}`}"`} stroke-linejoin="round"${part.end ? ` marker-end="url(#${prefix}${part.kind})"` : ""}/>`); }
     else if (part.of === "text") out.push(words(part.x, part.y, part.lines, `text-anchor="${part.anchor}" fill="${soft}" stroke="${paper}" stroke-width="${at(3 * unit)}" paint-order="stroke" stroke-linejoin="round"`));
     else if (part.of === "note") { const { x, y, h } = part.box, hook = 8 * unit; out.push(`<path d="M ${at(x + hook)} ${at(y)} H ${at(x)} V ${at(y + h)} H ${at(x + hook)}" fill="none" stroke="${line}" ${stroke(1)}/>${words(x + 6 * unit, y + step, part.lines, `fill="${soft}"`)}`); }
     else if (part.of === "thing") {
@@ -136,7 +146,8 @@ export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<strin
       // An event's name stands below it: its figures stand above.
       const boxed = node.kind === "task" || node.kind === "subprocess";
       if (told?.figure) pills.push(pill(cx, boxed ? y + h : y - 5 * unit, told.figure, paper, soft, line));
-      if (told?.wrong) pills.push(pill(cx, boxed || !told.figure ? y : y - 20 * unit, told.wrong, accentDeep, paper, accentDeep));
+      if (told?.wait) pills.push(pill(cx, boxed ? y : y - (told.figure ? 20 : 5) * unit, told.wait, paper, ink, ink));
+      if (told?.wrong) pills.push(pill(cx, part.over ?? (boxed || !told.figure ? y : y - 20 * unit), told.wrong, accentDeep, paper, accentDeep));
     }
   }
   return out.join("") + pills.join("");

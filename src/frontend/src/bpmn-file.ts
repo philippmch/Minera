@@ -27,7 +27,7 @@ export interface BpmnNode {
   byEvent: boolean;
   adHoc: boolean;
 }
-export interface BpmnFlow { id: string; from: string; to: string; name: string; within: string | null; process: string; }
+export interface BpmnFlow { id: string; from: string; to: string; name: string; within: string | null; process: string; /** Round RJ: what decides, as an engine reads it: "${amount > 400000}". */ condition?: string; }
 export interface BpmnProcess { id: string; name: string; }
 export interface Box { x: number; y: number; w: number; h: number; }
 export interface BpmnShape extends Box { label: Box | null; /** Of a pool or lane: its name stands at the left, turned. */ across: boolean; /** Of a subprocess: what is in it is drawn. */ expanded: boolean; }
@@ -40,7 +40,7 @@ export interface BpmnFile {
   flows: BpmnFlow[];
   /** Pools and lanes that have a name, by id. */
   pools: { id: string; name: string; process: string | null }[];
-  lanes: { id: string; name: string; process: string }[];
+  lanes: { id: string; name: string; process: string; /** Round RJ: the ids of what stands in it, where the file says so. */ holds: string[] }[];
   /** What else is drawn: remarks, documents and stores, groups; and the dotted and dashed lines. */
   notes: { id: string; text: string }[];
   things: { id: string; kind: "data" | "store" | "group"; name: string }[];
@@ -70,7 +70,7 @@ const number = (value: string | undefined) => { const own = Number(value); retur
 export function readBpmn(xml: string): BpmnFile | null {
   const file: BpmnFile = { processes: [], nodes: [], flows: [], pools: [], lanes: [], notes: [], things: [], links: [], planes: [] };
   const nodes = new Map<string, BpmnNode>(), scopes: (string | null)[] = [], open: string[] = [];
-  let process: string | null = null, said: BpmnFile["notes"][number] | null = null, text = "", from = 0, skipped = 0;
+  let process: string | null = null, said: ((text: string) => void) | null = null, text = "", from = 0, skipped = 0;
   // Of the drawing: the plane, and the shape or line whose bounds and points come next.
   let shapes = new Map<string, BpmnShape>(), lines = new Map<string, BpmnLine>(), shape: BpmnShape | null = null, points: { x: number; y: number }[] | null = null, line: { label: Box | null } | null = null, labelled = false;
   const nodeAbove = () => { for (let at = open.length - 1; at >= 0; at--) if (KINDS[open[at]]) return true; return false; };
@@ -85,7 +85,7 @@ export function readBpmn(xml: string): BpmnFile | null {
       const at = open.lastIndexOf(local);
       if (at < 0) continue;
       open.length = at;
-      if (local === "text" && said) { said.text = oneName(text); said = null; }
+      if (said && /^(?:text|flowNodeRef|conditionExpression)$/.test(local)) { said(oneName(text)); said = null; }
       else if (local === "process") process = null;
       else if (KINDS[local] === "subprocess") scopes.pop();
       else if (local === "BPMNShape") shape = null;
@@ -106,7 +106,9 @@ export function readBpmn(xml: string): BpmnFile | null {
     else if (local === "messageFlow" && own.id) file.links.push({ id: own.id, kind: "message", name: oneName(own.name) });
     else if ((local === "association" || local === "dataInputAssociation" || local === "dataOutputAssociation") && own.id) file.links.push({ id: own.id, kind: "note", name: "" });
     else if (local === "textAnnotation" && own.id) file.notes.push({ id: own.id, text: "" });
-    else if (local === "text" && open[open.length - 1] === "textAnnotation" && !alone) { said = file.notes[file.notes.length - 1]; text = ""; }
+    else if (local === "text" && open[open.length - 1] === "textAnnotation" && !alone) { const note = file.notes[file.notes.length - 1]; said = (words) => { note.text = words; }; text = ""; }
+    else if (local === "flowNodeRef" && !alone && file.lanes.length) { const { holds } = file.lanes[file.lanes.length - 1]; said = (id) => { holds.push(id.slice(id.indexOf(":") + 1)); }; text = ""; }
+    else if (local === "conditionExpression" && !alone && file.flows.length && open[open.length - 1] === "sequenceFlow") { const flow = file.flows[file.flows.length - 1]; said = (words) => { flow.condition = words; }; text = ""; }
     else if (local === "group" && own.id) file.things.push({ id: own.id, kind: "group", name: oneName(own.categoryValueRef ? "" : own.name) });
     else if (/^data(?:Object|ObjectReference|StoreReference|Input|Output)$/.test(local) && own.id) file.things.push({ id: own.id, kind: local === "dataStoreReference" ? "store" : "data", name: oneName(own.name) });
     else if (local === "BPMNPlane") file.planes.push({ shapes: shapes = new Map(), lines: lines = new Map() });
@@ -134,7 +136,7 @@ export function readBpmn(xml: string): BpmnFile | null {
         if (kind === "subprocess" && !alone) scopes.push(own.id);
       } else if (kind === "subprocess" && !alone) scopes.push(within);
       else if (local === "sequenceFlow" && own.sourceRef && own.targetRef) file.flows.push({ id: own.id ?? `${own.sourceRef}>${own.targetRef}`, from: own.sourceRef.slice(own.sourceRef.indexOf(":") + 1), to: own.targetRef.slice(own.targetRef.indexOf(":") + 1), name: oneName(own.name), within, process });
-      else if (local === "lane" && own.id) file.lanes.push({ id: own.id, name: oneName(own.name), process });
+      else if (local === "lane" && own.id) file.lanes.push({ id: own.id, name: oneName(own.name), process, holds: [] });
       else if (/EventDefinition$/.test(local) && node) node.sign = node.sign === null ? local.slice(0, -"EventDefinition".length) : "multiple";
       else if (/^(?:standardL|multiInstanceL)oopCharacteristics$/.test(local) && nodeAbove()) {
         // Written inside the step it belongs to, which for a subprocess is the scope itself.

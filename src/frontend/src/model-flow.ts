@@ -1,0 +1,113 @@
+// Round RJ: a drawn process as a way from step to step: which steps of the log lead to a step, which come next on each arrow out of
+// a choice, and in whose lane a step stands.
+//
+// The drawing has events, diamonds and steps the log does not record between the steps it does. How long cases wait before a step
+// and which way they go at a choice are read on the log, which only knows the latter: everything else is looked through here.
+import { isStep, planeOf, type BpmnFile, type BpmnFlow, type BpmnNode } from "./bpmn-file";
+import type { StepMatch } from "./model-steps";
+
+/** Where a part of the drawing leads: the log's steps that come next, by their names, and whether a case can be over before any of them. */
+export interface Reach { steps: ReadonlySet<string>; ends: boolean; }
+export interface ChoiceBranch { /** The arrow's id. */ id: string; name: string; condition: string; next: Reach; /** The step (or the next choice, by its question) it leads to in the drawing; null for the end, or where several come at once. */ to: string | null; }
+export interface ModelChoice { id: string; name: string; /** Several of its ways can be gone at once. */ several: boolean; branches: readonly ChoiceBranch[]; /** The log's steps cases come to it from; `first`: a case can begin with it. */ from: ReadonlySet<string>; first: boolean; }
+
+export interface ModelFlow {
+  /** The log's steps right before the step drawn as `id`; null for one the log does not have. */
+  before(id: string): Reach | null;
+  choices: readonly ModelChoice[];
+}
+
+const MAY_CHOOSE = /^(?:exclusive|inclusive|events|complex)$/;
+
+/** Reads the process's arrows; `match`: which step of the log each of its steps is, `names`: the log's steps. */
+export function modelFlow(file: BpmnFile, process: string, match: StepMatch, names: readonly string[]): ModelFlow {
+  const has = new Set(names), nodes = file.nodes.filter((node) => node.process === process), byId = new Map(nodes.map((node) => [node.id, node]));
+  const inLog = new Map<string, readonly string[]>(nodes.flatMap((node) => { const own = isStep(node, file) ? (match.get(node.name) ?? []).filter((name) => has.has(name)) : []; return own.length ? [[node.id, own] as const] : []; }));
+  const out = new Map<string, BpmnFlow[]>(), entered = new Set<string>(), inner = new Map<string, BpmnNode[]>();
+  for (const flow of file.flows) if (flow.process === process && byId.has(flow.from) && byId.has(flow.to)) { const held = out.get(flow.from); if (held) held.push(flow); else out.set(flow.from, [flow]); entered.add(flow.to); }
+  for (const node of nodes) if (node.within !== null) { const held = inner.get(node.within); if (held) held.push(node); else inner.set(node.within, [node]); }
+  const begins = (all: readonly BpmnNode[]) => { const own = all.filter(({ byEvent }) => !byEvent), starts = own.filter(({ kind }) => kind === "start"); return (starts.length ? starts : own.filter(({ id, kind }) => kind !== "boundary" && kind !== "end" && !entered.has(id))).map(({ id }) => id); };
+  // A subprocess is left where nothing leads on in it; what leads on from it is where a step of it goes then.
+  const after = (node: BpmnNode): string[] => {
+    const own = out.get(node.id);
+    if (own) return own.map(({ to }) => to);
+    if (node.sign === "link") { const other = nodes.find((one) => one !== node && one.sign === "link" && one.name === node.name && !entered.has(one.id)); if (other) return [other.id]; }
+    const around = node.within === null ? undefined : byId.get(node.within);
+    return around ? after(around) : [];
+  };
+  const hanging = new Map<string, string[]>();
+  for (const { id, kind, on, sign } of nodes) if (kind === "boundary" && on && sign !== "compensate") { const held = hanging.get(on); if (held) held.push(id); else hanging.set(on, [id]); }
+  const follows = (id: string): { to: string[]; over: boolean } => {
+    const node = byId.get(id)!, inside = inner.get(id), to = [...inside ? begins(inside) : after(node), ...hanging.get(id) ?? []];
+    return { to, over: !to.length };
+  };
+  /** The log's steps come to from these places first. */
+  const reach = (from: readonly string[]): Reach => {
+    const steps = new Set<string>(), come = new Set<string>(), waiting = [...from];
+    let ends = false;
+    for (let at = 0; at < waiting.length; at++) {
+      const id = waiting[at], own = inLog.get(id);
+      if (come.has(id) || !byId.has(id)) continue;
+      come.add(id);
+      if (own) { for (const name of own) steps.add(name); continue; }
+      const { to, over } = follows(id);
+      if (over) ends = true;
+      waiting.push(...to);
+    }
+    return { steps, ends };
+  };
+  /** What leads to what, the other way round. */
+  const back = new Map<string, string[]>(), top = nodes.filter(({ within }) => within === null), starts = new Set(begins(top));
+  for (const node of nodes) for (const to of follows(node.id).to) { const held = back.get(to); if (held) held.push(node.id); else back.set(to, [node.id]); }
+  const reachBack = (id: string): Reach => {
+    const steps = new Set<string>(), come = new Set<string>(), waiting = [...back.get(id) ?? []];
+    let ends = starts.has(id);
+    for (let at = 0; at < waiting.length; at++) {
+      const other = waiting[at], own = inLog.get(other);
+      if (come.has(other)) continue;
+      come.add(other);
+      if (own) { for (const name of own) steps.add(name); continue; }
+      if (starts.has(other)) ends = true;
+      waiting.push(...back.get(other) ?? []);
+    }
+    return { steps, ends };
+  };
+  const choices = nodes.flatMap((node): ModelChoice[] => {
+    const flows = out.get(node.id) ?? [];
+    // Two arrows out of a step with what decides written on them are a choice drawn without its diamond.
+    if (flows.length < 2 || !(MAY_CHOOSE.test(node.kind) || node.kind !== "parallel" && flows.filter(({ name, condition }) => name || condition).length >= flows.length - 1)) return [];
+    const own = inLog.get(node.id), before: Reach = own ? { steps: new Set(own), ends: false } : reachBack(node.id);
+    return [{ id: node.id, name: MAY_CHOOSE.test(node.kind) ? node.name : "", several: node.kind === "inclusive" || node.kind === "complex", from: before.steps, first: before.ends,
+      branches: flows.map(({ id, name, condition = "", to }) => ({ id, name, condition, next: reach([to]), to: leadsTo(to) })) }];
+  });
+  function leadsTo(id: string): string | null {
+    for (let next: string | undefined = id, come = new Set<string>(); next !== undefined && !come.has(next);) {
+      const node: BpmnNode | undefined = byId.get(next), to: string[] = node ? follows(next).to : [];
+      if (!node || node.name && (isStep(node, file) || to.length > 1)) return node?.name ?? null;
+      if (to.length > 1) return null;
+      come.add(next);
+      next = to[0];
+    }
+    return null;
+  }
+  return { choices, before: (id) => inLog.has(id) ? reachBack(id) : null };
+}
+
+/** The lane each step of the drawing stands in, by the step's id: the one the file says, or the one it is drawn in; only lanes with a name. */
+export function lanesOf(file: BpmnFile, process: string): Map<string, string> {
+  const found = new Map<string, string>(), named = new Map(file.lanes.filter((lane) => lane.process === process && lane.name).map((lane) => [lane.id, lane]));
+  if (!named.size) return found;
+  // A lane in a lane comes after it.
+  for (const { id, holds } of named.values()) for (const node of holds) found.set(node, id);
+  const shapes = planeOf(file, process)?.shapes, nodes = file.nodes.filter((node) => node.process === process), byId = new Map(nodes.map((node) => [node.id, node]));
+  for (const { id } of nodes) {
+    const box = shapes?.get(id);
+    if (found.has(id) || !box || !(box.w > 0)) continue;
+    let least = Infinity;
+    for (const lane of named.keys()) { const own = shapes!.get(lane), x = box.x + box.w / 2, y = box.y + box.h / 2; if (own && x >= own.x && x <= own.x + own.w && y >= own.y && y <= own.y + own.h && own.w * own.h < least) { least = own.w * own.h; found.set(id, lane); } }
+  }
+  // What is in a subprocess stands where that stands.
+  const laneOf = (id: string | null): string | undefined => id === null ? undefined : found.get(id) ?? laneOf(byId.get(id)?.within ?? null);
+  for (const { id, within } of nodes) if (!found.has(id)) { const own = laneOf(within); if (own) found.set(id, own); }
+  return found;
+}

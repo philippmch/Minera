@@ -18,11 +18,13 @@ interface GraphPanelProps {
   whole: string;
   /** How high it stands (px), where that is less than a panel has: a drawing much wider than high. */
   high?: number;
+  /** Round RJ: a sentence between its head and the drawing. */
+  below?: ReactNode;
   children: ReactNode;
 }
 
 /** Round QI: a drawing that is dragged and zoomed in its panel, as a process tree and the flow it stands for are. */
-export function GraphPanel({ heading, title, legend, actions, fit, opens, steps, whole, high, children }: GraphPanelProps) {
+export function GraphPanel({ heading, title, legend, actions, fit, opens, steps, whole, high, below, children }: GraphPanelProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewBox>(fit);
   useLayoutEffect(() => { const svg = svgRef.current; setView(svg ? opens(svg.getBoundingClientRect()) : fit); }, [fit]);
@@ -67,6 +69,7 @@ export function GraphPanel({ heading, title, legend, actions, fit, opens, steps,
           </button>
         </div>
       </div>
+      {below}
       <div className="map-wrap" style={high ? { height: `min(78vh, ${high}px)` } : undefined}>
         <svg
           ref={svgRef}

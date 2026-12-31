@@ -80,9 +80,9 @@ export function flowPicture(layout: FlowLayout): ReportPicture {
 }
 
 /** Round RI: a model as its author drew it, with how many cases do each step. */
-export function drawnPicture(drawing: BpmnDrawing, figures: ReadonlyMap<string, StepFigure>): ReportPicture {
+export function drawnPicture(drawing: BpmnDrawing, figures: ReadonlyMap<string, StepFigure>, onLines?: ReadonlyMap<string, string>): ReportPicture {
   const { fit, steps, unit } = drawing, names = steps.map(({ name }) => name).filter(Boolean);
-  const inside = bpmnSvg(drawing, figures, PRINT_PALETTE, "bpmn-"), width = fit.w / unit, high = fit.h / unit;
+  const inside = bpmnSvg(drawing, figures, PRINT_PALETTE, "bpmn-", onLines), width = fit.w / unit, high = fit.h / unit;
   const alt = `The model as it was drawn, with ${numberFormat.format(names.length)} ${names.length === 1 ? "step" : "steps"}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`;
   const rows = drawnRows(drawing);
   if (rows.length < 2) return picture(width, high, alt, inside, `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);

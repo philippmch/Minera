@@ -34,9 +34,11 @@ export interface OwnModel {
   chosen: ReadonlySet<string>;
   /** Steps only the log has that do not count against a case. */
   uncounted: ReadonlySet<string>;
+  /** Round RJ: which column decides a choice of the drawing, by the choice's id, where that was chosen by hand; "" for none. */
+  columns?: ReadonlyMap<string, string>;
 }
 /** What is remembered of a model besides its file. */
-export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; }
+export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; columns?: [string, string][]; }
 
 export interface DrawnProcess { id: string; name: string; steps: number; }
 /** The processes of a drawing that have steps. */
@@ -58,7 +60,7 @@ export function drawnModel(name: string, text: string, names: Names, before: Par
   const read = (process: string) => matched(drawnSteps(bpmn, process), names, before.chosen);
   // Of several pools the one the log is of: with the most of its steps in it.
   const pool = all.some(({ id }) => id === before.process) ? before.process! : all.map(({ id, steps }) => ({ id, steps, found: all.length > 1 ? matchedSteps(read(id).match) : 0 })).sort((a, b) => b.found - a.found || b.steps - a.steps)[0].id;
-  return { name, text, bpmn, process: pool, pnml: null, ...read(pool), uncounted: uncountedIn(names, before.uncounted ?? []) };
+  return { name, text, bpmn, process: pool, pnml: null, ...read(pool), uncounted: uncountedIn(names, before.uncounted ?? []), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}) };
 }
 
 /** Opens a model file; null where it is checked as it is: a net whose steps are all named as in the log, or a file only the server can say what is wrong with. */
@@ -92,6 +94,8 @@ export function withStep(own: OwnModel, step: string, to: readonly string[]): Ow
   return { ...own, match, chosen, unsure };
 }
 export const withUncounted = (own: OwnModel, uncounted: Iterable<string>): OwnModel => ({ ...own, uncounted: new Set(uncounted) });
+/** Round RJ: another column decides a choice, or none. */
+export const withColumn = (own: OwnModel, choice: string, column: string): OwnModel => ({ ...own, columns: new Map(own.columns).set(choice, column) });
 export const sameMatch = (a: StepMatch, b: StepMatch): boolean => a.size === b.size && [...a].every(([step, to]) => { const other = b.get(step); return !!other && other.length === to.length && to.every((name, at) => name === other[at]); });
 
 /** The model as it is sent to be checked, and what of it cannot be. */
@@ -111,8 +115,8 @@ export function tooFewFound(own: OwnModel, names: Names): boolean {
 const KEY = "minera.ownModel", LONGEST = 1_000_000;
 let session: RememberedModel | null = null;
 /** Keeps the model for the log after a filter and for its next export. */
-export function rememberModel({ name, text, process, steps, match, chosen, uncounted }: OwnModel): void {
-  const next: RememberedModel = { name, text, process, steps: steps.map((step) => step.name), chosen: [...chosen].map((step) => [step, [...match.get(step) ?? []]]), uncounted: [...uncounted] };
+export function rememberModel({ name, text, process, steps, match, chosen, uncounted, columns }: OwnModel): void {
+  const next: RememberedModel = { name, text, process, steps: steps.map((step) => step.name), chosen: [...chosen].map((step) => [step, [...match.get(step) ?? []]]), uncounted: [...uncounted], ...(columns?.size ? { columns: [...columns] } : {}) };
   // Another model checked in between does not count what is set aside for this one's log.
   session = next;
   const written = JSON.stringify(next);

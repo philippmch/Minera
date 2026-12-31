@@ -1,28 +1,47 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { bpmnSvg, PAGE_PALETTE, type BpmnDrawing, type StepFigure } from "../bpmn-picture";
 import { processName } from "../bpmn-file";
 import { readableViewBoxAt, type ViewportRect } from "../graph-viewport";
 import type { ModelCheck } from "../model-check";
 import { matchedSteps, stepsFor } from "../model-steps";
-import { drawnProcesses, extraSteps, guessWords, inNearlyEvery, matchWords, modelDrawing, sameMatch, stepCases, stepFigures, withProcess, withStep, withUncounted, type OwnModel } from "../own-model";
-import type { Alignments, MineraExport } from "../types";
+import { drawnProcesses, extraSteps, guessWords, inNearlyEvery, matchWords, modelDrawing, sameMatch, stepCases, stepFigures, withColumn, withProcess, withStep, withUncounted, type OwnModel } from "../own-model";
+import { calendarSeconds } from "../calendar-seconds";
+import { durationWords } from "../duration-words";
+import { dataClock } from "../log-clock";
+import { loadedTraces, useTraces } from "../mine-traces";
+import { choiceFigures, modelChoicesSlices, type ChoiceTaken } from "../model-choices";
+import { modelHandsSlices, type ModelHands } from "../model-hands";
+import { modelTimesSlices, timeFigures, timeTable, timeWords, type ModelTimes } from "../model-times";
+import { shownLogName } from "../opened-log-file";
+import { logCasesSlices, type LogCases } from "../over-time";
+import { known, SLICED_EVENTS } from "../slices";
+import { doerOf, useSystemMarks } from "../system-work";
+import { formatDuration, type Alignments, type MineraExport } from "../types";
+import { shortWorking, useWorkingHours, workingSchedule } from "../working-hours";
+import type { CheckedLog } from "./CheckedCases";
+import { ModelChoices, ModelLanes } from "./ModelFindings";
+import { TableExport } from "./TableExport";
+import { useSliced } from "./useSliced";
 import { GraphPanel } from "./GraphPanel";
 
 const count = (value: number) => value.toLocaleString("en-US");
 
 /** Round RI: a BPMN file as it was drawn, with the log's figures on its steps where there are any. */
-export function BpmnPanel({ drawing, figures, title }: { drawing: BpmnDrawing; figures: ReadonlyMap<string, StepFigure> | null; title?: string }) {
+export function BpmnPanel({ drawing, figures, title, onLines, actions, below }: { drawing: BpmnDrawing; figures: ReadonlyMap<string, StepFigure> | null; title?: string; /** Round RJ: what is said at an arrow, by its id. */ onLines?: ReadonlyMap<string, string>; actions?: ReactNode; below?: ReactNode }) {
   const prefix = `bpmn-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-`;
   const { fit, steps, unit } = drawing;
   const first = steps.reduce<(typeof steps)[number] | null>((left, step) => !left || step.x < left.x ? step : left, null);
   const opens = (rect: ViewportRect) => { const whole = Math.max(fit.w / rect.width, fit.h / rect.height) <= 1.75 * unit; return whole ? fit : readableViewBoxAt(fit, rect, first?.y ?? fit.y, 1.3 * unit); };
-  const inside = useMemo(() => bpmnSvg(drawing, figures, PAGE_PALETTE, prefix), [drawing, figures, prefix]);
+  const inside = useMemo(() => bpmnSvg(drawing, figures, PAGE_PALETTE, prefix, onLines), [drawing, figures, prefix, onLines]);
   const told = figures ? [...figures.values()] : [];
-  return <GraphPanel heading="The model as it was drawn" title={title} fit={fit} opens={opens} steps={steps} whole="drawing" high={Math.round(Math.min(760, Math.max(340, fit.h / unit / 1.3 + 60)))}
+  const times = told.some(({ wait }) => wait);
+  return <GraphPanel heading="The model as it was drawn" title={title} actions={actions} below={below} fit={fit} opens={opens} steps={steps} whole="drawing" high={Math.round(Math.min(760, Math.max(340, fit.h / unit / 1.3 + 60)))}
     legend={<div className="tree-legend bpmn-legend">
-      {told.some(({ figure }) => figure) && <span><i className="bpmn-legend-done">12</i> cases that do it</span>}
+      {times && <span><i className="bpmn-legend-wait">2d</i> typical wait before it</span>}
+      {told.some(({ figure }) => figure) && <span><i className="bpmn-legend-done">{times ? "1h" : "12"}</i> {times ? "how long it takes" : "cases that do it"}</span>}
       {told.some(({ wrong }) => wrong?.startsWith("−")) && <span><i className="bpmn-legend-left">−3</i> leave it out</span>}
       {told.some(({ wrong }) => wrong?.endsWith("stop")) && <span><i className="bpmn-legend-left">3 stop</i> end after it, too early</span>}
+      {told.some(({ wrong }) => wrong?.endsWith("way")) && <span><i className="bpmn-legend-left">3 other way</i> than the choice says</span>}
       {told.some(({ absent }) => absent) && <span><i className="bpmn-legend-absent" /> not in the log</span>}
     </div>}>
     <g className="bpmn-drawing" dangerouslySetInnerHTML={{ __html: inside }} />
@@ -76,18 +95,29 @@ export interface OwnModelView { own: OwnModel; /** Parts of the drawing the chec
 
 const SHOWN = 14;
 /** Below what the cases do: the drawing with their figures, which step is which, and what only the log has. */
-export function OwnModelResult({ own, left, busy, error, onChange, onCheck, data, alignments, activities, check }: OwnModelView & { data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
+export function OwnModelResult({ own, left, busy, error, onChange, onCheck, data, alignments, activities, check, log }: OwnModelView & { log?: CheckedLog; data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
   const names = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
   const [draft, setDraft] = useState(own), [of, setOf] = useState(own), [open, setOpen] = useState(false), [all, setAll] = useState(false);
   if (of !== own) { setOf(own); setDraft(own); }
   const drawing = useMemo(() => modelDrawing(own), [own.bpmn, own.process]);
-  const figures = useMemo(() => stepFigures(own, stepCases(own, alignments, activities, check), check.cases, names), [own, alignments, activities, check, names]);
+  const [times, setTimes] = useState(false), load = useTraces(data, !!own.bpmn), traces = loadedTraces(load), ready = !!own.bpmn && load.status === "ready" && traces.length > 0, small = !(data.event_count >= SLICED_EVENTS);
+  const [marks] = useSystemMarks(shownLogName(data.dataset ?? "")), [working] = useWorkingHours(), clock = useMemo(() => dataClock(data, traces), [data, traces]), schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
+  const read = useSliced<LogCases | null>(() => ready ? logCasesSlices(traces, names, log?.logSpan?.[1] ?? null) : known(null), [ready, traces, names, log?.logSpan?.[1]], small);
+  const taken = useSliced<ChoiceTaken[] | null>(() => read ? modelChoicesSlices(own, read.table, read.running) : known(null), [read, own.bpmn, own.process, own.match, own.columns], small);
+  const hands = useSliced<ModelHands | null>(() => read ? modelHandsSlices(own, read.table, (name) => doerOf(name, marks) === "person") : known(null), [read, own.bpmn, own.process, own.match, marks], small);
+  const waited = useSliced<ModelTimes | null>(() => read ? modelTimesSlices(own, read.table, schedule?.measure ?? calendarSeconds) : known(null), [read, own.bpmn, own.process, own.match, schedule], small);
+  const choices = useMemo(() => taken?.length ? choiceFigures(taken) : null, [taken]), long = useMemo(() => durationWords(traces, clock, schedule), [traces, clock, schedule]), showTimes = times && !!waited?.of.size;
+  const figures = useMemo(() => showTimes ? timeFigures(own, waited, schedule ? (seconds) => shortWorking(seconds, schedule.dayHours) : formatDuration, long) : new Map([...stepFigures(own, stepCases(own, alignments, activities, check), check.cases, names), ...choices?.nodes ?? []]), [own, alignments, activities, check, names, showTimes, waited, schedule, long, choices]);
+  const most = showTimes ? timeWords(own, waited, long) : null, found = read && log ? { cases: read, traces, log, clock, small } : null;
   const { head, lines } = matchWords(own, names), guess = guessWords(own), extra = useMemo(() => extraSteps(own, data.activities), [own, data.activities]), changed = draft.process !== own.process || !sameMatch(draft.match, own.match);
   const cases = useMemo(() => new Map(data.activities.map((one) => [one.name, one.count])), [data.activities]);
   const undrawn = useMemo(() => { const every_ = inNearlyEvery(data); return extra.filter((name) => every_.has(name) && own.uncounted.has(name)); }, [data, extra, own.uncounted]);
   const some = extra.some((name) => own.uncounted.has(name)), every = extra.every((name) => own.uncounted.has(name));
   return <>
-    {drawing && <BpmnPanel drawing={drawing} figures={figures} title={own.bpmn!.processes.length > 1 ? `${processName(own.bpmn!, own.process)} · ${own.name}` : own.name} />}
+    {drawing && <BpmnPanel drawing={drawing} figures={figures} onLines={showTimes ? undefined : choices?.lines} below={showTimes && <p className="bpmn-most">{most} {log && <TableExport copy={false} file={`${log.fileBase} - waits in the model`} label="how long the cases wait before each step of the model" tables={() => timeTable(own, waited)} />}</p>}
+      actions={waited?.of.size ? <div className="map-mode" role="group" aria-label="What the drawing shows">{([[false, "Cases"], [true, "Waits"]] as const).map(([value, words]) => <button type="button" key={words} className={times === value ? "mode-btn active" : "mode-btn"} aria-pressed={times === value} onClick={() => setTimes(value)}>{words}</button>)}</div> : undefined} title={own.bpmn!.processes.length > 1 ? `${processName(own.bpmn!, own.process)} · ${own.name}` : own.name} />}
+    {found && taken && <ModelChoices taken={taken} of={found} busy={busy} onColumn={(choice, column) => onChange(withColumn(own, choice, column))} />}
+    {found && hands && <ModelLanes hands={hands} of={found} />}
     <section className="panel conf-panel own-model" aria-label="The model's steps in the log">
       <div className="panel-head"><h2>{head}</h2><span className="panel-meta">{own.name}</span></div>
       {lines.length > 0 && <p>{lines.join(" ")}</p>}
