@@ -187,12 +187,18 @@ const CASE_HINT = /case|bag(?:gage)?[ _-]?tag|way ?bill|(?:^|[^a-z])awb(?:[^a-z]
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C216: "Benefit per order", "Umsatz pro Auftrag": an amount, for each of what it names. */
 export const perOne = (name: string) => hinted(name, /[^a-z](?:per|pro|par|por)[ _-]+[a-z][a-z _-]*$/);
+/**
+ * Round RZ: what a case is worth, costs or weighs ("Order value EUR", "Ticket price", "Auftragssumme", "Case cost (USD)"), named for the
+ * case like its number is. 899,483 rows of purchase orders opened as as many cases: "Order value EUR" was the case for its "order", and as
+ * amounts are no cases each row was one. The case, "PO item", stood beside it.
+ */
+const WORTH_OF_CASE = /(?:(?:^|[^a-z])(?:value|worth|amounts?|prices?|costs?|total|sum|quantity|qty|weight|volume|fees?|margin|revenue|discount|tax|montant|prix|cout|poids|importe|precio|coste|peso|valor|valore|importo|prezzo|costo|preco|custo|bedrag|waarde|prijs|belop|belob|kwota|wartosc|cena)|wert|betrag|summe|kosten|preis|menge|gewicht)(?:[ _-]*(?:net|gross|netto|brutto))?(?:[ _-]*(?:in|en)(?=[^a-z]))?(?:[ _-]*[([]?(?:(?!key|ref|num|nbr|pos|cod)[a-z]{3}|kg|lbs?|t|\p{Sc}|us\$)[)\]]?)?\s*$/u;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
 export const caseNamed = (name: string) => {
   // Round LM-C83: "case:name" is the record's own "name" beside its events' (see json-table.ts), not a case by that word.
   const own = name.replace(/^case:/i, "");
   // Round LM-C141: "TRANSACTIONID" of a database's tables, not "UNPAID".
-  return !perOne(own) && !/^no[ _-]?show/i.test(own.trim()) && hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own) || /^[A-Z_]{5,}ID$/.test(own) && !/(?:VAL|PA|VO|COV|AVO)ID$/.test(own);
+  return !perOne(own) && !hinted(own, WORTH_OF_CASE) && !/^no[ _-]?show/i.test(own.trim()) && hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own) || /^[A-Z_]{5,}ID$/.test(own) && !/(?:VAL|PA|VO|COV|AVO)ID$/.test(own);
 };
 /** Round LM-C112: what kind of case it is ("Order type", "Auftragsart", "Case Status"), not which one: a log of invoices opened with its two order types for cases. */
 const KIND_OF_CASE = /(?:type|typ|kind|status|state|category|kategorie|class|klasse|priority|prioritat|channel|kanal|reason|grund|diagnos(?:is|es?|en|i|tic|tico)|(?:^|[^a-z]|[gs])art)$/;

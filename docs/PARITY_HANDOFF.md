@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–RX (2026-11-05 to 2026-12-31, cloud container)
+## Review-fix loop, rounds T–RZ (2026-11-05 to 2026-12-31, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,52 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round RZ, the two-hundred-second usability round: what is only the luck of a few customers is no longer told of their region, their team or a month; purchase orders with an "Order value" open as the right cases; what comes three times a week is no wait
+(big logs/speed/memory line, on RY). Frontend only.
+
+Walked were four new logs: purchase orders (130,000 items, 894,462 events), service visits (100,000 jobs, 855,186 events), dialysis (1,100 patients, some 160,000 visits) and subscriptions with monthly invoices, and then made-up orders of 300 customers.
+
+| | before | now |
+|---|---|---|
+| Purchase orders with "PO item" and "Order value EUR" | 899,483 cases of one row each, the amount taken for the case | 130,000 cases, and the planted causes are in "In short" |
+| Dialysis on Monday, Wednesday and Friday | "Cases spend most time between “Left” and “Arrived”: … 88% of all the time between steps" | "“Arrived” comes three times a week in each case", no wait, and a case for each visit is offered (1,100 -> 160,987) |
+| The same after the cut into visits | "Since Jun 2024 53% of the cases with room “Room 3” have ward “B”, 35% before", and the alarms nowhere | "19% of the cases with access type “Catheter” and machine “M08” or “M07” go through “Alarm”; with only one of the two it is 3%" comes first |
+| Subscriptions after the cut into months | "Contract signed" and "Credit check" as cases of their own, and two "since" lines out of nothing | a case begins with the first invoice, the 9,000 events before are left out and it says so |
+| The same, first line | "Where “Cancellation received” is left out, 20% of the cases go on to “Second reminder”" | gone: in most of these it came before the payment, so it was not left out |
+| Orders of 300 customers in which region, segment, size and team make no difference | some ten lines a log on two of them together, on a team, on "since April" (all 9 logs of 160 customers had some) | none in 21 logs (the board of ends had one in 1 of 21) |
+
+What changed:
+- same-owners.ts (new) finds whose cases they are: a column of 20 values or more, three cases each, by which at least half of the other columns go (region, segment, team of a customer; ward and room of a patient). Such cases are not drawn one by one: a customer with a hundred orders counts once. The difference is held against how far the owners lie apart (errors clustered by owner), with a higher bar where one side has few of them (Student's t, by how many equally large owners there would be). `null` where no column is like that, and then nothing changes.
+- owners-luck.ts (new) asks that of what values come to, of durations, waits and two things together; log-changes.ts of what changed; how-they-end.ts and ends-together.ts of the board of ends. What names the owner stays. Where something goes, it is looked for once more without these values (`foundBeyondOwners`): three slow customers of a region's four were folded into the region's line, and would have gone with it.
+- A single value needs three such errors, as it has passed the bar of all that were asked before; a pair needs those of all pairs. With as many as for all values at once a region that returns 2.2 times as much was lost in all four logs.
+- rhythm.ts: a step on the same days of each week in nearly every case is a rhythm too (`weekly`: how many, 0 where it differs by case). Rounds shorter than five days are offered where they are visits, over long before the next begins.
+- log-rounds.ts: a case for each round leaves out what comes before the first one, in CSV and XES, and says how many events that were. The notice says it before the click.
+- skipped-steps.ts (`branchAt`): where half of the cases without a step at one place do it at another, earlier or later, it is not said to be left out.
+- csv-column-guess.ts: an amount, price or weight of an order is no name of the case (WORTH_OF_CASE).
+
+Timed: 1,096,083 events with 300 customers, whole report: 7.6 to 7.8 s before, 7.9 to 8.1 s now. Finding the owners of 266,000 cases takes 56 ms, one question 3 ms.
+
+Checked: 21 made-up logs of 160 customers without any difference, and the same with one region returning 2.5 times as much: the region is named in 12 of 21 reports and on 12 of 21 boards. The others are too close to luck with some 40 customers in it. In four logs of 300 customers a segment that pays 60% later since June is told in each. 16 public logs and more (BPIC 2012, 2013, 2017, 2019, 2020, Sepsis, Hospital Billing, road traffic, helpdesk, receipt, teleclaims and others): their reports are the same to the letter. The rules switched off one at a time: a test fails for each of the 25. The whole frontend test run on the final source in six shards: 17,473 of 17,473. After it one rule that changed nothing in any log was taken out again (waits by the day of the week for a step on a rhythm) and two tests were sharpened; the 3,571 near tests were run again on that. The C++ library is the one of main; no backend test was run, as nothing of it changed.
+
+With the import/export line: the newest is LM-C338 (65ab1d43, claude/project-thread-odk1tx, which holds LM-C328 to C338). Three conflicts: RX's two, and one line in usual-way.ts from RU's side (`const rule = verdict?.result ?? asRule(settled.found)` with LM-C338's `writtenForStep(...)` as the last argument). RZ adds none; resolve_rz.py in the harness does all three. Tried in a copy: type check clean, 4,156 tests in 290 files pass.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only.
+
+Lessons:
+- Ask who the cases belong to before calling a difference sure. 20,000 visits of 1,100 patients are 1,100 patients.
+- Make a log in which nothing is so, with cases that belong together, and read its report. Logs of chance drawn case by case (RY's 42) had shown nothing.
+- RX and RY wrote down why "Cancellation received is left out" was told (rounds overlap), and a fix for that changed nothing. The rounds counted by hand showed another reason. Count the cases a line is about before fixing it.
+- When a finding is taken away, look what it had stood in front of.
+- Hold every change of a finding against the public logs again. The first fix for the cancellation (such cases not counted) had BPIC 2019 say that orders without a vendor's invoice have their receipt cancelled more often; it is the other way round.
+
+Ideas for SA, biggest first:
+- Months in which cases took longer ("Cases with region “West” started in Jun 2025 took 4.1 days longer than those before and after") are not held against the owners yet, nor what a step's doer or a target comes to.
+- "Cases take 3 days longer since June" for the whole log is not either.
+- With customers as different as here, "In short" names three of them; that a tenth of the customers make half of the returns would say more.
+- "“Packing” takes the most work … 7%" says little where all steps take about as long.
+- After a merge (RV), keep which test it was as a column; the 4 hours of RW are fixed.
+- The rest under "Ideas for RX" and "Ideas for RU" below stands.
 
 Round RY, the two-hundred-first usability round: two causes that only show together are looked for at every step and not only at the first four, and of paths that look alike each says how it differs
 (big logs/speed/memory line, on RX). Frontend only.

@@ -17,6 +17,7 @@ import { causesWithoutWaits, mayBeWaits, weekWithoutWaits } from "./late-reasons
 import { casePeriodSlices } from "./log-parts";
 import { caseEndingSlices, casesLast, leftOffIds, runningIds, unfinishedIds } from "./open-cases";
 import { laidOutByName } from "./named-by-value";
+import { combinedBeyondOwners, foundBeyondOwners, longerBeyondOwners, outcomesBeyondOwners, waitsBeyondOwners } from "./owners-luck";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { saidOutcomeSlices, type SaidOutcome } from "./said-outcomes";
 import { countedCasesSlices, logCasesSlices, type LogCases } from "./over-time";
@@ -57,7 +58,8 @@ export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[
   () => byHelper("longer", asked, function* () {
     // Round LM-C278: of cases that last until something ends them, longer ones only began earlier.
     if (casesLast(yield* endingsOf(asked))) return [];
-    const found = yield* withoutItsDate(asked, yield* durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })), source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
+    const source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds, found = yield* foundBeyondOwners(asked.breakdowns, function* (breakdowns) { return yield* withoutItsDate({ ...asked, breakdowns }, yield* durationStandOutSlices(asked.traces, breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })); },
+      (told) => longerBeyondOwners(told, asked, measure));
     return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
   }));
 
@@ -89,7 +91,7 @@ export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> =
   () => byHelper("outcomes", asked, function* () {
     const cases = yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), orders = yield* turnedOrderSlices(asked.traces, cases, asked.breakdowns), valuesOf = new Map(asked.breakdowns.map((entry) => [entry.key, entry.values.map(({ value }) => value)])),
       // Round LM-C316: that bills from the House are received in the Senate, and none of the others.
-      all = (yield* withoutDoneBefore(asked.traces, cases, asked.breakdowns, yield* outcomeStandOutSlices(asked.traces, cases, asked.breakdowns))).filter((item) => item.limit || !laidOutByName(asked.activities[item.step], valuesOf.get(item.key) ?? [], item.held / item.cases, item.othersHeld / item.others)),
+      all = (yield* withoutDoneBefore(asked.traces, cases, asked.breakdowns, yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => outcomeStandOutSlices(asked.traces, cases, breakdowns), (told) => outcomesBeyondOwners(told, asked, cases)))).filter((item) => item.limit || !laidOutByName(asked.activities[item.step], valuesOf.get(item.key) ?? [], item.held / item.cases, item.othersHeld / item.others)),
       { turned, found } = orders.length ? yield* withWhatFollows(asked.traces, cases, orders, all) : { turned: orders, found: all };
     // The limits first, then whose cases take steps the other way round, then what else they come to.
     return turned.length ? [...found.filter(({ limit }) => limit), ...turned, ...found.filter(({ limit }) => !limit)] : found;
@@ -102,7 +104,7 @@ export const saidSlices = (asked: FindingsAsked): Slices<SaidOutcome[]> => said(
 /** Round LM-C161: what goes with a missing value, and with two things only together. */
 export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> => combined(asked.traces, keyOf(asked), function* () {
   const casesOf = () => countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
-  const found = yield* byHelper("combined", asked, function* () { return yield* combinedCauseSlices(asked.traces, yield* casesOf(), asked.breakdowns, clock, measure); });
+  const found = yield* byHelper("combined", asked, function* () { const counted = yield* casesOf(); return yield* combinedBeyondOwners(yield* combinedCauseSlices(asked.traces, counted, asked.breakdowns, clock, measure), asked, counted, measure); });
   // Round LM-C256: in working hours the round times go by the length of a day, which is not known here.
   if (measure !== calendarSeconds || !mayBeWaits(found)) return found;
   const cases = yield* casesOf();
@@ -133,8 +135,8 @@ export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> =
     const table = yield* casesOfLogSlices(asked.traces, asked.activities), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
     // Round LM-C282: whose papers are corrected late waits less for the same day of the jury: "from “Note saisie” to “Validée par le jury”: typically 13 days, the others 24 days".
     const days = new Set([...(yield* setDaySlices(table, clock, measure)).flatMap(({ step, beside }) => [step, ...beside]), ...(yield* itsDaySlices(table, clock, measure)).map(({ step }) => step)]);
-    const found = yield* waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure,
-      function* () { const own = yield* ownValueSlices(asked); return (item) => item.onStep && isOwnLonger(item, own); }), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
+    const found = yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => waitStandOutSlices(asked.traces, breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure,
+      function* () { const own = yield* ownValueSlices(asked); return (item) => item.onStep && isOwnLonger(item, own); }), (told) => waitsBeyondOwners(told, asked, table, measure)), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
     return !days.size ? found : found.filter((item) => !forTheDay(item)).slice(0, TOLD).map(({ further, ...item }) => { const left = further?.filter((other) => !forTheDay(other)); return left?.length ? { ...item, further: left } : item; });
   }));
 

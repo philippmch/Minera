@@ -26,7 +26,7 @@ const log = (cases: readonly { rows: readonly Row[]; more?: Record<string, strin
 };
 type Log = ReturnType<typeof log>;
 const flat = ({ names, traces }: Log) => wholly(casesOfLogSlices(traces, names));
-const rhythms = (own: Log) => wholly(rhythmSlices(flat(own))).map(({ step, apart, times }) => `${own.names[step]} ${everyWords(apart)} ${times}`);
+const rhythms = (own: Log) => wholly(rhythmSlices(flat(own))).map((rhythm) => `${own.names[rhythm.step]} ${everyWords(rhythm)} ${rhythm.times}`);
 const rounds = (own: Log) => { const found = wholly(rhythmRoundSlices(flat(own))); return found && [own.names[found.step], found.whole, found.rounds]; };
 
 const dataOf = ({ names, traces }: Log) => {
@@ -92,7 +92,7 @@ describe("round RX: steps on a rhythm", () => {
     expect(rhythms(log(Array.from({ length: 200 }, () => { let at = START; const rows: Row[] = [["Opened", at]]; for (let n = 0; n < 6; n++) rows.push(["Asked", at += luck() * 4 * DAY], ["Answered", at += luck() * 6 * DAY]); return { rows }; })))).toEqual([]);
   });
   it("have words for how often", () => {
-    const days = (count: number) => everyWords(count * 86_400);
+    const days = (count: number) => everyWords({ apart: count * 86_400 });
     expect([1, 7, 14, 28, 30, 30.4, 91, 182, 365, 10, 1.5].map(days)).toEqual(["every day", "every week", "every two weeks", "every four weeks", "every 30 days", "every month", "every three months", "every six months", "every year", "every 10 days", "every 36 hours"]);
   });
 
@@ -148,7 +148,7 @@ describe("round RX: steps on a rhythm", () => {
 
 describe("round RX: a case for each round", () => {
   it("is offered where the log is made of them", () => {
-    expect(rounds(contracts())).toEqual(["Invoice sent", 120, 120 * 13]);
+    expect(rounds(contracts())).toEqual(["Invoice sent", 120, 120 * 12]);
     // A step for itself is no round, nor is a day of a stay.
     expect(rounds(log(contracts().traces.map((_, id) => ({ rows: Array.from({ length: 12 }, (_, n): Row => ["Hours booked", START + (id + 7 * n) * DAY]) }))))).toBeNull();
     expect(rounds(contracts({ apart: 1, paid: () => 0 }))).toBeNull();
@@ -160,7 +160,7 @@ describe("round RX: a case for each round", () => {
   });
   it("in words that say what it does", () => {
     const own = contracts(), html = renderToStaticMarkup(createElement(BurstsNotice, { data: dataOf(own), of: "Contract", log: "rx.csv", onApply: () => {}, onRounds: () => {} } as never)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
-    expect(html).toContain("“Invoice sent” comes every 30 days in each case, typically 12 times. With a new case for each round, the 120 cases (one for each “Contract”) are read as 1,560: the map");
+    expect(html).toContain("“Invoice sent” comes every 30 days in each case, typically 12 times. With a new case for each round, the 120 cases (one for each “Contract”) are read as 1,440: the map");
     expect(html).toContain("A new case with each “Invoice sent”Keep them whole");
   });
 });

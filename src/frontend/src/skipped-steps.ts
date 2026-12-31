@@ -45,6 +45,8 @@ const HOLDERS = 20;
 const TOGETHER = 3, WITHOUT_BOTH = 0.5;
 /** Round LM-C278: the part of the cases with a step that come from the one it belongs to, and of those the part that must do it. */
 const BELONGS = 0.95, MANY_DO = 0.4;
+/** Round RZ: the part of the cases without a step at a place that do it at another one, from which on it is not left out. */
+const DONE_ELSEWHERE = 0.5;
 /** What the others go on to half of the time comes anyway. */
 const COMES_ANYWAY = 0.5;
 /** Of the cases without a step, the share that did some other step there instead, which hardly any of the others do. */
@@ -239,6 +241,11 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     for (let place = 0; place < cases.at.length; place++) if (!early[cases.at[place]]) { kept.push(place); if (!cases.did[place]) without.push(cases.index[place]); }
     const rest = kept.length - without.length;
     if (without.length < FEWEST || rest < FEWEST || without.length > (1 - HALF) * kept.length) return undefined;
+    // Round RZ: whoever cancels first and pays then, or whose vendor's invoice is entered after the receipt, has not left it out: "Where “Cancellation received” is
+    // left out, 20% of the cases go on to “Second reminder”" was of these.
+    let elsewhere = 0;
+    for (const index of without.all()) if (steps.subarray(offsets[index], offsets[index + 1]).includes(step)) elsewhere++;
+    if (elsewhere >= DONE_ELSEWHERE * without.length) return undefined;
     const all = kept.all();
     const own = new Int32Array(width), others = new Int32Array(width), half = without.length > (1 - USUAL) * kept.length;
     for (const place of all) (cases.did[place] ? others : own)[cases.at[place]]++;

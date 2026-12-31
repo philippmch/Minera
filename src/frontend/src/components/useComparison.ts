@@ -28,6 +28,7 @@ import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { renamedMidwaySlices } from "../renamed-midway";
 import { sinceExportSlices, sinceHead, sinceRows, type SinceRow } from "../since-export";
+import { ownersSlices } from "../same-owners";
 import { sideCaseIds, type SideCases } from "../side-cases";
 import { known, sharedSlices, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { MineraExport, Trace } from "../types";
@@ -187,7 +188,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     return yield* overviewsOf(flat, [grouping, groupings, clock, measure, schedule, running, later, ...amountKey(amount), results.length, ...results, ...ruleResults], function* () {
     const value = yield* groupOverviewSlices(flat, everyGroup(grouping), measure, grouping.id === "start", { ...(traces ? { traces } : {}), running, later, targets: results, rules: ruleResults, amount, byEnd: grouping.id === "end" });
     // Round LM-C123: of ends it is asked how many there are, since when, and of which cases, not where the time of those goes that never came to a step.
-    const board = value && running && grouping.id === "end" ? yield* endBoardSlices(flat, running, grouping, groupings!, clock, measure, later, schedule?.dayHours ?? null) : null;
+    const board = value && running && grouping.id === "end" ? yield* endBoardSlices(flat, running, grouping, groupings!, clock, measure, later, schedule?.dayHours ?? null, breakdowns && traces?.length === flat.ids.length ? yield* ownersSlices(traces, breakdowns) : null) : null;
     return { value: value && { value: board ? withBoard(value, board) : value, label: grouping.label } };
     });
   }, [byLog, together, picked, groupings, clock, flat, measure, running, later, results, ruleResults, amountPicks], small);

@@ -27,8 +27,10 @@ const SAME = 0.6;
 /** Groups of a column looked at: those with the most cases. */
 const GROUPS = 12;
 
-export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<number>, width: number, asked: readonly boolean[]): Slices<EndTogether[]> {
-  const found: { item: EndTogether; errors: number; pair: string; by: string; both: readonly [Factor, number, Factor, number] }[] = [], size = of.length;
+export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<number>, width: number, asked: readonly boolean[],
+  /** Round RZ: whether, among the cases of `value`, those the other holds for end so more or less often whoever's they are (same-owners.ts). */
+  beyondOwners: ((value: Factor, at: number, other: Factor, beside: number, end: number) => boolean) | null = null): Slices<EndTogether[]> {
+  const found: { item: EndTogether; errors: number; pair: string; by: string; both: readonly [Factor, number, Factor, number]; stands: () => boolean }[] = [], size = of.length;
   let looked = 0;
   for (const [place, first] of factors.entries()) for (const second of factors.slice(place + 1)) {
     if (first.step && second.step) continue;
@@ -59,7 +61,7 @@ export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<nu
           if (value.step) continue;
           const here = share(inside.withIt) - share(inside.others), there = share(outside.withIt) - share(outside.others);
           if (Math.abs(here) < APART || Math.abs(there) > ELSEWHERE * Math.abs(here)) continue;
-          found.push({ item: { by: value.by, other: other.by, words: value.groups[at].words, among: other.groups[beside].among, without: other.step?.without ?? "the others", end, inside, outside }, errors, pair: [first.by, second.by].join("\u0000"), by: value.by, both: [first, a.at, second, b.at] });
+          found.push({ item: { by: value.by, other: other.by, words: value.groups[at].words, among: other.groups[beside].among, without: other.step?.without ?? "the others", end, inside, outside }, errors, pair: [first.by, second.by].join("\u0000"), by: value.by, both: [first, a.at, second, b.at], stands: () => !beyondOwners || beyondOwners(value, at, other, beside, end) });
         }
       }
     }
@@ -68,7 +70,7 @@ export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<nu
   const least = errorsAmong(Math.max(1, looked)), told: typeof found = [];
   for (const item of found.filter(({ errors }) => errors >= least).sort((a, b) => b.errors - a.errors || Math.abs(gapOf(b.item)) - Math.abs(gapOf(a.item)))) {
     if (told.length === TOLD) break;
-    if (!told.some((other) => other.pair === item.pair || samePair(other.both, item.both, of))) told.push(item);
+    if (!told.some((other) => other.pair === item.pair || samePair(other.both, item.both, of)) && item.stands()) told.push(item);
   }
   return told.map(({ item }) => item);
 }

@@ -82,7 +82,7 @@ function* readItsDays({ dates, names, offsets, steps, ends, ids }: FlatCases, cl
       if (!found.has(step) && come[step] >= fewestOf(size) && on[step] >= ON_THE_DAY * come[step] && dated - come[step] >= Math.max(FEWEST_WITHOUT, WITHOUT * dated)) found.set(step, label);
     }
   }
-  for (const { step, apart, times } of yield* rhythmSlices({ names, offsets, steps, ends })) if (!found.has(step)) { found.set(step, everyWords(apart)); every.set(step, { apart, times }); }
+  for (const { step, ...rhythm } of yield* rhythmSlices({ names, offsets, steps, ends })) if (!found.has(step)) { found.set(step, everyWords(rhythm)); every.set(step, { apart: rhythm.apart, times: rhythm.times }); }
   if (!found.size) return [];
   const waits = new Map([...found.keys()].map((step) => [step, [] as number[]]));
   let all = 0;

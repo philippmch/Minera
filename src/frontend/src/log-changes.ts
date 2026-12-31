@@ -41,6 +41,7 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
 import { renamedMidwaySlices } from "./renamed-midway";
 import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
+import { beyondOwnersSlices, ownersSlices } from "./same-owners";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
@@ -80,13 +81,19 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
   // Round NA: worked out once for Timing and the report.
   const by = [traces, cases.running, cases.later, clock, measure, cutAtStart.length ? cutAtStart : 0, periods, alone, ...amountKey(amount), breakdowns.length, ...breakdowns];
   const found = yield* changesOf(cases.table, by, () => {
-    const own = () => findLogChanges(traces, cases, breakdowns, clock, measure, cutAtStart, amount, periods, alone);
+    const own = function* () { return yield* ofManyOwners(yield* findLogChanges(traces, cases, breakdowns, clock, measure, cutAtStart, amount, periods, alone), traces, cases, breakdowns, clock, measure); };
     // Round NS: by a helper thread, which knows of no marks of who is a system, and goes by the usual columns and the amount picked.
     const usual = wanted && !alone && areUsualColumns(traces, breakdowns, measure) && sameAmount(amount, chosenAmount(cases.table.amounts));
     return usual ? changesByHelper(wanted, own, clock) : own();
   });
   // Round OB: nothing else goes by the targets: with one set, 3 million events were gone through again for all of it.
   return results.length ? yield* withTargetsOf(cases.table, [...by, ...results], () => withTargets(found, traces, cases, breakdowns, clock, measure, results, amount)) : found;
+}
+/** Round RZ: without what lies in whose cases they are, where a patient has a hundred of them (same-owners.ts). */
+function* ofManyOwners(found: LogChanges, traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<LogChanges> {
+  if (![found.parts, found.times, found.kinds, found.steps, found.ends, found.onward].some((list) => list?.length)) return found;
+  const owners = yield* ownersSlices(traces, breakdowns), when = owners && (yield* casePeriodSlices(cases.table, clock, measure, cases.later));
+  return when ? yield* beyondOwnersSlices(found, owners!, cases, when, when.seconds, measure, breakdowns.reduce((sum, { values }) => sum + values.length, 0) * cases.table.names.length) : found;
 }
 const changesOf = sharedSlices<LogChanges>(), withTargetsOf = sharedSlices<LogChanges>();
 const sameAmount = (one: ChosenAmount | null, other: ChosenAmount | null) => { const key = amountKey(other); return amountKey(one).every((part, at) => part === key[at]); };

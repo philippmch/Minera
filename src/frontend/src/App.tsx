@@ -2500,18 +2500,18 @@ export default function App() {
     void readXesRewritten(async () => xesWithPauses(await openableLogFile(read.apart), pause, start, read.apart));
   };
   /** Round LM-C149: a new case starts with each round of steps, of the file's cases or those made of pauses. */
-  const splitAtRounds = async (step: string) => {
+  const splitAtRounds = async (step: string, whole = false) => {
     const open = source, tab = shownTab;
     if (!open?.picked) return;
     if (canReadXesTogether) {
       const read = stepsReadTogether(open.picked);
-      await readXesRewritten(async (file, apart) => read?.pause === undefined ? xesWithRounds(file, step, apart) : xesWithRounds(await openableLogFile(read.apart), step, read.apart));
+      await readXesRewritten(async (file, apart) => read?.pause === undefined ? xesWithRounds(file, step, apart, whole) : xesWithRounds(await openableLogFile(read.apart), step, read.apart));
       return;
     }
     const delimiter = open.options?.delimiter ?? ",", names = csvHeaderNames(csvHeaderLine(await open.file.slice(0, 1 << 16).text()), delimiter), roles = logColumnRoles(names, open.options), joined = joinedFileChoice(open.picked);
     const {caseColumn: id, activityColumn, timestampColumn: time} = roles;
     if (!id || !activityColumn || !time) return;
-    const columns = {id, step: activityColumn, time, ...(joined?.visits ? {made: {of: joined.roles.caseColumn === WHOLE_TABLE ? null : caseReadFrom(joined) ?? null}} : {})};
+    const columns = {id, step: activityColumn, time, whole, ...(joined?.visits ? {made: {of: joined.roles.caseColumn === WHOLE_TABLE ? null : caseReadFrom(joined) ?? null}} : {})};
     const chosen = Object.fromEntries(Object.entries(roles).filter(([, name]) => name)) as Record<string, string>;
     const rounds = await fileWithRounds(open.file, delimiter, columns, step, open.picked, chosen);
     if (liveSource.current !== open.source_id) return;
@@ -2854,7 +2854,7 @@ export default function App() {
         </StepsApartNotice>
       )}
       {source && !mining && !columnChoice && !filtersActive && (canReadTogether && !joinedFileChoice(source.picked)?.steps && !joinedFileChoice(source.picked)?.statuses && !hasNoTimes(source.file, source.options?.timestampColumn) || canReadXesTogether) && ["log", "dfg"].includes(shownTab) && (
-        <BurstsNotice key={`bursts${cacheGeneration.current}`} data={data} split={!!joinedFileChoice(source.picked)?.visits || stepsReadTogether(source.picked)?.pause !== undefined} onRounds={(step) => { void splitAtRounds(step); }} log={shownLogName(source.file.name)} of={canReadTogether && !joinedFileChoice(source.picked)?.visits ? logColumnRoles(sourceHeader ?? [], source.options).caseColumn || undefined : undefined}
+        <BurstsNotice key={`bursts${cacheGeneration.current}`} data={data} split={!!joinedFileChoice(source.picked)?.visits || stepsReadTogether(source.picked)?.pause !== undefined} onRounds={(step, whole) => { void splitAtRounds(step, whole); }} log={shownLogName(source.file.name)} of={canReadTogether && !joinedFileChoice(source.picked)?.visits ? logColumnRoles(sourceHeader ?? [], source.options).caseColumn || undefined : undefined}
           onApply={(pause) => { if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithPauses(file, pause, findStartSource(loadedTraces(traceLoad(data))), apart)); else chooseColumnsAgain(logColumnRoles(sourceHeader ?? [], source.options), {pause}); }} />
       )}
       {source && !mining && !filtersActive && (canReadTogether && !source.lifecycles.length || canReadXesTogether && source.lifecycles.every(name => /^complete$/i.test(name.trim()))) && ["log", "dfg", "timing"].includes(shownTab) && (

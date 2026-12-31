@@ -76,7 +76,7 @@ export function useManyRounds(traces: readonly Trace[], names: readonly string[]
 export function BurstsNotice({ data, of, log, split = false, onApply, onRounds }: {
   data: MineraExport; /** The case column of a table. */ of?: string; log: string;
   /** Its cases were made of pauses already: only rounds within them are looked for. */ split?: boolean;
-  onApply: (pause: number) => void; onRounds: (step: string) => void;
+  onApply: (pause: number) => void; /** `whole`: rounds alone, without what comes before the first. */ onRounds: (step: string, whole?: boolean) => void;
 }) {
   const [kept, setKept] = useState(() => casesKeptWhole(log)), [chosen, setChosen] = useState<string | null>(null);
   const traces = loadedTraces(useTraces(data, !kept)), start = useMemo(() => findStartSource(traces), [traces]), names = data.activities;
@@ -86,14 +86,14 @@ export function BurstsNotice({ data, of, log, split = false, onApply, onRounds }
   const rhythm = useSliced(function* () { return looked && !rounds && !bursts && traces.length ? yield* rhythmRoundSlices(yield* casesOfLogSlices(traces, names.map(({ name }) => name))) : null; }, [looked, rounds, bursts, traces], data.event_count <= SLICED_EVENTS);
   // Round LM-C271: the hours booked on a project come day by day, and are no visits of it.
   if (kept || !looked || !rounds && !bursts && !rhythm || noProcess(traces)) return null;
-  if (rhythm && !rounds && !bursts) { const step = names[rhythm.step].name, every = everyWords(rhythm.apart); return (
+  if (rhythm && !rounds && !bursts) { const step = names[rhythm.step].name, every = everyWords(rhythm); return (
     <div className="lifecycle-steps-notice bursts-notice" role="status">
       <p>
         <strong>“{cutName(step)}” comes {every} in each case,</strong> typically {rhythm.times.toLocaleString("en-US")} times. With a new case for each round, the {casesText(rhythm.whole)}{of ? <> (one for each “{of}”)</> : ""} are
-        read as {rhythm.rounds.toLocaleString("en-US")}: the map and the variants show how one round goes, and “In short” which rounds go otherwise.
+        read as {rhythm.rounds.toLocaleString("en-US")}: the map and the variants show how one round goes, and “In short” which rounds go otherwise.{rhythm.before > 0 && <> What comes before the first one is left out then.</>}
       </p>
       <div className="query-actions">
-        <button type="button" className="lifecycle-steps-action" onClick={() => onRounds(step)}>A new case with each “{cutName(step)}”</button>
+        <button type="button" className="lifecycle-steps-action" onClick={() => onRounds(step, true)}>A new case with each “{cutName(step)}”</button>
         <button type="button" className="btn-ghost" onClick={() => { keepCasesWhole(log); setKept(true); }}>Keep them whole</button>
       </div>
     </div>

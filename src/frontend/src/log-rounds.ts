@@ -118,7 +118,7 @@ export const roundSlices = (traces: readonly Trace[], names: readonly string[], 
   roundsShared(traces, [made], function* () { return yield* roundsOfRuns(yield* runsOf(traces, made), names); });
 
 const plural = (count: number) => `${count.toLocaleString("en-US")} case${count === 1 ? "" : "s"}`;
-export const roundsText = (step: string, whole: number, cases: number) => `A new case starts with each “${step}”: the ${plural(whole)} of the file ${whole === 1 ? "is" : "are"} read as ${cases.toLocaleString("en-US")}.`;
+export const roundsText = (step: string, whole: number, cases: number, before = 0) => `A new case starts with each “${step}”: the ${plural(whole)} of the file ${whole === 1 ? "is" : "are"} read as ${cases.toLocaleString("en-US")}.${before ? ` ${before === 1 ? "The one event" : `The ${before.toLocaleString("en-US")} events`} before the first of each ${before === 1 ? "is" : "are"} left out.` : ""}`;
 
 /** What each round is called: whose it is and when it begins, to the second or by its number where the minute does not tell two apart. */
 function roundNames(of: string, begins: readonly number[]): string[] {
@@ -134,8 +134,12 @@ function placed(steps: readonly boolean[]): number[] {
   return steps.map((starts, i) => starts && i ? ++round : round);
 }
 
-/** The columns an open table is read by; `made`: the case column was written for the pauses, over what `of` names (null: the whole table). */
-export interface RoundColumns { id: string; step: string; time: string; made?: { of: string | null }; }
+/**
+ * The columns an open table is read by; `made`: the case column was written for the pauses, over what `of` names (null: the whole table).
+ * Round RZ: `whole`: rounds alone. Of a contract billed every month "Contract signed", "Credit check" and "Activated" made a case too, of another kind than
+ * all the others: "13% of the cases do not go the usual way: 28% of those started before October 2021", when most contracts were signed.
+ */
+export interface RoundColumns { id: string; step: string; time: string; made?: { of: string | null }; whole?: boolean; }
 
 /**
  * The table with a column more, the round each row belongs to (in place of the cases made of pauses). `apart` is the file to go back to,
@@ -150,7 +154,7 @@ export async function fileWithRounds(file: File, delimiter: string, columns: Rou
   let column = "case";
   for (let next = 2; taken.has(column); next++) column = `case ${next}`;
   if (columns.made) column = columns.id;
-  const { rows, whole, cases } = await inSlices((function* (): Slices<{ rows: string[]; whole: number; cases: number }> {
+  const { rows, whole, cases, before } = await inSlices((function* (): Slices<{ rows: string[]; whole: number; cases: number; before: number }> {
     const dayFirst = dayFirstColumn(records.slice(0, 1000).map((record) => csvHeaderNames(record, delimiter)[time] ?? ""));
     const runs = new Map<string, { row: number; at: number; zone: number; starts: boolean }[]>(), out = [...records], widths = new Int32Array(records.length);
     yield* inChunks(records.length, (from, to) => {
@@ -163,13 +167,21 @@ export async function fileWithRounds(file: File, delimiter: string, columns: Rou
       }
     });
     const ids = new Array<string>(records.length).fill("");
-    let count = 0;
-    const lists = [...runs];
+    let count = 0, before = 0;
+    const left = columns.whole ? new Uint8Array(records.length) : null, lists = [...runs];
     yield* inChunks(lists.length, (from, to) => {
-      for (const [of, list] of lists.slice(from, to)) {
+      for (const [of, all] of lists.slice(from, to)) {
+        let list = all;
         // A row without a time stays behind the one written before it.
         list.forEach((event, i) => { if (!Number.isFinite(event.at)) { event.at = i ? list[i - 1].at : -Infinity; } });
         list.sort((a, b) => a.at === b.at ? a.row - b.row : a.at - b.at);
+        if (left) {
+          const first = list.findIndex(({ starts }) => starts), led = first < 0 ? list : list.slice(0, first);
+          for (const { row } of led) left[row] = 1;
+          before += led.length;
+          list = list.slice(led.length);
+          if (!list.length) continue;
+        }
         const rounds = placed(list.map(({ starts }) => starts)), begins: number[] = [];
         rounds.forEach((round, i) => { if (begins.length === round) begins.push(list[i].at + list[i].zone); });
         const called = roundNames(of, begins);
@@ -184,12 +196,12 @@ export async function fileWithRounds(file: File, delimiter: string, columns: Rou
         else out[row] = records[row] + delimiter.repeat(Math.max(1, names.length - widths[row] + 1)) + csvCell(ids[row], delimiter);
       }
     });
-    return { rows: out, whole: columns.made ? runs.size : lists.length, cases: count };
+    return { rows: left ? out.filter((_, row) => !left[row]) : out, whole: columns.made ? runs.size : lists.length, cases: count, before };
   })());
   const parts: string[] = [`${header}${columns.made ? "" : `${delimiter}${csvCell(column, delimiter)}`}\n`];
   for (let start = 0; start < rows.length; start += 20_000) parts.push(`${rows.slice(start, start + 20_000).join("\n")}\n`);
   const written = new File(parts, file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
-  keepStepsTogether(written, { apart, text: roundsText(step, whole, cases), back: columns.made ? "Split at the pauses again" : "Keep the cases of the file", ...(roles ? { roles } : {}) });
+  keepStepsTogether(written, { apart, text: roundsText(step, whole, cases, before), back: columns.made ? "Split at the pauses again" : "Keep the cases of the file", ...(roles ? { roles } : {}) });
   return { file: written, column };
 }
 
@@ -197,21 +209,27 @@ export async function fileWithRounds(file: File, delimiter: string, columns: Rou
 export const roundsBy = (columns: Pick<RoundColumns, "id" | "made">): string | undefined => { const of = columns.made ? columns.made.of : columns.id; return of !== null && doesSteps(of) ? of : undefined; };
 
 const NAME = element("concept:name"), TIME = element("time:timestamp");
-/** The XES log with a trace for each round, its attributes on every one of them. */
-export async function xesWithRounds(file: File, step: string, apart: File): Promise<File> {
-  const { log, told } = await tracesRewritten(file, roundsJob, step), sum = (of: "whole" | "cases") => told.reduce((all, part) => all + part[of], 0);
-  keepStepsTogether(log, { apart, text: roundsText(step, sum("whole"), sum("cases")), back: "Keep the cases of the file" });
+/** The XES log with a trace for each round, its attributes on every one of them; `only`: without what comes before the first. */
+export async function xesWithRounds(file: File, step: string, apart: File, only = false): Promise<File> {
+  const { log, told } = await tracesRewritten(file, roundsJob, { step, only }), sum = (of: "whole" | "cases" | "before") => told.reduce((all, part) => all + part[of], 0);
+  keepStepsTogether(log, { apart, text: roundsText(step, sum("whole"), sum("cases"), sum("before")), back: "Keep the cases of the file" });
   return log;
 }
-const roundsJob = traceJob("rounds", (step: string) => () => {
-  let whole = 0, cases = 0;
-  return { told: () => ({ whole, cases }), rewrite: (trace, place) => {
+const roundsJob = traceJob("rounds", ({ step, only }: { step: string; only: boolean }) => () => {
+  let whole = 0, cases = 0, before = 0;
+  return { told: () => ({ whole, cases, before }), rewrite: (trace, place) => {
     const found = [...trace.matchAll(EVENT)];
     whole++;
-    if (!found.length) { cases++; return trace; }
-    const events = found.map((match, place) => { const said = valueOf(match[0], TIME); return { text: match[0], place, at: parseInstant(said) ?? NaN, zone: (timestampOffset(said) ?? 0) * MINUTE, starts: valueOf(match[0], NAME).trim() === step }; });
+    if (!found.length) { if (only) return ""; cases++; return trace; }
+    let events = found.map((match, place) => { const said = valueOf(match[0], TIME); return { text: match[0], place, at: parseInstant(said) ?? NaN, zone: (timestampOffset(said) ?? 0) * MINUTE, starts: valueOf(match[0], NAME).trim() === step }; });
     events.forEach((event, i) => { if (!Number.isFinite(event.at)) event.at = i ? events[i - 1].at : -Infinity; });
     events.sort((a, b) => a.at === b.at ? a.place - b.place : a.at - b.at);
+    if (only) {
+      const first = events.findIndex(({ starts }) => starts), led = first < 0 ? events.length : first;
+      before += led;
+      events = events.slice(led);
+      if (!events.length) return "";
+    }
     const rounds = placed(events.map(({ starts }) => starts)), parts: string[][] = [], begins: number[] = [];
     rounds.forEach((round, i) => { if (parts.length === round) { parts.push([]); begins.push(events[i].at + events[i].zone); } parts[round].push(events[i].text); });
     const head = trace.slice(0, found[0].index), last = found[found.length - 1], tail = trace.slice(last.index + last[0].length), of = NAME.test(head) ? valueOf(head, NAME) : `trace ${place()}`;

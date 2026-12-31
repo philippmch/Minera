@@ -30,6 +30,8 @@ import { endShiftSlices, shareChangeSentence, type ShareChange } from "./share-c
 import type { SheetTable } from "./sheet-export";
 import { shareOfCases, shareText } from "./share-words";
 import { leaverSlices } from "./how-far";
+import { BY_ITSELF } from "./owners-luck";
+import { beyondOwners, beyondOwnersSlices, type Owners } from "./same-owners";
 import { inChunks, type Slices } from "./slices";
 import { tellsWhenStarted } from "./when-started";
 
@@ -131,7 +133,7 @@ function* settledSlices(table: FlatCases, of: Int16Array, width: number, given: 
 }
 
 /** The board of a log whose cases end as `grouping` (endGrouping) says; `groupings`: everything they can be told apart by. */
-export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: Grouping, groupings: readonly Grouping[], clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, dayHours: number | null = null): Slices<EndBoard> {
+export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: Grouping, groupings: readonly Grouping[], clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, dayHours: number | null = null, /** Round RZ: whose cases they are (same-owners.ts). */ owners: Owners | null = null): Slices<EndBoard> {
   // Round LM-C199: a step that only closes the cases is none on the way to how they end.
   const { closing, lasting = false } = grouping, table = closing === undefined ? log : yield* withoutClosingSlices(log, closing);
   const size = table.ids.length, groups = lasting ? grouping.groups : grouping.groups.filter(({ id }) => id !== "\u0000running"), width = groups.length, of = new Int16Array(size).fill(-1), all = new Array<number>(width).fill(0);
@@ -184,7 +186,9 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     looked += crossing.over.filter((cases) => cases >= FEWEST && over - cases >= FEWEST).length * width;
   }
   // The refusals that doubled were householders': as elsewhere, a part that changed by itself is what is told.
-  const parts = when ? yield* logPartSlices(read.map(({ item }) => item), size) : [], changes = when && !lasting ? joinedShares(yield* endShiftSlices({ table, running }, parts, when), parts) : [];
+  const parts = when ? yield* logPartSlices(read.map(({ item }) => item), size) : [], shifts = when && !lasting ? joinedShares(yield* endShiftSlices({ table, running }, parts, when), parts) : [],
+    changes = owners && when && shifts.length ? (yield* beyondOwnersSlices({ parts: [], times: [], kinds: [], targets: [], amounts: [], whole: [], steps: shifts }, owners, { table }, when, when.seconds, measure, looked)).steps : shifts;
+  const endedWith = (end: number) => numbersOf(Float64Array, of, (way) => way < 0 ? NaN : way === end ? 1 : 0), values = owners ? read.reduce((sum, { item }) => sum + (owners.names.has(item.label) ? 0 : item.groups.length), 0) : 0;
   const errors = errorsAmong(Math.max(1, looked)), found: Found[] = [];
   for (const { item, crossing } of read) {
     yield;
@@ -205,6 +209,8 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
       // More of its cases still run than of the others: the quick ends came first.
       const unsure = Math.abs(left / (left + cases) - (open - left) / (open - left + others)) > STILL;
       const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, rest[end] / others) && sharesApart(count, cases, rest[end], others, errorsAmong(looked)) ? Math.sign(count / cases - rest[end] / others) : 0);
+      // Round RZ: "86% of the cases with account team “Team 5” end with “Paid”, 92% of the others", that of the customers it has one returns all it orders.
+      if (owners && !owners.names.has(item.label) && apart.some(Boolean)) { const sides = numbersOf(Int8Array, of, (_, index) => side(index)); apart.forEach((own, end) => { if (own && !beyondOwners(owners, sides, endedWith(end), BY_ITSELF)) apart[end] = 0; }); }
       if (!apart.some(Boolean)) continue;
       found.push({ by: item.id, column: item.label, id: group.id, name: group.name.short, words: group.name.words, over: cases, cases: ways, others: { over: others, cases: rest }, apart, side,
         weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });
@@ -278,8 +284,8 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
   const twoWays = [...all].sort((a, b) => b - a).slice(0, 2).reduce((sum, cases) => sum + cases, 0) >= (1 - FEW_ENDS) * over;
   const strongest = ({ weights }: Found) => Math.max(...weights);
   found.sort((a, b) => strongest(b) - strongest(a));
-  let values = 0, ways = 0, toldWays = 0;
-  const kept = found.filter(({ way }) => way ? ways++ < WAYS : values++ < VALUES), told: [number, number, number[]?][] = [], each = new Array<number>(width).fill(0);
+  let valued = 0, ways = 0, toldWays = 0;
+  const kept = found.filter(({ way }) => way ? ways++ < WAYS : valued++ < VALUES), told: [number, number, number[]?][] = [], each = new Array<number>(width).fill(0);
   // Round LM-C175: "All of the cases with system “Salesforce” end with “Access granted”, 82% of the others; also with “VPN”" is
   // about those with SAP, 18% of which are rejected: where some end the other way, they are told, not those of whom nothing is to tell.
   const candidates = kept.flatMap(({ weights }, value) => weights.map((weight, end) => ({ value, end, weight }))).filter(({ weight }) => weight > 0).sort((a, b) => b.weight - a.weight);
@@ -342,7 +348,9 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     ...steps.filter(({ again, cases }) => !again && !closedBehind(...cases) && !cases.some((ways) => { const all = ways.reduce((sum, own) => sum + own, 0); return all < FEWEST || ways.some((count) => count >= ALWAYS * all); })).map(({ step, side, waited }): Factor => ({ by: `through:${table.names[step]}`, of: numbersOf(Int8Array, of, (_, index) => side(index)), step: { without: besideValue({ way: "step", ...(waited === null ? {} : { waited: true }) }) },
       groups: [{ words: "", among: "", left: true }, { words: `cases going through “${table.names[step]}”`, among: `going through “${table.names[step]}”` }] })),
   ];
-  const asked = groups.map(({ given }) => given !== undefined), together = yield* endsTogetherSlices(factors, of, width, asked);
+  const ownerLabels = new Set(read.filter(({ item }) => owners?.names.has(item.label)).map(({ item }) => item.id));
+  const asked = groups.map(({ given }) => given !== undefined), together = yield* endsTogetherSlices(factors, of, width, asked, owners && ((value, at, other, beside, end) => ownerLabels.has(value.by) || ownerLabels.has(other.by) ||
+    beyondOwners(owners, numbersOf(Int8Array, of, (_, index) => value.of[index] === at && other.of[index] >= 0 ? Number(other.of[index] === beside) : -1), endedWith(end), values * (values - 1) / 2)));
   // Of the cases that came last only the quick ones are over.
   const settled = when && periods.some(({ unfinished }) => unfinished) ? yield* finishedSlices() : of;
   const tooLong = yield* openTooLongSlices(table, settled, groups.map(({ given }) => given ?? null), decided, measure, dayHours, errorsAmong(100));
