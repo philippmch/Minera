@@ -18,7 +18,7 @@ import { helped, type HelpWanted } from "./finding-help";
 import { leaverSlices, type Leavers } from "./how-far";
 import { originsOf, targetOriginsSlices, withOriginsSlices, type Cause, type ToldCause } from "./change-origins";
 import { amountCell, amountKey, chosenAmount, furtherAmounts, type ChosenAmount } from "./case-amounts";
-import { partGroupingSlices, type Grouping } from "./case-groups";
+import { caseSpanSlices, partGroupingSlices, type Grouping } from "./case-groups";
 import { RUNNING, type TargetResult } from "./case-target";
 import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compare";
 import { changeTold, sinceName, timeOf, type GroupOverview } from "./group-overview";
@@ -38,10 +38,11 @@ import { notCutAtEndSlices } from "./cut-at-end";
 import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { successionCases, successionTold, valueSuccessionSlices, type ValueSuccession } from "./value-succession";
 import { amongCases } from "./share-words";
 import { renamedMidwaySlices } from "./renamed-midway";
 import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
-import { beyondOwnersSlices, ownersSlices } from "./same-owners";
+import { beyondOwnersSlices, onlyWhoCameSlices, ownersSlices } from "./same-owners";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
@@ -64,6 +65,8 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
   only?: PartChange;
   /** Round LM-C249: a part without which nothing beyond chance is left of the whole change, or the values it spares. */
   besides?: ChangeBesides;
+  /** Round SB: the column that names whose cases they are, where that all cases take longer or shorter since then is no more than whose cases came then. */
+  whoCame?: string;
   /** Round LM-C115: since when more or fewer cases go through without staff (system-work.ts). */
   alone?: ShareChange;
   /** Round LM-C115: two steps that changed places. */
@@ -72,6 +75,8 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
   ends?: readonly ShareChange[];
   /** Round LM-C138: where more or fewer of the cases that come to a step go on from it. */
   onward?: readonly ShareChange[];
+  /** Round SB: values that stand in place of others since then, read as one part of the log (value-succession.ts). */
+  successions?: readonly ValueSuccession[];
   /** Round OB: what a change may come from, told or not: a target set later asks for no more. */
   causes?: readonly ToldCause[]; }
 
@@ -81,7 +86,7 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
   // Round NA: worked out once for Timing and the report.
   const by = [traces, cases.running, cases.later, clock, measure, cutAtStart.length ? cutAtStart : 0, periods, alone, ...amountKey(amount), breakdowns.length, ...breakdowns];
   const found = yield* changesOf(cases.table, by, () => {
-    const own = function* () { return yield* ofManyOwners(yield* findLogChanges(traces, cases, breakdowns, clock, measure, cutAtStart, amount, periods, alone), traces, cases, breakdowns, clock, measure); };
+    const own = function* () { return yield* ofManyOwners(yield* findLogChanges(traces, cases, breakdowns, clock, measure, cutAtStart, amount, periods, alone), traces, cases, breakdowns, clock, measure, periods); };
     // Round NS: by a helper thread, which knows of no marks of who is a system, and goes by the usual columns and the amount picked.
     const usual = wanted && !alone && areUsualColumns(traces, breakdowns, measure) && sameAmount(amount, chosenAmount(cases.table.amounts));
     return usual ? changesByHelper(wanted, own, clock) : own();
@@ -90,9 +95,13 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
   return results.length ? yield* withTargetsOf(cases.table, [...by, ...results], () => withTargets(found, traces, cases, breakdowns, clock, measure, results, amount)) : found;
 }
 /** Round RZ: without what lies in whose cases they are, where a patient has a hundred of them (same-owners.ts). */
-function* ofManyOwners(found: LogChanges, traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<LogChanges> {
+function* ofManyOwners(found: LogChanges, traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, periods: GroupOverview | null): Slices<LogChanges> {
   const owners = yield* ownersSlices(traces, breakdowns), when = owners && (yield* casePeriodSlices(cases.table, clock, measure, cases.later));
-  return when ? yield* beyondOwnersSlices(found, owners!, cases, when, when.seconds, measure, breakdowns.reduce((sum, { values }) => sum + values.length, 0) * cases.table.names.length) : found;
+  if (!when) return found;
+  const { only, ...held }: LogChanges = yield* beyondOwnersSlices(found, owners!, cases, when, when.seconds, measure, breakdowns.reduce((sum, { values }) => sum + values.length, 0) * cases.table.names.length);
+  // Round SB: and that all cases take longer since then: of customers who order in bursts, each quick or slow to pay, five logs in twelve without any difference said so.
+  if (only && held.parts.includes(only)) return { ...held, only };
+  return periods?.change && (yield* onlyWhoCameSlices(owners!, when, periods)) ? { ...held, whoCame: owners!.label } : held;
 }
 const changesOf = sharedSlices<LogChanges>(), withTargetsOf = sharedSlices<LogChanges>();
 const sameAmount = (one: ChosenAmount | null, other: ChosenAmount | null) => { const key = amountKey(other); return amountKey(one).every((part, at) => part === key[at]); };
@@ -158,19 +167,21 @@ function withoutStepsAgain(parts: readonly LogPart[], breakdowns: readonly Attri
 }
 
 /** The parts of the log a change may be in; those of its columns; and which of them are ranges of an amount. */
-function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], { of, periods }: CasePeriods, amount: ChosenAmount | null) {
-  const groupings = yield* partGroupingSlices(traces, table, breakdowns), parts = yield* withSameWorkSlices(withoutStepsAgain(yield* logPartSlices(groupings, traces.length), breakdowns, traces.length), table, of, periods.length, running);
+function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], when: CasePeriods, amount: ChosenAmount | null, measure: SpanMeasure) {
+  // Round SB: two offices put together are one part of the log, before that day and since.
+  const { found: successions, groupings } = yield* valueSuccessionSlices(yield* partGroupingSlices(traces, table, breakdowns), when, (yield* caseSpanSlices(table, when.measure ?? measure)).first);
+  const { of, periods } = when, parts = yield* withSameWorkSlices(withoutStepsAgain(yield* logPartSlices(groupings, traces.length), breakdowns, traces.length), table, of, periods.length, running);
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
   const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.
-  return { parts, columns: parts.filter((part) => part.column), amounts, ofAmount, groupings };
+  return { parts, columns: parts.filter((part) => part.column), amounts, ofAmount, groupings, successions };
 }
 
 /** Round OB: what was found, and since when more or fewer cases keep the targets, with what that comes from. */
 function* withTargets(found: LogChanges, traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[], amount: ChosenAmount | null): Slices<LogChanges> {
   const cases = yield* underNewNames(yield* countedOfSlices(given)), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return found;
-  const { columns, ofAmount } = yield* changeParts(traces, cases, breakdowns, when, amount), targets = yield* targetChangeSlices(results, columns, when);
+  const { columns, ofAmount } = yield* changeParts(traces, cases, breakdowns, when, amount, measure), targets = yield* targetChangeSlices(results, columns, when);
   return targets.length ? { ...found, targets: yield* targetOriginsSlices(targets, found.causes ?? [], cases, when, results, new Set(columns.filter(ofAmount).map(({ group }) => group))) } : found;
 }
 
@@ -183,7 +194,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C166: `ended` holds the durations of the cases that did not leave off on the way, where cases do so all along it, and `timed` those cases only.
   const leavers = yield* leaverSlices(cases.table, cases.running), some = <T extends Int16Array | Float64Array>(values: T, none: number): T => leavers ? values.map((value: number, index: number) => leavers.left[index] ? none : value) as T : values;
   const ended: CasePeriods = leavers ? { ...when, seconds: some(when.seconds, NaN) } : when, timed: CasePeriods = leavers ? { ...ended, of: some(when.of, -1), ended: true } : when, marked = leavers ? { ended: true as const } : {};
-  const all = yield* changeParts(traces, cases, breakdowns, when, amount), { amounts, ofAmount } = all;
+  const all = yield* changeParts(traces, cases, breakdowns, when, amount, measure), { amounts, ofAmount } = all;
   // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
   const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), columns = all.columns.filter(lasting), parts = yield* allButSparedSlices(periods, all.parts.filter((part) => lasting(part) && !saysOnlyOver(part)), columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
@@ -243,6 +254,9 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
   const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;
   yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), months ?? when, clock, measure, cutAtStart, periods, leavers, all.groupings);
+  // Round SB: told by itself where nothing is told of those cases, as that names what they had before.
+  const successions = all.successions.filter(({ group }) => !group || ![...found.parts, ...found.times, ...found.amounts, ...shareChanges(found), ...found.spells ?? [], ...found.passed ?? []].some((own) => own.group?.name.words === group.name.words));
+  if (successions.length) found.successions = successions;
   if (only) found.only = only;
   else if (periods?.change && !found.whole[0]?.gone) {
     const besides = yield* changeBesidesSlices(periods, held, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
@@ -478,9 +492,11 @@ export interface PassedSpell {
 /** Those that say how many cases came and how long they took are told before what changed for good, the others (what the cases did or were) after it. */
 export const passedSpells = (changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): readonly PassedSpell[] => allPassed(changes, names, duration, true);
 export const passedShares = (changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): readonly PassedSpell[] => allPassed(changes, names, duration, false);
-const allPassed = ({ busy, spells, passed }: LogChanges, names: readonly string[], duration: (seconds: number) => string, first: boolean): PassedSpell[] => [
+const allPassed = ({ busy, spells, passed, successions }: LogChanges, names: readonly string[], duration: (seconds: number) => string, first: boolean): PassedSpell[] => [
   ...(first && busy || []).map((spell): PassedSpell => ({ ...said(busySpellTold(spell)), cases: busySpellCases(spell), from: spell.from, behind: spell.behind, figure: "cases", of: spell.cases, values: spell.mean, what: "Cases started", periods: spell.periods.map((row) => ({ ...row, value: row.cases })) })),
   ...(first && spells || []).map((spell): PassedSpell => ({ ...said(slowSpellTold(spell, names, duration)), cases: slowSpellCases(spell), from: spell.from, behind: spell.behind, figure: "time", of: spell.cases, values: spell.mean, what: `Average duration of the ${spell.group?.name.words ?? "cases"}, by when they started`, periods: spell.periods.map((row) => ({ ...row, value: row.mean })) })),
+  ...(first ? [] : successions ?? []).map((own): PassedSpell => ({ ...said(successionTold(own, duration)), cases: successionCases(own), from: own.day, behind: own.behind, figure: "share", of: own.cases, values: [own.held[0] / own.cases[0], own.held[1] / own.cases[1]], what: `Share of the cases with ${own.label} ${[...own.from, ...own.to].map((value) => `“${value}”`).join(", ")}, by when they started`,
+    periods: own.periods.map((row, at) => ({ ...row, value: row.cases ? row.held / row.cases : 0, within: at >= own.at })) })),
   ...(passed ?? []).filter(({ slows }) => first === (slows !== undefined)).map((spell): PassedSpell => ({ ...said(shareSpellTold(spell, names, duration)), cases: shareSpellCases(spell, names), from: spell.from, behind: spell.behind, figure: "share", of: spell.cases, values: [spell.held[0] / spell.cases[0], spell.held[1] / spell.cases[1]], what: "Share of the cases that did, by when they started", periods: spell.periods.map((row) => ({ ...row, value: row.cases ? row.held / row.cases : 0 })), ...(spell.because ? { because: spell.because.group.name.words } : {}), slight: slightSpell(spell) })),
 ];
 /**
@@ -595,6 +611,7 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   const spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : texts(sparedTimeText({ spared: changes?.besides?.waitsAsBefore }, duration));
   const dated = line && !from && changes ? datedWait(periods, changes) : undefined, step = dated?.value.kind === "time" ? dated.value.from : null;
   if (dated) return { ...line!, rest: [...line!.rest, ` ${step === null ? "It" : `From “${names[step]}” it`} typically takes ${duration(dated.median[1])} `, { b: `since ${dated.since.since ?? dated.since.short}` }, `, ${duration(dated.median[0])} before.`, ...texts(hands), ...spared] };
+  if (line && changes?.whoCame) return { ...line, rest: [...line.rest, ` That may only be whose cases came then: counted by ${changes.whoCame}, it is within chance.`] };
   const beyond = line && changes && !from && !mainPart(periods, changes) ? changes.besides?.beyond : undefined;
   if (beyond) return { ...line!, rest: [...line!.rest, " Without the ", { b: beyond.group.name.words }, ", what is left of that is no more than chance.", ...texts(hands)] };
   const why = line && mainlyFrom(from || "", plainText(line.why), changes?.whole, change?.reasons, change ? change.mean[1] - change.mean[0] : 0, change ? (at) => timeOf(periods!, change.reasons[at].time) : undefined);
@@ -640,7 +657,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
     const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
     const more = main && main.mean[1] > main.mean[0];
     // Round LM-C249: that a few cases move the average of all is said of these cases.
-    if (main || changes.whole.length || !changes.besides?.beyond) tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole, main && partOf(main.group));
+    if (!changes.whoCame && (main || changes.whole.length || !changes.besides?.beyond)) tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole, main && partOf(main.group));
   }
   for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration), sharedBy(share));
   // Round LM-C140: a review now stands before every denial, and those with one take longer: that denied cases do is the same change.
@@ -691,7 +708,7 @@ export function furtherTimes(periods: GroupOverview | null | undefined, { parts,
 const columnOf = ({ name }: CaseGroup): string => name.words.replace(bandWords(name.short), "");
 
 export const anyChange = (periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined): boolean =>
-  Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.busy?.length ?? 0) + (changes.passed?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + (changes.onward?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
+  Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.busy?.length ?? 0) + (changes.passed?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + (changes.onward?.length ?? 0) + (changes.successions?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
 
 /** One finding in the workbook: its figures before and since, and by period. */
 interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount" | "count"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean }[]; }

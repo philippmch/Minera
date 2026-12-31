@@ -42,6 +42,7 @@ import { fewTable, type FewOfMany } from "./few-of-many";
 import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { longTailSlices } from "./long-tails";
+import { tailsBeyondKind } from "./own-kind";
 import { readingSlices } from "./readings";
 import { earlySlices, ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, withoutSaidOfDay } from "./week-times";
@@ -413,7 +414,7 @@ function* restSlices(request: ReportRequest, { asked, cases, breakdowns, amount,
   // Round QQ: what made the slowest cases slow; not of a log most cases leave on the way, whose slow ones are those that stay.
   const slowCases = noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure);
   const slowShared = slowCases ? yield* slowSharedSlices(cases, slowCases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)) : [];
-  const longTails = noProcess(traces) ? [] : yield* tailsBesideFew(asked, yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null));
+  const longTails = noProcess(traces) ? [] : yield* tailsBesideFew(asked, yield* tailsBeyondKind(yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null), asked, cases, measure));
   const readings = noProcess(traces) ? [] : yield* readingSlices(traces, cases, breakdowns);
   const found = {
     rules, ownApprovals, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),

@@ -56,6 +56,8 @@ const ALWAYS = 0.98, NEVER = 0.02;
 const ALIKE = 0.6;
 /** A column of kinds (a region) at most; the part of the few's cases with one kind for it to be the kind's, not above so much of all cases, and how often the kind's other cases must do it then. */
 const KINDS = 24, OF_ONE_KIND = 0.8, MOST_OF_ALL = 0.6, AS_OFTEN = 0.5;
+/** Round SB: or they are so many of it that the others were only luckier: "89 of the 400 lifts have 96% of the longest waits" were 89 of the hundred in the region where all wait. */
+const MOST_OF_KIND = 0.6;
 /** What must be left of a difference without the few. */
 const LEFT = 0.4;
 /** Round SA: where fewer of a side's cases than this are not theirs, it is told of nobody else: only their small orders are looked at at all. */
@@ -212,7 +214,7 @@ function* findFew(traces: readonly Trace[], { table, running }: LogCases, breakd
       const all = new Float64Array(values.length), few = new Float64Array(values.length), rest = new Float64Array(values.length);
       let any = 0;
       for (let index = 0; index < size; index++) if (stand[index] && of[index] >= 0) { any++; all[of[index]]++; if (own[item.column.of[index]]) few[of[index]]++; else if (stand[index] === 2) rest[of[index]]++; }
-      return values.some((_, kind) => few[kind] >= OF_ONE_KIND * item.shares.cases && all[kind] <= MOST_OF_ALL * any && rest[kind] >= AS_OFTEN * item.shares.held / item.shares.cases * (all[kind] - few[kind]));
+      return values.some((_, kind) => few[kind] >= OF_ONE_KIND * item.shares.cases && all[kind] <= MOST_OF_ALL * any && (rest[kind] >= AS_OFTEN * item.shares.held / item.shares.cases * (all[kind] - few[kind]) || few[kind] >= MOST_OF_KIND * all[kind]));
     });
     if (!ofKind) kept.push(item);
     yield;

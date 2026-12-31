@@ -31,6 +31,7 @@ import type { SheetTable } from "./sheet-export";
 import { shareOfCases, shareText } from "./share-words";
 import { leaverSlices } from "./how-far";
 import { BY_ITSELF } from "./owners-luck";
+import { beyondKind, eachOfOneSlices, KINDS } from "./own-kind";
 import { beyondOwners, beyondOwnersSlices, type Owners } from "./same-owners";
 import { inChunks, type Slices } from "./slices";
 import { tellsWhenStarted } from "./when-started";
@@ -202,6 +203,14 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     const rows = known.map(({ group, at }): Row => ({ group, places: [at], over: crossing.over[at], open: crossing.open[at], ways: rowOf(crossing.cases, at) })), without = ({ ways }: Row) => ways.map((count, end) => totals[end] - count);
     const decides = rows.some((row) => row.over >= FEWEST && total - row.over >= FEWEST && without(row).some((count, end) => { const [a, b] = [row.ways[end] / row.over, count / (total - row.over)]; return Math.max(a, b) >= ALWAYS && Math.min(a, b) <= NEVER; }));
     if (decides) continue;
+    // Round SB: a lift that is looked after on demand is billed as all of these are (own-kind.ts).
+    const listed = total + open - rest.over - rest.open, many = Math.round((total + open) * known.length / Math.max(1, listed));
+    let kinds: ArrayLike<number>[] | null = null;
+    const ofItsKind = function* (side: Int8Array, value: ArrayLike<number>): Slices<boolean> {
+      if (!item.column || many <= KINDS) return false;
+      if (!kinds) { kinds = []; for (const other of read) if (other.item !== item && other.item.column && other.item.groups.length > 1 && other.item.groups.length <= KINDS && (yield* eachOfOneSlices(crossing.group, item.groups.length, other.crossing.group, other.item.groups.length))) kinds.push(other.crossing.group); }
+      return kinds.some((kind) => !beyondKind(kind, side, value, true, many));
+    };
     for (const row of alikeRanges(rows)) {
       const { group, places, over: cases, open: left, ways } = row, others = total - cases, rest = without(row);
       const side = (index: number) => of[index] < 0 || crossing.group[index] >= 0 && item.groups[crossing.group[index]].id === "\u0000none" ? -1 : Number(places.includes(crossing.group[index]));
@@ -211,6 +220,7 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
       const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, rest[end] / others) && sharesApart(count, cases, rest[end], others, errorsAmong(looked)) ? Math.sign(count / cases - rest[end] / others) : 0);
       // Round RZ: "86% of the cases with account team “Team 5” end with “Paid”, 92% of the others", that of the customers it has one returns all it orders.
       if (owners && !owners.names.has(item.label) && apart.some(Boolean)) { const sides = numbersOf(Int8Array, of, (_, index) => side(index)); apart.forEach((own, end) => { if (own && !beyondOwners(owners, sides, endedWith(end), BY_ITSELF)) apart[end] = 0; }); }
+      if (many > KINDS && apart.some(Boolean)) { const sides = numbersOf(Int8Array, of, (_, index) => side(index)); for (let end = 0; end < width; end++) if (apart[end] && (yield* ofItsKind(sides, endedWith(end)))) apart[end] = 0; }
       if (!apart.some(Boolean)) continue;
       found.push({ by: item.id, column: item.label, id: group.id, name: group.name.short, words: group.name.words, over: cases, cases: ways, others: { over: others, cases: rest }, apart, side,
         weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });

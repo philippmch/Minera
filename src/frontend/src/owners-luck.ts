@@ -9,6 +9,7 @@ import type { CombinedCause } from "./combined-causes";
 import type { OutcomeStandOut } from "./outcomes";
 import type { LogCases } from "./over-time";
 import { beyondOwners, ownersSlices, type Owners } from "./same-owners";
+import { beyondKindSlices } from "./own-kind";
 import { inChunks, type Slices } from "./slices";
 import { caseTimesWalk } from "./step-spans";
 import type { Trace } from "./types";
@@ -148,3 +149,20 @@ export function* combinedBeyondOwners(found: CombinedCause[], log: Log, counted:
   }
   return out;
 }
+
+/** Round SB: and of those told by name what is not told of all their kind (own-kind.ts). */
+export function* outcomesBeyondKind(found: OutcomeStandOut[], log: Log, counted: LogCases): Slices<OutcomeStandOut[]> {
+  const kinds = new Map<AttributeBreakdown, Int32Array[]>(), stand = (item: OutcomeStandOut) => beyondKindSlices([item], log, function* (item) { return item.limit || item.before !== undefined ? null : yield* comesValued(counted, item.step, {}); }, true, kinds), out: OutcomeStandOut[] = [];
+  for (const item of found) {
+    const [own] = yield* stand(item), { further } = item;
+    if (!further || item.limit || item.before !== undefined) { if (own) out.push(own); continue; }
+    // What else it does stands by itself: one lift is called for again nine times in ten, and closed as all under a contract are.
+    const [other] = yield* stand({ ...item, step: further.step, twin: further.twin, last: further.last, held: further.held, othersHeld: further.othersHeld, further: undefined, more: undefined, after: undefined, within: undefined, leads: undefined });
+    if (own) out.push(other ? own : { ...own, further: undefined }); else if (other) out.push(other);
+  }
+  return out;
+}
+export const longerBeyondKind = (found: DurationStandOut[], log: Log, measure: SpanMeasure): Slices<DurationStandOut[]> => beyondKindSlices(found, log, function* (item) { return item.step !== null ? null : yield* spanValued(log.traces, measure); }, false);
+export const waitsBeyondKind = (found: WaitStandOut[], log: Log, table: LogCases["table"], measure: SpanMeasure): Slices<WaitStandOut[]> => beyondKindSlices(found, log, function* ({ onStep, step, direction, neighbour }) {
+  return onStep ? null : yield* timeValued(table, (from, to) => from !== null && (direction === "before" ? to === step && (neighbour === null || from === neighbour) : from === step && (neighbour === null || to === neighbour)), measure);
+}, false);

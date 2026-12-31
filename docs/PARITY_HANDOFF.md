@@ -17502,6 +17502,52 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SB, the two-hundred-fourth usability round: offices that are put together, split or renamed are read as one part of the log; refused applications are over with their letter; that all cases take longer is held against whose cases came; a repair opens as a repair and no longer as its lift; one of many lifts is told for nothing that all of its kind do; and the report shows its first lines while it is still being written
+(big logs/speed/memory line, on SA). Frontend only.
+
+Walked were housing benefit at a town's offices (118,000 cases, 1,063,735 events, two offices put together in September) and repairs of lifts (130,000 cases, 1,099,250 events, 9,000 lifts), and RZ's and SA's made-up orders of customers with and without differences.
+
+| | before | now |
+|---|---|---|
+| Housing benefit: offices "Nord" and "Hafen" become "Nord-Hafen" | "cases with Office “Nord” make up none of all, 8% before" | "Since Sep 2025 cases with Office “Nord-Hafen” (before Sep 2025 “Nord” and “Hafen”) take 4.4 days longer: 34.9 days on average, 30.5 days before" as the first line |
+| The same with no difference but the name | the same "none of all" | "Since Jul 2024 Office “Nord-Hafen” stands in place of “Hafen” and “Nord”. 33% of the cases have it, 36% before. These take 6.5 days on average, as long as before." |
+| Refused applications, one in four of which comes back with an appeal | "11,554 cases (10%) stop early" | 101 |
+| Orders of customers who order in bursts, no month otherwise | "Since Oct 2024 cases take 2.4 days longer" among the first lines (6 of 12 logs) | in the report only, with "That may only be whose cases came then: counted by Customer, it is within chance." |
+| Repairs with "service_request" and "lift_id" | 9,000 cases of 122 events, one for each lift | 130,000 cases |
+| The same, among the first lines | "100% of the cases with lift id “L13773” end with “Invoice paid”, 39% of the others; also with “L16192” (100%)", "25% of the cases with lift id “L17468” take more than 10 days from “Report written” to “Report approved”" | gone (all lifts without a contract are billed, all of that region wait); in their place "Since Mar 2025 15% of the cases go through “Reassigned”, 5% before. That comes after “Assigned” by Dispatch night" |
+| The report of 1.1 million events | nothing new between second 3 and second 15 | the first lines of "In short" stand there after some 3.5 seconds, further ones as they are found |
+
+What changed:
+- value-succession.ts (new). Values of a column that end as others begin, with about as large a part of the cases (up to 1.4 times), are read as one part before that day and since. Told with whatever is told of that part, or by itself where nothing is. Not where the values differ only in their digits (versions, lots), where the cases of a closed office are taken by the others, or where one is replaced by one that was there before. Where several give way to several it is told, but not read as one.
+- other-ends.ts: a place is an end for those that took a step before it (refused) where half of them end there and none goes on to where three in four of the others do.
+- log-changes.ts, same-owners.ts: the change of the whole log is held against the owners (`whoCame`).
+- csv-column-guess.ts: a numbered request, claim, invoice, repair and the like (also in German) is the case, and not what each of them has one of. An order beside its invoice stays the case.
+- own-kind.ts (new): what is told by name of one of more than 24 values (outcomes, durations, waits, long waits, how cases end) is held against the other cases of its kind: any column of which each of them has one value. 40% of the difference must be there still, and where a good part is the kind's, it must be more than luck among all of them. What else is told of the same value then stands by itself.
+- few-of-many.ts: so is it with "89 of the 400 lifts have 96% of the longest waits", where these are 89 of the hundred of one region: SA asked whether the others there do so as well, and those were the eleven that had been luckier.
+- ReportView.tsx: the lines the Event log shows while it looks for more (inShortSoFar) stand in the report's "In short", too.
+
+Timed: whole report of 1,063,735 benefit events 11.6 and 13.7 s before, 12.0 and 13.9 s now; of SA's 899,792 events 8.9 and 9.1 s before, 9.1 and 10.2 s now.
+
+Checked: 53 logs of the harness, public ones among them, before and now: 52 reports are the same to the letter, the receipt log has 150 instead of 151 cases that stop early. In 24 made-up logs of customers without any difference none has a "since" among its first lines any more; really slower times are still told in 35 of 36. The report while it is written was seen in the browser, on a desktop and on a phone. The rules switched off one at a time: a test fails for each but four: that late cases of the old value are few (the same is asked of the new one's early cases), that there must be ten owners (the bar says so as well), and that durations and waits are asked of their kind in log-findings.ts (the functions are tested, not that they are called). The whole frontend test run in six shards: 17,505 of 17,505; after it a clause in value-succession.ts that could change nothing was taken out and the new tests were sharpened, and 2,264 near tests were run again on that. The C++ library is the one of RU.
+
+With the import/export line: the newest is LM-C341 (655a647b, claude/project-thread-jjtkv3, which holds LM-C328 to C341). RZ's three conflicts (round-rz/resolve_rz.py does them) and one of SB's in csv-column-guess.ts, where both added a rule to the same line (round-sb/resolve_sb.py). Tried in a copy: type check clean, 3,715 tests in 264 files pass.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only.
+
+Lessons:
+- Ask of each line about one of thousands by name: is it this one, or what it is? And test a new filter on numbers: every amount is there once, so "each amount has one region" was true, and four true lines were gone until the older logs were compared.
+- A made-up log for a test finds things too: the 89 lifts came up there and in no large log.
+- A script that waits for a report must read it once more after it is ready: "ready" and the text do not come at the same moment (one false difference).
+- A new log each round is worth more than the old ones: both of these had their worst line first.
+
+Ideas for SC, biggest first:
+- "The log holds several processes, each with steps of its own, by agreement: “Closed” only with “Contract” and “Invoice paid” only with “On demand”" is said although all other steps are the same; it is one process with two ends.
+- "21% of the cases that start between 22:00 and 6:00 go through “Reassigned”" is of the whole time, though it began in March: since when could be said with it.
+- With the few found (SA), "What changed" could say since when they are so.
+- "“Packing” takes the most work … 7%" says little where all steps take about as long.
+- After a merge (RV), keep which test it was as a column.
+- The rest under "Ideas for RX" and "Ideas for RU" below stands.
+
 Round SA, the two-hundred-third usability round: when a few of many customers, products or suppliers make much of the returns, the reminders or the longest waits, that is told in one line, and no longer things that only happen to come with them; and months that stood out only because of who ordered then are gone
 (big logs/speed/memory line, on RZ). Frontend only.
 

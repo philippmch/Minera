@@ -9,7 +9,7 @@ import { heldBeside } from "../held-beside";
 import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { firstSections, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId } from "../report";
+import { firstSections, inShortSoFar, inShortSoon, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId, type SummaryItem } from "../report";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
 import { printReport } from "../report-print";
 import { crossSheets, tableTitle } from "../cross-table";
@@ -110,7 +110,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const differs = layout !== null && fitted !== null && (Boolean(layout.across) || fitted.layout.nodes.length !== layout.nodes.length || fitted.layout.edges.length !== layout.edges.length);
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
-  const { request, first, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small, rowsOverdue });
+  const { request, first, each, beside, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small, lines: !small, rowsOverdue });
   // Round LM-C230: the tables of one's own; nothing of them is worked out where none is kept.
   const [ownTables] = useOwnTables(shownLogName(data.dataset)), tables = useTables({ data, traces, ready, filtered, wholeId, needed: ownTables.length > 0, steps: ownTables.some(({ count }) => count === "steps") });
   const answers = useCrossTables(tables, ownTables, true), waiting = ownTables.length > 0 && !answers;
@@ -128,7 +128,13 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   });
   const report = useMemo<Report | null>(() => findings && sections ? written(findings, sections) : null, [findings, sections, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   // Round ND: what is known at once on a big log, while the rest is worked out.
-  const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Round SB: and below its figures the lines of "In short" as they are found: 1.1 million repairs showed nothing new from second 3 to second 15.
+  const linesBefore = useRef<readonly SummaryItem[]>([]);
+  const lines = useMemo(() => {
+    const now = !first || report ? [] : each && beside !== undefined ? inShortSoFar({ ...each, ...beside, filters }, linesBefore.current) : first.complete && beside === null ? inShortSoon(first) : [];
+    return JSON.stringify(now.map(({ text }) => text)) === JSON.stringify(linesBefore.current.map(({ text }) => text)) ? linesBefore.current : linesBefore.current = now;
+  }, [first, each, beside, report, filters.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first, lines)) : null, [first, lines, report, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   const titleField = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
   const [templates, setTemplates] = useReportTemplates();

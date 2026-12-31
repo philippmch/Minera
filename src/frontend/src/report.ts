@@ -1337,9 +1337,9 @@ export function inShortSoFar(found: ReportFindings, before: readonly SummaryItem
 
 /** The sections that stand before everything is worked out (firstFindingSlices). */
 const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", "variants", "durations", "steps"]);
-/** Round ND: those sections and (round NF) the further ones complete by now, the summary with its figures but without what is still to be found. */
-export const firstSections = (f: ReportFindings): ReportSection[] =>
-  reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id) || f.complete?.includes(id)).map((section) => section.id === "summary" ? { ...section, blocks: section.blocks.filter(({ kind }) => kind === "figures") } : section);
+/** Round ND: those sections and (round NF) the further ones complete by now, the summary with its figures but without what is still to be found. Round SB: `lines` of it are found already. */
+export const firstSections = (f: ReportFindings, lines: readonly SummaryItem[] = []): ReportSection[] =>
+  reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id) || f.complete?.includes(id)).map((section) => section.id === "summary" ? { ...section, blocks: [...section.blocks.filter(({ kind }) => kind === "figures"), ...(lines.length ? [{ kind: "list" as const, items: lines.map(({ text }) => text) }] : [])] } : section);
 
 /** Lines of "In short" up to which they are one list, and those left for a list of their own. */
 const SHORT_ENOUGH = 16, WORTH_A_LIST = 4;

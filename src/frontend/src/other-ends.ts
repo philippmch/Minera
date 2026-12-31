@@ -51,10 +51,27 @@ export function* otherEndSlices({ cases, names, length, step }: CaseSteps, last:
     for (const took of before) { met[at * steps + took]++; if (stands) stayed[at * steps + took]++; }
   }); });
   const ways = met.map((count, id) => { const at = Math.floor(id / steps), others = all[at] - count; return Number(mostEnd && count >= FEWEST && others >= FEWEST && stayed[id] >= ENDS * count && stays[at] - stayed[id] <= OTHERS * others); });
+  // Round SB: a refused application is over with its letter, though one in four comes back with an appeal: 11,453 cases "stopped early" there. Half of those
+  // that took such a step end at the place, and none goes on to where (nearly) all the others do.
+  const maybe = [...ways.keys()].filter((id) => { const at = Math.floor(id / steps), others = all[at] - met[id]; return mostEnd && !ways[id] && met[id] >= KIND_FEWEST && others >= KIND_FEWEST && stayed[id] >= MANY_END * met[id] && stays[at] - stayed[id] <= OTHERS * others; });
+  if (maybe.length) {
+    // Where the cases go on to from each place: all of them, and those that took each of these steps before.
+    const onward = places.map(() => new Uint32Array(steps)), theirs = new Map(maybe.map((id) => [id, new Uint32Array(steps)]));
+    yield* inChunks(cases, (from, to) => { for (let index = from; index < to; index++) gone(index, (at, place) => {
+      const next = ends[at] + 1 < length(index) ? step(index, ends[at] + 1) : -1;
+      if (last[index] === place || next < 0 || next >= steps) return;
+      onward[at][next]++;
+      for (const took of before) { const own = theirs.get(at * steps + took); if (own) own[next]++; }
+    }); });
+    for (const [id, own] of theirs) {
+      const at = Math.floor(id / steps), elsewhere = onward[at].reduce((sum, count, next) => own[next] <= NEVER * met[id] ? sum + count - own[next] : sum, 0);
+      if (elsewhere >= GO_ON * (all[at] - met[id])) ways[id] = MANY;
+    }
+  }
   const kinds = columns ? yield* kindsOver(yield* columns(), places, cases, { length, step }, last, long, mostEnd) : [];
-  if (!ways.includes(1) && !kinds.length) return null;
+  if (!ways.some(Boolean) && !kinds.length) return null;
   const over = new Uint8Array(cases);
-  if (ways.includes(1)) yield* inChunks(cases, (from, to) => { for (let index = from; index < to; index++) if ((slot[last[index]] ?? -1) >= 0) gone(index, (at, place) => { if (last[index] === place && before.some((took) => ways[at * steps + took])) over[index] = 1; }); });
+  if (ways.some(Boolean)) yield* inChunks(cases, (from, to) => { for (let index = from; index < to; index++) if ((slot[last[index]] ?? -1) >= 0) gone(index, (at, place) => { if (last[index] === place && before.some((took) => ways[at * steps + took] === ALL || ways[at * steps + took] === MANY && long(index))) over[index] = 1; }); });
   for (const { place, of, ends } of kinds) yield* inChunks(cases, (from, to) => { for (let index = from; index < to; index++) if (last[index] === place) { const how = ends[of[index] === NO_VALUE ? ends.length - 1 : of[index]]; if (how === ALL || how === MANY && long(index)) over[index] = 1; } });
   return over;
 }

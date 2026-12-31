@@ -8,6 +8,7 @@ import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import type { CaseGroup } from "./case-groups";
 import { errorsAmong } from "./chance";
 import { firstCell } from "./lean-cases";
+import type { GroupOverview } from "./group-overview";
 import type { LogChanges } from "./log-changes";
 import type { CasePeriods } from "./log-parts";
 import type { LogCases } from "./over-time";
@@ -97,6 +98,16 @@ const barOf = (z: number, free: number) => free < 1 ? Infinity : z + (z ** 3 + z
 
 /** Fewer owners than this on both sides together: what changed is told of these. */
 const FEW = 10;
+
+/** Round SB: whether that all cases take longer or shorter since a period is within what whose cases came before and since then makes, as one change of `periods` looked for. */
+export function* onlyWhoCameSlices(owners: Owners, when: CasePeriods, { change, rows }: Pick<GroupOverview, "change" | "rows">): Slices<boolean> {
+  const at = change ? when.periods.findIndex(({ from }) => from === change.from) : -1;
+  if (at < 0) return false;
+  const told = when.periods.map(({ id }) => rows.find((row) => row.id === id)), side = new Int8Array(when.of.length).fill(-1);
+  yield* inChunks(side.length, (from, to) => { for (let index = from; index < to; index++) { const period = when.of[index]; if (period >= 0 && told[period] && !told[period].unfinished) side[index] = period >= at ? 1 : 0; } });
+  const apart = apartByOwner(owners, side, when.seconds.map((value) => Math.log1p(Math.max(0, value))));
+  return apart !== null && apart.owners >= FEW && apart.errors < barOf(errorsAmong(rows.length), apart.free);
+}
 
 /** Whether all that is counted of both sides is one owner's: that is told of them by name ("40% of the cases started in March were ones with customer “C12”"). */
 function ofOneOwner(of: Int32Array, side: ArrayLike<number>, value: ArrayLike<number>): boolean {
