@@ -123,7 +123,7 @@ const OR_ENDING = /(\p{L}{4,})(?:[/:*]-?(?:in|[aeo]|trice|euse|rice)|\((?:in|[ae
 export const personNamed = (name: string): boolean => OR_ENDING.test(name) && namesPerson(name.replace(OR_ENDING, "$1")) || namesPerson(name);
 /** Round LM-C325: a door in English is one of a place's ("Dock Door" of a yard), where in Dutch it says by whom ("Gewijzigd door"). */
 const A_DOOR = /^(?:.*[^a-z])?(?:dock|bay|loading|warehouse|garage|front|back|rear|side|main|entry|entrance|exit|fire|car|access|store|room|cold|gate|receiving|shipping|assigned|which|the|van|truck|trailer|inbound|outbound|staging)[ _-]?door$/;
-const namesPerson = (name: string) => !/(^|[^a-z])domain$/.test(folded(name).trim()) && !A_DOOR.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")).trim()) && !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
+const namesPerson = (name: string) => !/(^|[^a-z])domain$/.test(folded(name).trim()) && !A_DOOR.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")).trim()) && !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ADMIN.test(folded(name).trim()) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
 /** What a customer is to a company. */
 const CUSTOMER_KIND = /^(?:(?:new|returning|existing|registered|annual|day|monthly|casual|single|free|paid|premium|business|private) )?(?:member|non[- ]?member|casual|customer|subscriber|guest|visitor|registered|unregistered|anonymous|rider|pass ?holder|tourist)s?$/;
 /** Round LM-C262: by which way a case came in: an ambulance service's "Called by" is "Phone", "Alarm button" or "Police", and was taken for who did every step. */
@@ -168,6 +168,8 @@ const kindsOfTasks = (rows: readonly string[][], index: number) => { const texts
 const OPERATION_NO = /^(?:oper|opn)[ _-]?(?:no|nr|num|number|seq|id)$/;
 /** Round LM-C329: "EQP_ID", "EQPT", as chip factories write equipment. */
 const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|eqpt?|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent|primary[ _-]referenced[ _-]element)([^a-z]|$)/;
+/** Round LM-C337: where something is made or kept, by its id. */
+const MADE_ON = /^(?:(?:production|assembly|prod|mfg|manufacturing)[ _-]?)?(?:line|linie|plant|werk|site|factory|area|cell|station|work[ _-]?(?:cent(?:er|re)|cell|station))[ _-]?(?:id|code|no|nr|name)$/;
 /** Round LM-C93: whether a column is named for one. */
 export const machineNamed = (name: string) => hinted(name, MACHINE_WORD);
 /** Round LM-C93: what a visitor looks at, the step of their way where nothing says what they did ("page" beside "device"). */
@@ -301,6 +303,8 @@ const WORK_STATE = /^\W*(ja|nein|offen|neu|laufend|lauft|aktiv|begonnen|gestarte
 const PERSON_WORD = /^principal[ _-]?name$|(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer|referent|whodid|creator|usr?nam|uname|erlnam|qname)([^a-z]|$)|кем (?:изменен|создан|выполнен|обработан)|(^|[^a-z])(door|durch|par|av|af)$|(^|[^a-z])(?:sales[ _-]?)?rep(?:[ _-]?name)?$|(^|[^a-z])(?!kopiert|importiert|exportiert)[a-z]+iert von$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|виконавець|користувач|відповідальн|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|کارشناس|کاربر|مسئول|操作人|操作员|操作員|操作者|作業者|更新者|処理者|登録者|承認者|修改人|更新人|审批人|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|ผู้ดำเนินการ|ผู้รับผิดชอบ|ผู้ใช้|ผู้อนุมัติ|พนักงาน|เจ้าหน้าที่|עובד|משתמש|מבצע/;
 /** Round LM-C220: the third of "Was", "Wann", "Wer" over a list kept by hand, and "Wer hat es gemacht", "Qui", "Quién", "Quem", "Chi", "Kto", "Kdo", "Vem", "Hvem", "Kuka", "Кто"; not "Wer zahlt" or "Qui paie", who is a customer. */
 const ASKS_WHO = /^(?:wer|qui|quien|quem|chi|kto|kdo|vem|hvem|kuka|kim|ki|кто|хто)(?: (?:hat|macht|machte|war|ist dran|bearbeitet|erledigt|a|fait|lo|la|fez|fatto|ha|zrobil|udelal|har|gjorde|yapti|csinalta|сделал)(?: .*)?)?\??$/;
+/** Round LM-C337: who did it in the activity report of an equipment register (Snipe-IT) and the like, beside the "Target" a laptop went to. */
+const ADMIN = /^(?:admin(?:istrator)?|administrateur|administrador[a]?)(?:[ _-]?(?:name|user))?$/;
 /** Round LM-C220: "MA" (Mitarbeiter), "Sachb.", "verantw.", "Bearb.", "zust.". */
 const CUT_SHORT = /^(?:ma|mitarb|sachb|sachbearb|bearb|verantw|zust)(?:\.|\.?[ _-]?(?:kurzel|name))?$/;
 /** "Wie" is who in Dutch and how in German: the headings beside it tell. */
@@ -370,7 +374,7 @@ const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|st
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
 const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$|^(transitioned|moved|changed)[ _-]to$/;
 /** Round LM-C106: who did a step where no person is named: a crew, a team, a department. "Material Group" is none. */
-const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|assigned|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
+const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id|area|level))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|assigned|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
 /** Round LM-C184: the companies that each do some of a case's steps ("provider" of an aircraft's turnaround). One that stays through each case is whose case it is. */
 const COMPANY_WORD = /(^|[^a-z])(?:service[ _-]?)?(?:provider|contractor|subcontractor|carrier|dienstleister|spediteur|prestataire|transporteur|proveedor|transportista|fornitore|leverancier|leverandor|firma|unternehmen|company|empresa|entreprise|societe|azienda|impresa|ditta|bedrijf|foretag|virksomhed|yritys|sirket|spolecnost|ceg)$/;
 /** Round LM-C239: the id of what an entry of an audit log is about. */
@@ -846,7 +850,10 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C329: nor is a machine by its id beside the lots it works on: of the first 200 rows of a chip factory's history "EQP_ID" named 30
     // machines and "LOT_ID" 27 lots, so the machines were the cases and the lots their steps. Nor is an operation's number, of which 20 rows have few.
     const worksOn = (column: ColumnProfile) => !machine(column) && (hinted(column.name, MACHINE_WORD) || OPERATION_NO.test(folded(column.name).trim())) && repeating.some(other => other !== column && subjectNamed(other.name) && whichCase(other.name) && !hinted(other.name, MACHINE_WORD) && other.filled >= most * 0.9) ? 1 : 0;
-    const score = (column: ColumnProfile) => (changed.includes(column) ? 3 : 0) + machine(column) - worksOn(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || parcel(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
+    // Round LM-C337: nor is a production line by its id beside the pieces made on it ("line_id" beside "unit_sn" of a battery factory's stations): three
+    // lines were the cases of 500 cells.
+    const madeOn = (column: ColumnProfile) => MADE_ON.test(folded(column.name).trim()) && repeating.some(other => other !== column && (subjectNamed(other.name) || whichCase(other.name)) && !MADE_ON.test(folded(other.name).trim()) && !hinted(other.name, MACHINE_WORD) && !personNamed(other.name) && other.filled >= most * 0.9 && other.distinct >= 1.5 * column.distinct && within(rows, other.index, column.index)) ? 2 : 0;
+    const score = (column: ColumnProfile) => (changed.includes(column) ? 3 : 0) - madeOn(column) + machine(column) - worksOn(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || parcel(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
@@ -1416,6 +1423,18 @@ function movesWithin(rows: readonly string[][], caseIndex: number, index: number
     last.set(key, value);
   }
   return next >= rows.length * 0.2 && moved >= next * 0.8;
+}
+
+/**
+ * Round LM-C337: a clinic's list of changes has the appointment's own day and hour in two columns ("Appt Date", "Appt Time") and when each status was
+ * set in a third ("Changed At"). The first two were joined, and every step of a visit was at the time it was booked for. Where the two stay the
+ * same through each case and another column holds a day and a time that move on: that one.
+ */
+export function momentBeside(names: readonly string[], rows: readonly string[][], joined: readonly string[], caseColumn: string | undefined): string | undefined {
+  const caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  if (caseIndex < 0 || !joined.every(name => caseLevelDate(rows, caseIndex, names.indexOf(name)))) return undefined;
+  return names.find((name, index) => index !== caseIndex && !joined.includes(name) && !plannedColumnName(name) && movesWithin(rows, caseIndex, index) &&
+    rows.filter(row => { const value = (row[index] ?? "").trim(); return /\d:\d\d/.test(value) && looksLikeDate(value); }).length >= rows.length * 0.9);
 }
 
 /** Round LM-C148: the other column of the same name ("Date (2)" beside "Date", as namesApart calls it) where only that one changes within the cases, else the column itself. */

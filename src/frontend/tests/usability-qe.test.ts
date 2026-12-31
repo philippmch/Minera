@@ -91,11 +91,11 @@ describe("round QE: what it takes at a value's own steps", () => {
   });
   it("names the two steps most of it lies between, and stands with what is said of the cases", () => {
     const found = { way: "after" as const, times: 40, mean: 5 * 86400, others: 2 * 86400, at: { from: 1, to: 2, mean: 9 * 86400, others: 3 * 86400 } };
-    expect(text([ownStepsSentence(found, "cases with Machine “M1”", null, true, NAMES, longDuration)!])).toEqual(["After a step with Machine “M1” the next one starts 5 days later on average, after the same steps with others 2 days later. Most of that is between “Checked” and “Picked”: 9 days, 3 days with others."]);
+    expect(text([ownStepsSentence(found, "cases with Machine “M1”", null, true, NAMES, longDuration)!])).toEqual(["From “Checked” with Machine “M1” to “Picked” it takes 9 days on average, with others 3 days."]);
     const traces = made(1), { table, grouping } = groupsOf(traces, "event:Machine"), sides = Uint8Array.from(traces, (_, index) => grouping.groups[0].holds(index) ? 1 : 2);
     const compared = wholly(compareSlices(table, sides, calendarSeconds, [], null, "event:Machine", [], null))!;
     const lines = text(comparisonSentences({ ...compared, ownSteps: found }, [{ short: "M1", words: "cases with Machine “M1”" }, { short: "The others", words: "the other cases" }], { duration: longDuration, share: shareText }));
-    expect(lines.filter((line) => line.startsWith("After a step with Machine “M1”"))).toHaveLength(1);
+    expect(lines.filter((line) => line.startsWith("From “Checked” with Machine “M1” to “Picked” it takes"))).toHaveLength(1);
   });
 });
 

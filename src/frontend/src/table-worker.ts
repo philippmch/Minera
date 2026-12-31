@@ -15,6 +15,7 @@ import "./bed-moves";
 import "./sales-lines";
 import "./kinds-time";
 import "./code-words";
+import "./platform-lines";
 import "./row-marks";
 import "./step-details";
 import "./step-lifecycle";

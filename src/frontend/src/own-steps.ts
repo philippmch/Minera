@@ -23,7 +23,7 @@ export interface OwnSteps {
   mean: number;
   others: number;
   /** The two steps between which most of the difference lies (`from` null: the step itself), and how long it takes there. */
-  at?: { from: number | null; to: number; mean: number; others: number; /** Round LM-C335: only the first (1), second (2) or a later time (3) a case goes that way, which are apart. */ nth?: number; /** Round QF: nearly all of it: whoever does one step only is slow at that. */ all?: true };
+  at?: { from: number | null; to: number; mean: number; others: number; /** Round LM-C335: only the first (1), second (2) or a later time (3) a case goes that way, which are apart. */ nth?: number; /** Round QF: nearly all of it: whoever does one step only is slow at that. */ all?: true; /** Round LM-C337: its other steps are apart by as much too. */ rest?: true };
 }
 
 const WAYS: readonly OwnWay[] = ["after", "before", "work"];
@@ -135,7 +135,7 @@ export function* ownStepsSlices(table: FlatCases, traces: readonly Trace[], meas
     let best: OwnSteps | null = null, surest = bar;
     for (const [number, way] of WAYS.entries()) {
       let times = 0, sum = 0, due = 0, spread = 0, pairs = 0;
-      const gaps: { gap: number; at: NonNullable<OwnSteps["at"]> }[] = [];
+      const gaps: { gap: number; took: number; at: NonNullable<OwnSteps["at"]> }[] = [];
       for (const place of byWay[number]) {
         const row = place * of, mine = sums[row + 3 * (1 + group)];
         if (!mine) continue;
@@ -146,13 +146,14 @@ export function* ownStepsSlices(table: FlatCases, traces: readonly Trace[], meas
         const usual = (total - took) / rest, mean = total / all, key = keys[place], from = Math.floor(key / count) % count, nth = Math.floor(key / (count * count * WAYS.length));
         pairs++; times += mine; sum += took; due += mine * usual;
         spread += Math.max(0, squares / all - mean * mean) * mine * (1 + mine / rest);
-        gaps.push({ gap: took - mine * usual, at: { from: from === count - 1 ? null : from, to: key % count, mean: took / mine, others: usual, ...(nth ? { nth } : {}) } });
+        gaps.push({ gap: took - mine * usual, took, at: { from: from === count - 1 ? null : from, to: key % count, mean: took / mine, others: usual, ...(nth ? { nth } : {}) } });
       }
       const gap = sum - due, sure = spread > 0 ? Math.abs(gap) / Math.sqrt(spread) : 0;
       if (times < FEWEST || sure < surest || !(gap > 0 ? sum >= LONGER * due : due >= LONGER * sum)) continue;
       const most = gaps.reduce((one, two) => two.gap * Math.sign(gap) > one.gap * Math.sign(gap) ? two : one);
       surest = sure;
-      best = { way, times, mean: sum / times, others: due / times, ...(pairs === 1 || Math.abs(most.gap) >= MOST * Math.abs(gap) ? { at: pairs > 1 && Math.abs(most.gap) < NEARLY_ALL * Math.abs(gap) ? most.at : { ...most.at, all: true } } : {}) };
+      const left = sum - most.took, leftDue = due - (most.took - most.gap), rest = gap > 0 ? left >= LONGER * leftDue : leftDue >= LONGER * left;
+      best = { way, times, mean: sum / times, others: due / times, ...(pairs === 1 || Math.abs(most.gap) >= MOST * Math.abs(gap) ? { at: pairs > 1 && Math.abs(most.gap) < NEARLY_ALL * Math.abs(gap) ? rest ? { ...most.at, rest: true } : most.at : { ...most.at, all: true } } : {}) };
       spreadOf.set(best, Math.sqrt(spread));
     }
     return best;
@@ -231,7 +232,9 @@ export function ownStepsSentence({ way, mean, others, at }: OwnSteps, words: str
   const own = stepOf(words), other = against === null ? own?.startsWith("by") ? "by others" : "with others" : stepOf(against);
   if (!own || !other || duration(mean) === duration(others)) return null;
   // Round QF: "A step with Gang “G07” takes 7.6 minutes … Most of that is at “Picking”: 7.5 minutes" for an aisle where nothing but picking is done.
-  if (at?.all && duration(at.mean) !== duration(at.others)) {
+  // Round LM-C337: nor "After a step with Location “KANSAS CITY MO” the next one is done 1.4 days later on average, after the same steps with others 14 hours
+  // later. Most of that is between “Arrived” and “Departed”: 2.2 days, 15 hours with others": the one wait it is, unless its other steps are slow as well.
+  if (at && !at.rest && duration(at.mean) !== duration(at.others)) {
     const from = at.from === null ? "" : `“${names[at.from]}”`, to = `“${names[at.to]}”`;
     return [way === "work" ? `${to} ${own} takes ` : way === "after" ? `From ${from} ${own} to ${at.from === at.to ? "doing it again" : to} it takes ` : `From ${from} to ${at.from === at.to ? "doing it again" : to} ${own} it takes `, { b: duration(at.mean) }, ` on average${nthWords(at)}, ${other} ${duration(at.others)}.`];
   }

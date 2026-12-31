@@ -13,6 +13,7 @@ import { caseSpan, eventTimes, namedMonthDate } from "./attribute-breakdown";
 import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
 import { KIND_TIME } from "./kinds-time";
 import { followOneAnother } from "./csv-step-spans";
+import { timeColumnRewrite } from "./csv-date-time";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 
@@ -22,7 +23,7 @@ export type StartSource =
   | { kind: "column"; key: string; dayFirst: boolean };
 
 // Round LM-C38: "von"/"from" as words ("Datum Von", the start of a step whose end is "Datum Bis").
-export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date))?$|^intime$|arriv|(?:^|[^a-z])ata$|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|(?:^|[^a-z])create[ _-]?(?:date|time|d?ts?)?$|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|activat|assigned?[ _-]?(?:on|at|date|time)|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
+export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date|ts|dt|at|timestamp|date[ _-]?time))?$|^intime$|arriv|(?:^|[^a-z])ata$|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|(?:^|[^a-z])create[ _-]?(?:date|time|d?ts?)?$|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|activat|assigned?[ _-]?(?:on|at|date|time)|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
 /**
  * Round LM-C186: and as the tables of other countries head the time someone or something came in, or a step began, without
  * accents: "Aufnahme", "Zugang", "Ankunft", "Entrada", "Arrivée", "Opname", "Indlagt", "Przyjęcie", "Начало", "開始".
@@ -263,19 +264,21 @@ function sampleStarts(names: readonly string[], rows: readonly string[][], times
   // Round LM-C311: rows of several kinds have their times in one column; the start one kind has beside it is that time already.
   if (at < 0 || timestamp === KIND_TIME) return { begun: null, called: null };
   const caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
-  const endDayFirst = dayFirstColumn(rows.map((row) => row[at] ?? ""));
+  // Round LM-C337: "track_in_ts" and "track_out_ts" of a factory's stations are both milliseconds since 1970: the end was read, its start was not.
+  const cellsOf = (index: number): string[] => { const cells = rows.map((row) => (row[index] ?? "").trim()), odd = timeColumnRewrite(rows, index); return odd && odd.kind !== "loose" ? cells.map((cell) => odd.convert(cell) ?? cell) : cells; };
+  const ends = cellsOf(at), endDayFirst = dayFirstColumn(ends);
   let best: { name: string; score: number; times: number[] } | null = null, taken: { name: string; times: number[] } | null = null;
   names.forEach((name, index) => {
     if (index === at || index === caseIndex || !stepStartNamed(name)) return;
-    const cells = rows.map((row) => (row[index] ?? "").trim());
+    const cells = cellsOf(index);
     const dayFirst = dayFirstColumn(cells), filled = cells.filter((cell) => cell && !saysNoStart(cell, dayFirst)).length;
     if (!filled) return;
     let readable = 0, checked = 0, before = 0;
-    rows.forEach((row, r) => {
+    rows.forEach((_, r) => {
       const start = cells[r] ? parseStartTime(cells[r], dayFirst) : NaN;
       if (!Number.isFinite(start)) return;
       readable++;
-      const end = parseStartTime(row[at] ?? "", endDayFirst);
+      const end = parseStartTime(ends[r], endDayFirst);
       if (!Number.isFinite(end)) return;
       checked++;
       if (start <= end && end - start < 366 * 86400_000) before++;

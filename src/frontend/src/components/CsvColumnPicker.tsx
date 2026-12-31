@@ -8,7 +8,7 @@ import {stepTablesText} from "../step-tables";
 import {LongNote} from "./LongNote";
 import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
-import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, statusOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {anotherEachRow, caseLevelDate, momentBeside, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, statusOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, looksLikeTimeOfDay, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -53,6 +53,7 @@ import {bookingsText} from "../bookings";
 import {KIND_TIME, kindTimesText, withoutKindTimes} from "../kinds-time";
 import {KIND_STEP, kindCodesText, withoutKindCodes} from "../kind-codes";
 import {notDoneText} from "../steps-not-done";
+import {platformLinesText} from "../platform-lines";
 import {bedMovesText} from "../bed-moves";
 import {limitsText} from "../sla-kept";
 import {codeWordsText, withoutCodeWords} from "../code-words";
@@ -212,7 +213,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   const whole = wholeCase(names, rows, named.caseColumn);
   if (whole && !Object.values(named).includes(whole)) picked.caseColumn = whole;
   const split = splitDateTimeColumns(names, rows);
-  if (split && (!picked.timestampColumn || joinedColumns(split).includes(picked.timestampColumn))) picked.timestampColumn = COMBINED_TIMESTAMP;
+  if (split && (!picked.timestampColumn || joinedColumns(split).includes(picked.timestampColumn))) picked.timestampColumn = momentBeside(names, rows, joinedColumns(split), picked.caseColumn ?? guessed.caseColumn) ?? COMBINED_TIMESTAMP;
   // Round LM-C134: a login by its usual name ("Username") whose events the table lists is the case, not who did them.
   if (!picked.caseColumn && guessed.caseColumn !== undefined && guessed.caseColumn === picked.resourceColumn) { picked.caseColumn = guessed.caseColumn; delete picked.resourceColumn; }
   const used = new Set(Object.values(picked));
@@ -867,6 +868,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {mailDomainsText(file) && <p className="filters-hint">{mailDomainsText(file)}</p>}
     {blankStepsText(file) && <p className="filters-hint">{blankStepsText(file)}</p>}
     {repliesText(file) && <p className="filters-hint">{repliesText(file)}</p>}
+    {platformLinesText(file) && <p className="filters-hint">{platformLinesText(file)}</p>}
     {notDoneText(file) && <p className="filters-hint">{notDoneText(file)}</p>}
     {(tripsText(file) ?? bookingsText(file) ?? kindTimesText(file) ?? kindCodesText(file) ?? bedMovesText(file) ?? codeWordsText(file) ?? limitsText(file)) && <p className="filters-hint">{tripsText(file) ?? bookingsText(file) ?? kindTimesText(file) ?? kindCodesText(file) ?? bedMovesText(file) ?? codeWordsText(file) ?? limitsText(file)}</p>}
     {salesLinesText(file) && <p className="filters-hint">{salesLinesText(file)}</p>}

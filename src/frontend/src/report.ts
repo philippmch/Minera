@@ -569,11 +569,11 @@ function withoutLateOrders(f: ReportFindings): ReportFindings {
  * Round QF: "Cases with Machine “M03” on “Goods shipped” take longer" and "Cases with Machine “M03” on “Ticket assigned” typically wait" for what is one thing:
  * after its steps the next one comes twice as late, whichever they are. Told of the values that hold much of the time, two of a column at most, in the place of those lines.
  */
-function ownStepsTold(f: ReportFindings): OwnStandOut[] {
+function ownStepsTold(f: ReportFindings, told: OwnStandOut | null = null): OwnStandOut[] {
   const all = f.summary ? f.summary.mean * f.summary.count : 0, worked = f.stepDurations.reduce((sum, { total }) => sum + total, 0);
   // Of what the work itself takes, as of anybody who is slower at it: hours of picking are little beside days of waiting for the lorry.
   const much = (item: OwnStandOut) => timeLost(item) >= (item.found.mean >= FAR_LONGER * item.found.others ? ROOM_LOST : WAIT_LOST) * all || item.found.way === "work" && item.found.mean >= FAR_LONGER * item.found.others && timeLost(item) >= WORK_LOST * worked;
-  const slow = (f.atOwnSteps ?? []).filter((item) => timeLost(item) > 0 && much(item)), [first] = slow;
+  const slow = (f.atOwnSteps ?? []).filter((item) => item !== told && timeLost(item) > 0 && much(item)), [first] = slow;
   return first ? slow.filter(({ key, found }) => key === first.key && found.way === first.found.way).slice(0, 2) : [];
 }
 /** Those lines left out. */
@@ -932,12 +932,23 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C330: also where the wait is little of all the time: the empty homes one contractor works on stood there twice. So did it where the column that names who does the work has a name of its own ("Contractor"), as the second line then says who it is.
   if (heldBy && handsTold && !then && !team && value && (value.key !== OWNER_KEY || !ownersUnnamed()) && lostAt && amongFirst && !newlyLonger(value.label) && holding.length <= 1 && heldBy.people.length === 1 && sameName(heldBy.people[0].name, value.value) && (lostAt.direction === "before" === !heldBy.after ? lostAt.step : lostAt.neighbour) === heldBy.step) items.splice(handsAt, 1);
   // Round QF: what one machine does at all its steps, before what a part of its cases shows of it.
-  const [ownFirst, ownNext] = ownStepsTold(f), ownLine = ownFirst && !newlyLonger(ownFirst.label) && ownStandOutSentence(ownFirst, Boolean(f.started), activityNames, duration);
+  const [ownFirst, ownSecond] = ownStepsTold(f), ownLine = ownFirst && !newlyLonger(ownFirst.label) && ownStandOutSentence(ownFirst, Boolean(f.started), activityNames, duration);
   // Round LM-C333: "From “Colis arrivé à l’agence” with Lieu “Marseille” to “Colis en cours de livraison” it takes 4.9 days on average" stood right above that the
   // cases for Marseille take longer, most of it that very wait: the same parcels by another column.
-  const ownAt = ownFirst?.found.at, ownWithCases = Boolean(ownAt?.all && !ownNext && value && amongFirst && !newlyLonger(value.label) && !goesRound && !f.oneWay && lostAt && value.median > value.othersMedian && value.key !== ownFirst.key && Math.abs(value.cases - ownFirst.row.cases) <= SAME_PART * value.cases
+  // Round LM-C337: where one wait is named, the second value's own: "With Location “LEIPZIG” it is 19 hours" was another wait than customs in Istanbul.
+  const ownAt = ownFirst?.found.at, secondAt = ownSecond?.found.at, oneWait = Boolean(ownAt && !ownAt.rest), bothThere = secondAt && secondAt.from === ownAt?.from && secondAt.to === ownAt.to && secondAt.nth === ownAt.nth;
+  const ownNext = !oneWait || bothThere ? ownSecond : undefined;
+  const ownWithCases = Boolean(ownAt?.all && !ownNext && value && amongFirst && !newlyLonger(value.label) && !goesRound && !f.oneWay && lostAt && value.median > value.othersMedian && value.key !== ownFirst.key && Math.abs(value.cases - ownFirst.row.cases) <= SAME_PART * value.cases
     && ownAt.to === (lostAt.direction === "before" ? lostAt.step : lostAt.neighbour) && ownAt.from === (lostAt.direction === "before" ? lostAt.neighbour : lostAt.step));
-  if (ownLine && !ownWithCases) { tell({ view: "log", kind: ownFirst.found.mean >= FAR_LONGER * ownFirst.found.others && timeLost(ownFirst) >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, [...ownLine, ...(ownNext ? [` With ${ownNext.label} it is ${duration(ownNext.found.mean)}.`] : [])]); of(casesWithValue(ownFirst, total)); }
+  const tellOwn = (own: OwnStandOut, line: ReportText[], next = "") => {
+    tell({ view: "log", kind: own.found.mean >= FAR_LONGER * own.found.others && timeLost(own) >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, [...line, ...(next ? [next] : [])]);
+    of(casesWithValue(own, total));
+  };
+  if (ownLine && !ownWithCases) tellOwn(ownFirst, ownLine, ownNext && ` With ${ownNext.label} it is ${duration(oneWait ? secondAt!.mean : ownNext.found.mean)}.`);
+  // Round LM-C337: that the parcels for Istanbul wait there for customs is told with these cases below, and that a hub on the way keeps every parcel for 19 hours,
+  // the others 4, was in the report alone.
+  const ownElse = ownWithCases ? ownStepsTold(f, ownFirst)[0] : ownNext ? undefined : ownSecond, elseLine = ownElse && ownElse.value !== ownFirst.value && !newlyLonger(ownElse.label) ? ownStandOutSentence(ownElse, Boolean(f.started), activityNames, duration) : null;
+  if (elseLine) tellOwn(ownElse!, elseLine);
   if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: cancelled ? "slight" : opens ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}${origin(value)}`,
   ]); of(casesWithValue(value, total, stepAt(value.step))); }

@@ -98,6 +98,12 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
     file = keepLeftOutColumns(file, await fileWithTimesRead(file, delimiter, column, rewrite));
     if (!live()) return null;
   }
+  // Round LM-C337: and when each step began, where it is written the same odd way.
+  const began = column && names.includes(column) ? begun ?? sampleStartColumn(names, rows, column, logColumnRoles(names, options).caseColumn) : null, startRewrite = began ? timeColumnRewrite(rows, names.indexOf(began)) : null;
+  if (began && startRewrite && startRewrite.kind !== "loose") {
+    file = keepLeftOutColumns(file, await fileWithTimesRead(file, delimiter, began, startRewrite));
+    if (!live()) return null;
+  }
   const byName = logColumnRoles(names, options);
   if (column && names.includes(column)) {
     // Round LM-C107: "03.09.2025" and "03/09/2025" where no date of the file says which number is the day.
