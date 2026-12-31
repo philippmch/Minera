@@ -59,7 +59,7 @@ const IN_MINUTES = /(?:^|[^a-z])(?:minutes?|mins?|minuten)(?:$|[^a-z])/;
 /** Cases read to find the column; the part of its cells that must read as a time, and of the cases with several steps those in which it changes. */
 const SAMPLED = 1000, READS = 0.95, CHANGES = 0.1;
 /** An entry of more than a day is no work of one person: half of them must be shorter, and of steps with a start and an end nearly all than a shift. */
-const A_DAY = 86_400, A_SHIFT = 16 * 3600, NEARLY_ALL = 0.95;
+const A_MINUTE = 60, A_DAY = 86_400, A_SHIFT = 16 * 3600, NEARLY_ALL = 0.95;
 /** The part of the steps with hours and a person for them to be looked at, and for the log to be a time sheet. */
 const ENOUGH = 0.3;
 /** Periods to show side by side. */
@@ -107,7 +107,8 @@ function findColumn(traces: readonly Trace[]): HoursColumn | null {
     if (reading.unit === "d" || reading.unit === null && !read.written) continue;
     const seconds = column.cells.map((cell) => durationSeconds(cell, reading)).filter((own): own is number => own !== null).sort((a, b) => a - b);
     if (seconds.length < READS * column.cells.length || !(seconds.at(-1)! > 0) || seconds[seconds.length >> 1] > A_DAY) continue;
-    return { key, reading, sheet: column.people >= NEARLY_ALL * rows };
+    // Round LM-C334: nobody books forty seconds: "durationMs" of a program's steps says how long they ran, whoever started them.
+    return { key, reading, sheet: column.people >= NEARLY_ALL * rows && seconds[seconds.length >> 1] >= A_MINUTE };
   }
   return null;
 }
@@ -213,7 +214,7 @@ function* addUp(table: FlatCases, clock: LogClock, measure: Measure): Slices<Boo
     billable = { column: bills.column, ...billableTold({ people: names, periods, wide, hours: measures[0].cells, billable: billed.cells, entries: count, billed: held }) };
   }
   const gaps = sheet ? yield* entryGapSlices(table, people.of, seconds, people.spelled ?? people.names, clock) : null, budgets = sheet ? yield* budgetSlices(table, traces!, clock, { hours: seconds, money: values.find(({ hours }) => !hours)?.of }) : null;
-  return { column: column?.label ?? null, sheet: column !== null && counted >= NEARLY_ALL * size, people: names, entries: Int32Array.from(order, (who) => entries[who]), unit: dimension.period.unit, periods, whole: dimension.period.whole, measures: measures.filter(({ hours, total }) => hours || total), ...(billable ? { billable } : {}), ...(gaps?.length ? { gaps } : {}), ...(budgets ? { budgets } : {}), ...(sheet && noProcess(traces!) ? { noProcess: true as const } : {}) };
+  return { column: column?.label ?? null, sheet: sheet && counted >= NEARLY_ALL * size, people: names, entries: Int32Array.from(order, (who) => entries[who]), unit: dimension.period.unit, periods, whole: dimension.period.whole, measures: measures.filter(({ hours, total }) => hours || total), ...(billable ? { billable } : {}), ...(gaps?.length ? { gaps } : {}), ...(budgets ? { budgets } : {}), ...(sheet && noProcess(traces!) ? { noProcess: true as const } : {}) };
 }
 
 /** "1,250 h", "7.5 h"; an amount as everywhere; "78%" of a share (NaN: of nothing). */

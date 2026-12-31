@@ -5,7 +5,7 @@
 // 2012). Without start times a log only tells the time between two ends,
 // which mixes the work of the next step into the wait before it.
 import { cellAt, eventsIn, LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
-import { roomForTimes } from "./log-clock";
+import { isNoStart, roomForTimes } from "./log-clock";
 import { looseTimeText } from "./loose-times";
 import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
@@ -42,9 +42,12 @@ export function startNamed(name: string): boolean {
   return known;
 }
 /** Round LM-C236: when somebody took on the task of a work list ("Accepted Time" beside "Assigned Time"): the work begins there, the wait for them before it. */
-const TAKEN_ON = /^(?:task[ _-]?)?(?:accepted|claimed|taken|picked[ _-]?up)[ _-]?(?:time|date|at|on|timestamp|date[ _-]?time)$/i;
+const TAKEN_ON = /^(?:task[ _-]?)?(?:(?:accepted|claimed|taken|picked[ _-]?up)[ _-]?(?:time|date|at|on|timestamp|date[ _-]?time)|claim[ _-]?time)_?(?: \(start\))?$/i;
+/** Round LM-C334: a work list's "Opened" beside its "Created": the one says when somebody took the task up, the other since when it lay there. */
+const OPENED = /^(?:(?:task|activity|item)[ _-]?)?(?:first[ _-]?)?opened(?:[ _-]?(?:time|date|at|on|timestamp|date[ _-]?time))?$/i;
 /** Round LM-C317: when somebody was asked for a yes ("Date-Time Sent for Approval" beside "Last Date-Time Modified", Business Central): from then on it waits for them. */
 const SENT_FOR = /(?:^|[^a-z])(?:sent|submitted|forwarded|routed|assigned)[ _-](?:for|to)[ _-](?:approval|approver|review|reviewer|decision|signature)(?:[^a-z]|$)/i;
+export const takenUpNamed = (name: string): boolean => TAKEN_ON.test(name.trim());
 /** Whether a column may hold when the step of its own row began. */
 export const stepStartNamed = (name: string): boolean => startNamed(name) || TAKEN_ON.test(name.trim()) || SENT_FOR.test(name);
 export const LIFECYCLE_START = /^start$/i;
@@ -80,6 +83,13 @@ function namedStartTime(text: string): number | null {
  * column says.
  */
 export function parseStartTime(text: string, dayFirst: boolean): number {
+  const time = readStartTime(text, dayFirst);
+  return isNoStart(time) ? NaN : time;
+}
+const NO_START = /(?:^|\D)(?:000[01]|1753|1899|190[01])(?:\D|$)/;
+/** Whether a cell holds the date a program writes where nobody has begun yet (log-clock.ts). */
+const saysNoStart = (cell: string, dayFirst: boolean) => NO_START.test(cell) && Number.isNaN(parseStartTime(cell, dayFirst));
+function readStartTime(text: string, dayFirst: boolean): number {
   const trimmed = text.trim();
   // Round NI: a year first ("2022-01-03 12:21:00") is no day first and names no month.
   if (YEAR_FIRST.test(trimmed)) { const time = parseTime(trimmed); if (Number.isFinite(time)) return time; }
@@ -149,8 +159,20 @@ function dayFirstFurther(traces: readonly Trace[], key: string, cells: readonly 
   return said;
 }
 
+/** The part of the rows in which a task must have been taken up after it came. */
+const AFTER = 0.95;
+/**
+ * Round LM-C334: whether what is headed as the start only says when a task came, as another column says when somebody took it up (Flowable's and
+ * Activiti's "START_TIME_" and "CLAIM_TIME_"): "“Assess claim” takes 3 days" was that it lay there for as long, and was done in an hour.
+ */
+const takenLater = (came: ArrayLike<number>, taken: ArrayLike<number>): boolean => {
+  let both = 0, after = 0, later = 0;
+  for (let at = 0; at < came.length; at++) if (Number.isFinite(came[at]) && Number.isFinite(taken[at])) { both++; if (taken[at] >= came[at]) after++; if (taken[at] > came[at]) later++; }
+  return after >= AFTER * both && later > both / 2;
+};
+
 /** How plainly a name says start. Round LM-C101: "visit_start_datetime" goes before "visit_start_date", which leaves out the hour. */
-const plainest = (name: string) => (/start/i.test(name) ? 1e9 : TAKEN_ON.test(name.trim()) ? 1e8 : 0) + (/date[ _-]?time$/i.test(name) ? 0.5 : 0);
+const plainest = (name: string) => (/start/i.test(name) ? 1e9 : TAKEN_ON.test(name.trim()) ? 1e8 : OPENED.test(name.trim()) ? 1e7 : 0) + (/date[ _-]?time$/i.test(name) ? 0.5 : 0);
 
 /**
  * The start times of a log's steps, or null when it has none: start and
@@ -169,7 +191,7 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
         else if (LIFECYCLE_COMPLETE.test(event.lifecycle)) completes++;
       }
       if (event.attributes) for (const [key, value] of Object.entries(event.attributes)) {
-        if (value === null || value === "" || !stepStartNamed(key)) continue;
+        if (value === null || value === "" || !stepStartNamed(key) || saysNoStart(value, false)) continue;
         let list = candidates.get(key);
         if (!list) candidates.set(key, list = []);
         list.push(value);
@@ -213,7 +235,16 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     if (at && plannedColumnName(key)) break;
     const orders = [first ?? false, !(first ?? false)].flatMap((order) => { const took = comesBefore(key, order); return took === null ? [] : [{ order, took }]; });
     // Round LM-C331: "03/11/2025" read as the eleventh of March is before its end as well, by eight months.
-    if (orders.length) return { kind: "column", key, dayFirst: (first === null && orders.length > 1 && orders[1].took < orders[0].took ? orders[1] : orders[0]).order };
+    if (!orders.length) continue;
+    const found = { kind: "column", key, dayFirst: (first === null && orders.length > 1 && orders[1].took < orders[0].took ? orders[1] : orders[0]).order } as const;
+    const taken = TAKEN_ON.test(key.trim()) ? undefined : read.find((other) => TAKEN_ON.test(other.key.trim()) && comesBefore(other.key, other.dayFirst ?? found.dayFirst) !== null);
+    if (!taken) return found;
+    const times: [number[], number[]] = [[], []];
+    outer: for (const trace of traces) for (const event of trace.events) {
+      const came = cellAt(event, key), up = cellAt(event, taken.key);
+      if (came && up && times[0].push(parseStartTime(came, found.dayFirst)) && times[1].push(parseStartTime(up, taken.dayFirst ?? found.dayFirst)) >= 2000) break outer;
+    }
+    return takenLater(...times) ? { kind: "column", key: taken.key, dayFirst: taken.dayFirst ?? found.dayFirst } : found;
   }
   return null;
 }
@@ -225,19 +256,20 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
  * start, its cells times no later than the timestamp's on the same row, not
  * one date a case (with `caseColumn`). Null when none is.
  */
-export function sampleStartColumn(names: readonly string[], rows: readonly string[][], timestamp: string | undefined, caseColumn?: string): string | null {
+export const sampleStartColumn = (names: readonly string[], rows: readonly string[][], timestamp: string | undefined, caseColumn?: string): string | null => sampleStarts(names, rows, timestamp, caseColumn).begun;
+/** When the step was begun, and what its table calls its start: another column where that only says when the task came (takenLater). */
+function sampleStarts(names: readonly string[], rows: readonly string[][], timestamp: string | undefined, caseColumn?: string): { begun: string | null; called: string | null } {
   const at = timestamp === undefined ? -1 : names.indexOf(timestamp);
   // Round LM-C311: rows of several kinds have their times in one column; the start one kind has beside it is that time already.
-  if (at < 0 || timestamp === KIND_TIME) return null;
+  if (at < 0 || timestamp === KIND_TIME) return { begun: null, called: null };
   const caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   const endDayFirst = dayFirstColumn(rows.map((row) => row[at] ?? ""));
-  let best: { name: string; score: number } | null = null;
+  let best: { name: string; score: number; times: number[] } | null = null, taken: { name: string; times: number[] } | null = null;
   names.forEach((name, index) => {
     if (index === at || index === caseIndex || !stepStartNamed(name)) return;
     const cells = rows.map((row) => (row[index] ?? "").trim());
-    const filled = cells.filter(Boolean).length;
+    const dayFirst = dayFirstColumn(cells), filled = cells.filter((cell) => cell && !saysNoStart(cell, dayFirst)).length;
     if (!filled) return;
-    const dayFirst = dayFirstColumn(cells);
     let readable = 0, checked = 0, before = 0;
     rows.forEach((row, r) => {
       const start = cells[r] ? parseStartTime(cells[r], dayFirst) : NaN;
@@ -251,10 +283,15 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
     if (readable < filled * 0.8 || !checked || before < checked * 0.9) return;
     if (caseIndex >= 0 && caseLevelDate(rows, caseIndex, index)) return;
     const score = readable + plainest(name) - (plannedColumnName(name) ? 2e9 : 0);
-    if (!best || score > best.score) best = { name, score };
+    const times = cells.map((cell) => cell ? parseStartTime(cell, dayFirst) : NaN);
+    if (TAKEN_ON.test(name.trim())) taken ??= { name, times };
+    if (!best || score > best.score) best = { name, score, times };
   });
+  const [came, up] = [best, taken] as ({ name: string; times: number[] } | null)[];
+  if (came && up && came !== up && takenLater(came.times, up.times)) return { begun: up.name, called: came.name };
   // Round LM-C186: where no name says so, the times do.
-  return (best as { name: string } | null)?.name ?? names.find((name) => name !== timestamp && !startNamed(name) && followOneAnother(names, rows, name, timestamp!, caseColumn)) ?? null;
+  const begun = (best as { name: string } | null)?.name ?? names.find((name) => name !== timestamp && !startNamed(name) && followOneAnother(names, rows, name, timestamp!, caseColumn)) ?? null;
+  return { begun, called: begun };
 }
 
 /** Round OT: when a system wrote a record down ("stored" of a learning record beside its "timestamp") is not when its step ended. */
@@ -269,7 +306,10 @@ export function sampleEndColumn(names: readonly string[], rows: readonly string[
   if (start === undefined) return null;
   // Round LM-C244: nor does a call end when it is answered, where a column says how long it lasted.
   const lasted = names.some((name) => /^(?:(?:call|talk)[ _-]?)?duration(?:\W|$)/i.test(name.trim()));
-  return names.find((name) => name !== start && !WRITTEN_DOWN.test(name.trim()) && !(lasted && /^(?:answer|connect)(?:ed)?[ _-]?(?:time|at)?$/i.test(name.trim())) && name !== caseColumn && sampleStartColumn(names, rows, name, caseColumn) === start) ?? null;
+  const starts = names.filter((name) => name !== start && !WRITTEN_DOWN.test(name.trim()) && !(lasted && /^(?:answer|connect)(?:ed)?[ _-]?(?:time|at)?$/i.test(name.trim())) && name !== caseColumn).map((name) => ({ name, ...sampleStarts(names, rows, name, caseColumn) }));
+  const first = starts.find(({ begun }) => begun === start)?.name ?? null;
+  // Round LM-C334: nor is a task over when it is claimed: its end is the column whose step is begun then.
+  return starts.find(({ begun, called }) => called === start && begun !== start && (first === null || begun === first))?.name ?? first;
 }
 
 /**

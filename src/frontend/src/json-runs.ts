@@ -56,6 +56,30 @@ function argo(value: Json): JsonFeed | null {
   return { records, plain: isObject(value) && Array.isArray(value.items) ? "items" : undefined, text: `Read as Argo's workflows: a case is a run (${several(runs.length)} of them), a step one of its tasks, with its start and its result.${waiting ? ` ${count(waiting, "task")} that never started ${waiting === 1 ? "is" : "are"} left out.` : ""}` };
 }
 
+/**
+ * Round LM-C334: Tekton's task runs ("kubectl get taskruns -o json", "tkn taskrun list -o json"): the run of a pipeline and the task in it stand
+ * among the labels. Each task run was a case of one step, "Status", and which task fails and which repository builds slowly was told of columns
+ * called "metadata.labels.tekton.dev/pipelineTask".
+ */
+const TEKTON = "tekton.dev/";
+function tekton(value: Json): JsonFeed | null {
+  const found = under(value, "items");
+  if (!found || !most(found.items, (run) => run.kind === "TaskRun" || word(run.apiVersion).startsWith(TEKTON) && inner(run, "metadata", "labels", `${TEKTON}pipelineTask`) !== undefined)) return null;
+  const records: JsonObject[] = [], runs = new Set<string>();
+  let waiting = 0;
+  for (const run of found.items) {
+    const labels = inner(run, "metadata", "labels"), label = (name: string) => word(inner(labels, TEKTON + name)), id = label("pipelineRun") || word(inner(run, "metadata", "name")), start = word(inner(run, "status", "startTime")), end = word(inner(run, "status", "completionTime")) || start;
+    if (!end) { waiting++; continue; }
+    // What the platform itself wrote among the labels says nothing of the run; a team's own ("repo", "acme.com/branch") do.
+    const own = isObject(labels) ? Object.fromEntries(Object.entries(labels).filter(([name]) => !name.includes(TEKTON) && !/(?:^|\.)(?:kubernetes|k8s)\.io\//.test(name)).map(([name, text]) => [name.replace(/^.*\//, ""), text])) : {};
+    const state = objects(inner(run, "status", "conditions")).find((one) => one.type === "Succeeded");
+    runs.add(id);
+    records.push(known({ ...own, case_id: id, activity: label("pipelineTask") || word(inner(run, "spec", "taskRef", "name")) || "Task", timestamp: end, start_timestamp: start, created: word(inner(run, "metadata", "creationTimestamp")), result: inWords(word(state?.reason)), message: state?.status === "False" ? word(state.message) : undefined, pipeline: label("pipeline") }));
+  }
+  if (!records.length) return null;
+  return { records, plain: found.path, text: `Read as Tekton's task runs: a case is a run of a pipeline (${several(runs.size)} of them), a step one of its tasks, with its start and its result.${waiting ? ` ${count(waiting, "task run")} that never started ${waiting === 1 ? "is" : "are"} left out.` : ""}` };
+}
+
 /** What an ARN names, without its version: "job-queue/spot-low" is "spot-low". */
 const named = (arn: string) => arn.replace(/:\d+$/, "").replace(/^arn:.*[:/]/, "");
 /**
@@ -154,4 +178,4 @@ function alertmanager(value: Json): JsonFeed | null {
   return { records, text: `Read as alerts of Prometheus' Alertmanager: a case is an alert (${several(alerts.size)} of them), its steps are when it began to fire and when it was resolved.${again ? ` ${count(again, "reminder")} of alerts still firing ${again === 1 ? "is" : "are"} left out.` : ""}` };
 }
 
-export const runFeeds = [stepFunctions, temporal, argo, awsBatch, alertmanager];
+export const runFeeds = [stepFunctions, temporal, argo, tekton, awsBatch, alertmanager];

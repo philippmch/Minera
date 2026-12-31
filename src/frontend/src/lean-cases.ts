@@ -6,7 +6,7 @@
 // those 4 GB: numbers in typed arrays, and texts there are too many of put together in long ones. A case's events are
 // made when they are asked for, and are gone with the next case's.
 import type { ColumnReader, ReadColumn } from "./coded-cases";
-import { parseInstant, plainInstant } from "./log-clock";
+import { isNoStart, parseInstant, plainInstant } from "./log-clock";
 import { PlainNumbers, type NumbersOfEvents } from "./plain-numbers";
 import { formOfTime, isOfForm, textOfTime, type TimeForm } from "./time-forms";
 import type { Trace, TraceEvent } from "./types";
@@ -311,7 +311,7 @@ export class LeanCases {
     const by = `${key}\u0000${dayFirst}`;
     if (this.begun?.by !== by) {
       // Kept as times already: those are what `read` would make of them, as the year stands first.
-      const times = this.columns.get(key)?.times?.times;
+      const read = this.columns.get(key)?.times?.times, times = read?.some(isNoStart) ? read.map((time) => isNoStart(time) ? NaN : time) : read;
       this.begun = { by, all: times ?? new Float64Array(this.reader.events), known: times ? null : new Uint8Array(this.cases) };
     }
     return this.begun!;

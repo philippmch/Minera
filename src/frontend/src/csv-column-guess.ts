@@ -1212,6 +1212,8 @@ function stepMarksColumn(names: readonly string[], rows: readonly string[][], ac
 export const STEP_CODE = /^(?:\d+|[A-Z]{1,3}|(?=.*\d)[A-Z0-9._-]{1,10})$/;
 /** Round LM-C328: under a name that says so ("Activity Code"), a longer word in capitals is one too: "RNEW", "SUBM" beside "Renewal review started". */
 const CODES_NAMED = /(?:^|[^a-z])(?:codes?|cd|kurzel|kz|schlussel)$/, NAMED_CODE = /^[A-Z0-9][A-Z0-9_./-]{0,11}$/;
+/** Round LM-C334: how a workflow engine names its steps for itself (Flowable's "TASK_DEF_KEY_" "assessClaim" beside "NAME_" "Assess claim"). */
+const KEYS_NAMED = /(?:^|[^a-z])(?:key|id)_?$/, NAMED_KEY = /^\p{L}[\p{L}\d_.-]*$/u;
 export const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|benennung|omschrijving|naam|libelle|(^|[^a-z])nom([^a-z]|$)|nombre|meaning/;
 
 /**
@@ -1226,7 +1228,7 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
   if (at < 0) return undefined;
   const codes = rows.map(row => (row[at] ?? "").trim());
   const filled = codes.filter(code => code !== "");
-  const named = hinted(activity!.trim(), CODES_NAMED), isCode = (text: string) => STEP_CODE.test(text) || named && NAMED_CODE.test(text);
+  const named = hinted(activity!.trim(), CODES_NAMED), keyed = hinted(activity!.trim(), KEYS_NAMED), isCode = (text: string) => STEP_CODE.test(text) || named && NAMED_CODE.test(text) || keyed && NAMED_KEY.test(text);
   if (new Set(filled).size < 2 || !filled.every(isCode)) return undefined;
   const stem = activity!.trim().toLowerCase();
   const counted = !filled.every(code => /^\d{1,3}$/.test(code)) ? undefined : names.find((name, index) => {

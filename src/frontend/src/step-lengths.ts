@@ -7,37 +7,60 @@
 import { DURATION_UNIT_SECONDS, durationColumn, durationSeconds, tookName, type DurationReading, type DurationUnit } from "./csv-durations";
 import { eventTimes } from "./attribute-breakdown";
 import { cellAt } from "./lean-cases";
-import { caseSteps, findStartSource } from "./step-durations";
+import { caseSteps, findStartSource, parseStartTime, startNamed } from "./step-durations";
 import type { Trace } from "./types";
 
 /** Cases read for it, steps it must be read at, and how many of them must have the length it says. */
 const SAMPLED = 1000, FEWEST = 20, SAME = 0.95;
 /** Without a unit in its name a number may count any of these. */
-const UNITS: readonly DurationUnit[] = ["s", "min", "h"];
+const UNITS: readonly DurationUnit[] = ["s", "min", "h", "ms"];
 
+const lengthsSaid = new WeakMap<readonly Trace[], Map<string, DurationUnit | "written" | null>>();
 /** Whether a column named for how long something took has, at (nearly) every step, the time from the step's start to its end. */
-export function saysStepLength(traces: readonly Trace[], key: string): boolean {
-  if (!tookName(key)) return false;
+export const saysStepLength = (traces: readonly Trace[], key: string): boolean => stepLengthUnit(traces, key) !== null;
+/** Round LM-C334: and in which unit; null where it does not say it. */
+export function stepLengthUnit(traces: readonly Trace[], key: string): DurationUnit | "written" | null {
+  if (!tookName(key)) return null;
+  let known = lengthsSaid.get(traces);
+  if (!known) lengthsSaid.set(traces, known = new Map());
+  let said = known.get(key);
+  if (said === undefined) known.set(key, said = readStepLength(traces, key));
+  return said;
+}
+/** Milliseconds agree with every step under a second or two; so many must be longer than that (seconds). */
+const LONG = 2;
+function readStepLength(traces: readonly Trace[], key: string): DurationUnit | "written" | null {
   const source = findStartSource(traces);
-  if (!source) return false;
-  const every = Math.max(1, Math.floor(traces.length / SAMPLED)), cells: string[] = [], took: number[] = [];
+  if (!source) return null;
+  // Round LM-C334: an engine's "DURATION_" counts from when the task came, not from when somebody took it up.
+  const every = Math.max(1, Math.floor(traces.length / SAMPLED)), cells: string[] = [], took: number[] = [], came = new Map<string, number[]>();
   for (let index = 0; index < traces.length; index += every) {
     const { events } = traces[index];
     for (const { event, start, end, startEvent } of caseSteps(traces[index], source)) {
       const cell = startEvent === undefined ? null : cellAt(events[event], key);
-      if (cell && end >= start) { cells.push(cell); took.push((end - start) / 1000); }
+      if (!cell || end < start) continue;
+      if (source.kind === "column") for (const name of Object.keys(events[event].attributes ?? {})) if (name !== source.key && name !== key && startNamed(name)) {
+        let since = came.get(name);
+        if (!since) came.set(name, since = []);
+        since[cells.length] = (end - parseStartTime(cellAt(events[event], name) ?? "", source.dayFirst)) / 1000;
+      }
+      cells.push(cell); took.push((end - start) / 1000);
     }
   }
   const column = cells.length < FEWEST ? null : durationColumn(key, cells);
-  if (!column) return false;
+  if (!column) return null;
   const readings: DurationReading[] = column.reading.unit === null && !column.written ? UNITS.map((unit) => ({ ...column.reading, unit })) : [column.reading];
-  return readings.some((reading) => {
+  if (new Set(cells).size < 2) return null;
+  for (const reading of readings) {
     // Rounded to the unit it is written in, and to a hundredth of itself ("1.4" hours).
-    const least = column.written ? column.twoPart ? 60 : 1 : DURATION_UNIT_SECONDS[reading.unit!];
-    let same = 0;
-    cells.forEach((cell, at) => { const seconds = durationSeconds(cell, reading); if (seconds !== null && Math.abs(seconds - took[at]) <= Math.max(1, least, 0.01 * took[at])) same++; });
-    return same >= SAME * cells.length && new Set(cells).size > 1;
-  });
+    const least = column.written ? column.twoPart ? 60 : 1 : DURATION_UNIT_SECONDS[reading.unit!], seconds = cells.map((cell) => durationSeconds(cell, reading));
+    for (const spans of [took, ...came.values()]) {
+      let same = 0, long = 0;
+      seconds.forEach((own, at) => { if (own !== null && Math.abs(own - spans[at]) <= Math.max(1, least, 0.01 * spans[at])) same++; if (spans[at] >= LONG) long++; });
+      if (same >= SAME * cells.length && (reading.unit !== "ms" || long >= FEWEST)) return column.written ? "written" : reading.unit;
+    }
+  }
+  return null;
 }
 
 /** How many of the steps must cost the same for each hour, and how far from it a rounded amount may be. */
@@ -86,7 +109,7 @@ export function saysStayLength(traces: readonly Trace[], key: string): boolean {
   }
   const column = cells.length < FEWEST ? null : durationColumn(key, cells);
   if (!column) return false;
-  const readings: DurationReading[] = column.reading.unit === null && !column.written ? [...UNITS, "d" as const].map((unit) => ({ ...column.reading, unit })) : [column.reading];
+  const readings: DurationReading[] = column.reading.unit === null && !column.written ? ["s" as const, "min" as const, "h" as const, "d" as const].map((unit) => ({ ...column.reading, unit })) : [column.reading];
   return readings.some((reading) => {
     const least = column.written ? column.twoPart ? 60 : 1 : DURATION_UNIT_SECONDS[reading.unit!], read = cells.map((cell) => durationSeconds(cell, reading));
     return [until, since].some((spans) => {

@@ -431,3 +431,14 @@ export function timeLike(time: number, sample: string, clock: LogClock): string 
   if (timestampOffset(sample) === null) return text;
   return /z$/i.test(sample.trim()) ? `${text}Z` : `${text}${offsetText(clockOffset(clock, time))}`;
 }
+
+/**
+ * Round LM-C334: "1900-01-01 00:00:00", what a program writes where nobody has taken a task up: no start. A few of them made a step last 126
+ * years, and where half the rows had it (the steps a system does by itself) the column was no start at all.
+ */
+const NO_START_BEFORE = Date.UTC(1902, 0, 1);
+export function isNoStart(time: number): boolean {
+  if (!(time < NO_START_BEFORE)) return false;
+  const day = new Date(time).toISOString().slice(-19, -14);
+  return day === "01-01" || day === "12-30" || day === "12-31";
+}

@@ -20,7 +20,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
-import { costsStepLength, saysStayLength, saysStepLength } from "./step-lengths";
+import { costsStepLength, saysStayLength, saysStepLength, stepLengthUnit } from "./step-lengths";
 import { cutShort, givenUpSooner, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
 import { stepGivenUp } from "./verdict-words";
 import { paidForSteps } from "./paid-for";
@@ -1311,7 +1311,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.numeric && !entry.dates && !entry.list && saysStepLength(traces, entry.key)) entry.restates = "duration";
   // Round LM-C331: nor the hours a mechanic booked on a step, nor what these cost. What they come to for a case is still a number to compare (numbers-by-value.ts).
-  for (const entry of result) if (!entry.restates && entry.level === "event" && entry.numeric && !entry.perCase && !entry.dates && !entry.list && (saysStepLength(traces, entry.key) || isPrice(entry) && costsStepLength(traces, entry.key))) entry.restates = "work";
+  // Round LM-C334: milliseconds are no hours anybody booked: those of a whole case say nothing either.
+  for (const entry of result) if (!entry.restates && entry.level === "event" && entry.numeric && !entry.perCase && !entry.dates && !entry.list && (saysStepLength(traces, entry.key) || isPrice(entry) && costsStepLength(traces, entry.key))) entry.restates = stepLengthUnit(traces, entry.key) === "ms" ? "duration" : "work";
   // Round LM-C329: nor how long a deal stayed at each of its stages.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && saysStayLength(traces, entry.key)) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case";

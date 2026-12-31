@@ -59,13 +59,16 @@ export const isStageDate = (name: string): boolean => stageOf(name) !== null;
 
 interface Edge { kind: number; end: boolean; stem: string; label: string }
 
+const DONE_TO_DATA = /^(?:entry|collection|cleaning|cleansing|validation|analysis|review|load|loading|extraction|import|export|transfer|migration|processing|lock|capture|archiving|preparation|gathering|retrieval|subject|quality|centre|center|room)$/;
 /** The step a column's name gives a start or an end of, or null. */
 function edgeOf(name: string): Edge | null {
   const stage = stageOf(name);
   if (stage) return { kind: 2, end: stage.end, stem: plain(stage.label), label: stage.label };
   const parts = camelApart(name.trim()).split(/([\s_\-.]+)/);
   const words = parts.filter((_, index) => index % 2 === 0);
-  const keep = words.map((word, index) => { const text = plain(word); return text !== "" && !DATE_WORD.test(text) && !(index === 0 && words.length > 1 && /^(sys|u)$/.test(text)); });
+  // Round LM-C334: "Data Collection Started" is no Italian date: what is done to data stays in the step's name.
+  const ofData = words.length > 2 && plain(words[0]) === "data" && DONE_TO_DATA.test(plain(words[1]));
+  const keep = words.map((word, index) => { const text = plain(word); return text !== "" && (!DATE_WORD.test(text) || ofData && index === 0) && !(index === 0 && words.length > 1 && /^(sys|u)$/.test(text)); });
   const left = words.flatMap((_, index) => keep[index] ? [index] : []);
   // The word is the first or the last of the name: "Picking Start", "Start Date Picking", "Beginn Drehen".
   for (const at of [left[left.length - 1], left[0]]) {

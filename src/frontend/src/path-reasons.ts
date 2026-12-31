@@ -18,6 +18,7 @@ import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, numberOrClock, restatesSpan, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
 import { caseSteps, HOLD_COLUMN, type StartSource, type StepInstance } from "./step-durations";
+import { saysStepLength } from "./step-lengths";
 import type { Trace, TraceEvent } from "./types";
 import { numberList, numbersOf, placeList, Runs } from "./number-list";
 import type { SheetTable } from "./sheet-export";
@@ -292,6 +293,8 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       || holds && restatesSpan(size, textAt, (position) => seconds[position] - 3600 * (Number(cellAt(traces[caseOf[position]].events[at[position]], HOLD_COLUMN)) || 0), 1, true);
     for (const key of persons && !eventKeys.includes("org:resource") ? ["org:resource", ...eventKeys] : eventKeys) {
       if (holds && key === HOLD_COLUMN) continue;
+      // Round LM-C334: steps of seconds whose start and end are written to the second are further than that from their "durationMs".
+      if (work && saysStepLength(traces, key)) continue;
       const coded = persons && key === "org:resource" ? null : codedColumn(traces, key);
       if (!coded) {
         if (key !== "org:resource" && saysTime((position) => cellAt(traces[caseOf[position]].events[at[position]], key), isPrice(key))) continue;

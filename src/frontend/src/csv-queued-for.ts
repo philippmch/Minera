@@ -19,7 +19,7 @@ import type { OrderColumns } from "./csv-newest-first";
 import { keepStepsTogether } from "./csv-step-marks";
 import { DATE_WORD, nameWords, PREFIX_WORD } from "./csv-step-pairs";
 import { ascending } from "./sorted";
-import { dayFirstColumn, parseStartTime } from "./step-durations";
+import { dayFirstColumn, parseStartTime, stepStartNamed, takenUpNamed } from "./step-durations";
 
 /** What came in ("Task Created", "Job submitted at"), and that it did. */
 const THING = /^(?:task|job|item|work|ticket|case|entry|record|row|wo|workorder|auftrag|aufgabe|vorgang|tarea|trabajo|tache|taak|opdracht)$/;
@@ -50,7 +50,8 @@ interface FirstRow { row: number; begun: number; came: number; rows: number }
 function columnsOf(names: readonly string[], rows: readonly (readonly string[])[], start: number, taken: readonly number[]): { at: number; dayFirst: boolean }[] {
   const begins = rows.map((row) => (row[start] ?? "").trim()), startDayFirst = dayFirstColumn(begins);
   return names.flatMap((name, at) => {
-    if (taken.includes(at) || !cameInNamed(name)) return [];
+    // Round LM-C334: beside when a task was taken up, when it "started" is when it came.
+    if (taken.includes(at) || !cameInNamed(name) && !(takenUpNamed(names[start]) && /start/i.test(name) && stepStartNamed(name) && !plannedColumnName(name))) return [];
     const cells = rows.map((row) => (row[at] ?? "").trim()), dayFirst = dayFirstColumn(cells);
     let known = 0, before = 0;
     cells.forEach((cell, row) => { const came = cell ? parseStartTime(cell, dayFirst) : NaN, begun = parseStartTime(begins[row], startDayFirst); if (!Number.isFinite(came) || !Number.isFinite(begun)) return; known++; if (came <= begun) before++; });
@@ -63,17 +64,19 @@ export async function fileWithWaitsAhead(file: File, delimiter: string, columns:
   if (file.size > LARGEST) return null;
   const names = csvHeaderNames(csvRecords(await file.slice(0, 1 << 16).text(), false, 1)[0] ?? "", delimiter), [id, step, time, start] = [columns.id, columns.step, columns.time, columns.start].map((name) => names.indexOf(name));
   if (Math.min(id, step, time, start) < 0) return null;
-  const startDayFirst = dayFirstColumn(sample.map((row) => row[start] ?? "")), startOf = eachOnce((text) => parseStartTime(text, startDayFirst));
+  const readerOf = (column: number) => { const dayFirst = dayFirstColumn(sample.map((row) => row[column] ?? "")); return eachOnce((text) => parseStartTime(text, dayFirst)); }, startOf = readerOf(start), endOf = readerOf(time);
   for (const { at, dayFirst } of columnsOf(names, sample, start, [id, step, time, start])) {
-    const asked = [...new Set([id, step, start, at])].sort((a, b) => a - b), places = [id, step, start, at].map((place) => asked.indexOf(place)), cases = new Map<string, FirstRow>(), steps = new Set<string>(), cameOf = eachOnce((text) => parseStartTime(text, dayFirst));
+    const asked = [...new Set([id, step, start, at, time])].sort((a, b) => a - b), places = [id, step, start, at, time].map((place) => asked.indexOf(place)), cases = new Map<string, FirstRow>(), steps = new Set<string>(), cameOf = eachOnce((text) => parseStartTime(text, dayFirst));
     let place = 0, known = 0, ordered = 0, down = 0, up = 0, last = NaN;
     await forEachPieceOf(file, (text) => {
       const rows = new CellRows(text, delimiter, asked);
       rows.next();
       while (rows.next()) {
-        const [own, name, begin, enter] = places.map((cell) => (rows.cell(cell) ?? "").trim()), row = place++, begun = startOf(begin), came = enter ? cameOf(enter) : NaN;
+        const [own, name, begin, enter, done] = places.map((cell) => (rows.cell(cell) ?? "").trim()), row = place++, begun = startOf(begin), came = enter ? cameOf(enter) : NaN;
         if (name) steps.add(name.toLocaleLowerCase("en"));
-        if (!own || !Number.isFinite(begun)) continue;
+        if (!own) continue;
+        // Round LM-C334: what a system did by itself has no start ("Process started"). Where that comes first, the wait is counted from there.
+        if (!Number.isFinite(begun)) { const at = endOf(done), first = cases.get(own); if (!Number.isFinite(at)) continue; if (!first) cases.set(own, { row, begun: at, came: NaN, rows: 0 }); else if (at <= first.begun) { first.row = row; first.begun = at; first.came = NaN; } continue; }
         if (Number.isFinite(came)) { known++; if (came <= begun) ordered++; }
         if (begun < last) down++; else if (begun > last) up++;
         last = begun;
