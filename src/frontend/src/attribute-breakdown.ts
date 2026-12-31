@@ -1135,6 +1135,24 @@ function saysWhatWas(traces: readonly Trace[], key: string): boolean {
   for (const own of left.values()) same += Math.max(...own.values());
   return read >= RESTATE_CASES && values.size > 1 && same >= RESTATE * read;
 }
+/**
+ * Round LM-C323: whether a column's values are the steps' own codes: "10% of the cases do not go the usual way: 100% of those with Current Loan Delinquency
+ * Status “09”" of a log whose step is that status in words ("270 days behind").
+ */
+export function codesSteps(traces: readonly Trace[], key: string): boolean {
+  const every = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE)), of = new Map<string, Map<number, number>>();
+  let read = 0;
+  for (let index = 0; index < traces.length; index += every) for (const event of traces[index].events) {
+    const value = cellAt(event, key)?.trim();
+    if (!value) continue;
+    let steps = of.get(value);
+    if (!steps) of.set(value, steps = new Map());
+    if (steps.size && !steps.has(event.activity)) return false;
+    steps.set(event.activity, (steps.get(event.activity) ?? 0) + 1);
+    read++;
+  }
+  return read >= RESTATE_CASES && of.size > 1 && new Set([...of.values()].flatMap((steps) => [...steps.keys()])).size === of.size;
+}
 /** Whether nearly all events have the value their step before mostly comes with, another for each step. */
 function oneEach(before: ReadonlyMap<string, ReadonlyMap<number, number>>, read: number): boolean {
   const taken = new Set<number>();

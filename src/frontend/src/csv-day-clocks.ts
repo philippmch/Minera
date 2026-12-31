@@ -10,7 +10,8 @@ import { personNamed } from "./csv-column-guess";
 import { spanName } from "./csv-durations";
 
 const TIME_NAME = /time|tim$|zeit|clock|hora|heure|tijd|(?:^|[^a-z])(?:tm|start|begin|end|ende|arrival|departure|arr|dep|in|out|on|off|von|bis|from|to)(?:[^a-z]|$)/i;
-const SPAN_NAME = /delay|elapsed|durat|dauer|spent|worked|minutes|mins?(?:[^a-z]|$)|hours|total|sum|air[ _]?time|taxi|wait|lead|cycle|setup|handl/i;
+// Round LM-C323: a loan's "Remaining Months to Legal Maturity" (359) was read as one minute to four.
+const SPAN_NAME = /remain|(?:^|[^a-z])(?:days|weeks|months|years|tage|wochen|monate|jahre)(?:[^a-z]|$)|delay|elapsed|durat|dauer|spent|worked|minutes|mins?(?:[^a-z]|$)|hours|total|sum|air[ _]?time|taxi|wait|lead|cycle|setup|handl/i;
 /** Whom or what something was given to, or came from. */
 const HANDED_TO = /\p{L}{3}(?:ed|sold|sent|ship|bill|given|reports?)[ _-]?(?:to|from)(?:[^a-z]|$)|^(?:sold|sent|ship|bill|reports?)[ _-]?(?:to|from)(?:[^a-z]|$)/iu;
 /** Where a number with a point is a time of day: when somebody clocked in, when work began. */

@@ -4,6 +4,7 @@
 // on Timing and Compare, per month and group, also for the cases a filter
 // leaves out and for a log opened earlier.
 
+import { agreedName, onQuarters, ON_QUARTERS, SELDOM_ON_QUARTERS } from "./agreed-times";
 import { dateWall, dayFirstDates, deadlineName, expiryName, readsAsDate, startDateName, stepsNamedLike } from "./attribute-breakdown";
 import { clockWall, parseInstant, wallToInstant, type LogClock } from "./log-clock";
 import { readColumns } from "./event-codes";
@@ -25,6 +26,8 @@ export interface CaseDate {
   begins: boolean;
   /** Round LM-C71: its dates are days, without a time of day. */
   days: boolean;
+  /** Round LM-C323: a time agreed beforehand, which its name does not say ("Appointment"): on the quarter of an hour, as nobody comes (agreed-times.ts). */
+  agreed?: true;
   /** Round LM-C317: each row of a case has its own, as each approval has its due date: how far it lies ahead says how many rows the case has. */
   each?: true;
 }
@@ -118,7 +121,8 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
     if (lasts && !named && !begins && known >= FEWEST_ENDED && (yield* itsLastStep(at, firsts, lasts, days, clock)) >= ITS_END * known) continue;
     const expires = lasts !== undefined && !named && !begins && expiryName(key) && (yield* runsOutOnCases(at, firsts, lasts));
     // A birth date or the day a contract began is nothing cases are to be done by.
-    if (known && (begins || 2 * before <= known)) found.set(id, { label: key, at, named: named || expires, begins, days, ...(several >= SEVERAL && moved >= EACH_ITS_OWN * several ? { each: true as const } : {}) });
+    const agreed = !begins && !named && !days && agreedName(key) && onQuarters(at) >= ON_QUARTERS && !(onQuarters(Array.from(firsts)) >= SELDOM_ON_QUARTERS);
+    if (known && (begins || agreed || 2 * before <= known)) found.set(id, { label: key, at, named: named || expires, begins, days, ...(agreed ? { agreed: true as const } : {}), ...(several >= SEVERAL && moved >= EACH_ITS_OWN * several ? { each: true as const } : {}) });
   }
   return new Map([...found].sort(([, a], [, b]) => Number(b.named) - Number(a.named)));
 }

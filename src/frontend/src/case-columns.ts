@@ -7,7 +7,7 @@ import { namesMonths } from "./period-values";
 import { judgedByTime } from "./time-columns";
 import { onlyOffsets } from "./zoned-times";
 import { amountKind } from "./case-amounts";
-import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
+import { codesSteps, restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
 import { saysStepLength } from "./step-lengths";
 import { holdsCodes, holdsWords, namesVariants } from "./column-doubles";
 import { namesCases } from "./restarted-numbers";
@@ -49,7 +49,7 @@ export const CHANGING = 0.1;
 /** Round LM-C296: the part of the cases from which on a column of the events is no one value a case. */
 const ONE_VALUE = 0.01;
 
-const OUTCOME = /(^|[^a-z])(outcomes?|results?|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|disconnect(ion)?|cancell?(ation)?|closure|churn|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
+const OUTCOME = /(^|[^a-z])(outcomes?|results?|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|sub[ _-]?stat(?:e|us)|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|disconnect(ion)?|cancell?(ation)?|closure|churn|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
 /**
  * Round LM-C291: what was decided or how it stands, as other languages say it: "Resolución", "Décision", "Besluit", "Situação". As a kind of case it made
  * "Since August cases with Resolución “Concedida” make up 71% of all, 83% before" of applications that were only not decided yet.
@@ -259,7 +259,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     if (namesVariants(traces, level, column.label)) column.tells = false;
     // Round LM-C301: "Is Closed Won" says again who came to "Closed won".
     else if (yield* repeatsStepsSlices(traces, column.label, column.values.length, (index) => column.of[index] === NO_VALUE ? null : column.values[column.of[index]])) column.tells = false;
-    else if (holdsCodes(column.label, column.values)) column.tells = ![...columns].some(([other, words]) => other.startsWith(`${level}:`) && words.tells && holdsWords(words.values) && sameCases(column, words));
+    else if (holdsCodes(column.label, column.values)) column.tells = !(level === "event" && codesSteps(traces, column.label)) && ![...columns].some(([other, words]) => other.startsWith(`${level}:`) && words.tells && holdsWords(words.values) && sameCases(column, words));
   }
   return columns;
 }

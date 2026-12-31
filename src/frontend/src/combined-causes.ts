@@ -172,7 +172,20 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   // Round LM-C201: two pairs of plan and price told of an onboarding call that is for 20 seats or more, without exception: a step with a limit of its own has nothing left to explain.
   const ruled = new Set(breakdowns.flatMap(({ limits }) => limits?.filter(({ since }) => since === undefined).map(({ step }) => step) ?? []));
   const byRule = ({ causes, comes }: CombinedCause) => comes !== undefined && causes.length > 1 && !comes.again && !comes.after && [comes.step, comes.twin].some((step) => step !== undefined && ruled.has(step)) && comes.held * comes.others > comes.othersHeld * comes.cases;
-  return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byOneNumber(pair, kinds, read, table) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)), ...again];
+  return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byOneNumber(pair, kinds, read, table) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)).filter((pair, place, kept) => !kept.slice(0, place).some((other) => sameHours(pair, other))), ...again];
+}
+
+/** So much of two windows of hours in both of them, and they are about the same. */
+const SAME_HOURS = 0.5;
+/**
+ * Round LM-C323: whether two pairs tell of the same hours, once by when the cases start and once by a step: "36% of the cases with Provider “IDQuick” and “Video
+ * ident done” between 18:00 and 4:00 go through “Ident failed”" and "35% of the cases with Provider “IDQuick” that start between 17:00 and 3:00".
+ */
+export function sameHours(a: Pick<CombinedCause, "causes" | "comes" | "waits">, b: Pick<CombinedCause, "causes" | "comes" | "waits">): boolean {
+  const of = ({ causes }: Pick<CombinedCause, "causes">) => causes.find((cause) => cause.kind === "when" && cause.window.unit === "hour"), [one, other] = [of(a), of(b)];
+  if (one?.kind !== "when" || other?.kind !== "when" || (one.step === null) === (other.step === null) || overlap(one.window, other.window) < SAME_HOURS) return false;
+  const rest = ({ causes }: Pick<CombinedCause, "causes">, own: Cause) => JSON.stringify(causes.filter((cause) => cause !== own));
+  return rest(a, one) === rest(b, other) && (a.comes ? a.comes.step === b.comes?.step && a.comes.again === b.comes.again : a.waits?.from === b.waits?.from && a.waits?.to === b.waits?.to && !b.comes);
 }
 
 /**
@@ -718,7 +731,10 @@ function* changingSlices(traces: readonly Trace[], breakdowns: readonly Attribut
 function* momentFacetSlices(table: LogCases["table"], { size, steps, over }: Read, clock: LogClock): Slices<Facet[]> {
   const units = weekUnits(table, clock), { offsets, ends, starts } = table, finished = idsOf((index) => over[index] === 1, size), facets: Facet[] = [];
   if (!units.length || !steps.length) return [];
-  const moments = momentSteps(table, finished, 4 * FEWEST, MOST_STEPS), moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
+  // Round LM-C323: and when the cases start, by the hour, as the weekday they start on is a column of its own: "31% of the cases with Unit “5 North” go through “Escalated”"
+  // and "25% of the cases that start between 22:00 and 6:00" were both 81% of that unit's at night.
+  const laterOn = momentSteps(table, finished, 4 * FEWEST, table.names.length), starting = momentSteps(table, finished, 4 * FEWEST, table.names.length, true).find((step) => !laterOn.includes(step));
+  const moments = [...laterOn.slice(0, MOST_STEPS), ...(starting === undefined ? [] : [starting])], moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
   const asked = units.map((unit) => ({ places: unit === "hour" ? 24 : 7, placeOf: (at: number) => { const time = moment(at); return Number.isNaN(time) ? 0 : unit === "hour" ? hourOf(clock, time) : dayOf(clock, time); } }));
   const tallies = yield* momentTallySlices(table, finished, moments, steps, asked);
   for (const [which, unit] of units.entries()) {
@@ -739,13 +755,14 @@ function* momentFacetSlices(table: LogCases["table"], { size, steps, over }: Rea
     });
     // Of a very large log only times that differ at all: what is there of two things together shows in each by itself.
     const least = size > SEARCHED ? places + 5 * Math.sqrt(2 * places) : 0;
-    for (const { row, counts } of apart.filter(({ most }) => most >= least).sort((a, b) => b.most - a.most).slice(0, MOST_MOMENTS)) {
+    const farthest = apart.filter(({ row, most }) => most >= least && (moments[row] !== starting || unit === "hour")).sort((a, b) => b.most - a.most);
+    for (const { row, counts } of [...farthest.filter(({ row }) => moments[row] !== starting).slice(0, MOST_MOMENTS), ...farthest.filter(({ row }) => moments[row] === starting)]) {
       yield;
       const of = new Int16Array(size).fill(-1), at = new Int32Array(size).fill(-1), step = moments[row];
       for (let index = 0; index < size; index++) for (let place = offsets[index]; place < offsets[index + 1]; place++) if (table.steps[place] === step) { at[index] = place; of[index] = placeOf(place); break; }
       const all = counts.reduce((sum, count) => sum + count, 0), picks = Array.from({ length: places }, (_, from) => from).flatMap((from) => (unit === "hour" ? HOURS_LONG : [1, 2]).flatMap((length) => {
         const to = (from + length - 1) % places, own = Array.from({ length }, (_, place) => counts[(from + place) % places]).reduce((sum, count) => sum + count, 0);
-        return own < FEWEST || all - own < FEWEST || !counts[from] || !counts[to] ? [] : [{ from, to, cause: { kind: "when", step, window: { unit, from, length } } as Cause }];
+        return own < FEWEST || all - own < FEWEST || !counts[from] || !counts[to] ? [] : [{ from, to, cause: { kind: "when", step: step === starting ? null : step, window: { unit, from, length } } as Cause }];
       }));
       if (picks.length) facets.push({ of, bins: places, at, step, picks, moment: unit });
     }
@@ -1536,6 +1553,8 @@ function runsOf({ causes }: Pick<CombinedCause, "causes">, names: readonly strin
   const own = [...causes].sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
   // "with “Deployed” on a Friday between 15:00 and 19:00".
   if (own[0].kind === "when" && own[1]?.kind === "when") { const [day, hour] = own[0].window.unit === "day" ? [own[0], own[1]] : [own[1], own[0]]; return [...whenRuns(day, names, false), " ", { b: windowWords(hour.window) }]; }
+  // Round LM-C323: "that start on a Monday between 8:00 and 10:00".
+  if (own[0].kind === "when" && own[0].step === null && own[0].window.unit === "hour" && own[1]?.kind === "day") return [...causeRuns(own[1], names, false), " ", { b: windowWords(own[0].window) }];
   // Round LM-C180: "where Dev does “Prepare” between 22:00 and 6:00".
   if (own[0].kind === "when" && own[1]?.kind === "who" && own[0].step === own[1].step) return ["where ", { b: own[1].name }, ` does “${names[own[1].step]}” `, { b: windowWords(own[0].window) }];
   return own.flatMap((cause, at) => [...(at ? [" "] : []), ...causeRuns(cause, names, at > 0 && (own[at - 1].kind === "value" || own[at - 1].kind === "gap"), itself)]);

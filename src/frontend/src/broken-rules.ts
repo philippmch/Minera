@@ -113,8 +113,18 @@ export function brokenApart(a: TargetCount, b: TargetCount, looked = 1): boolean
 
 export interface OftenBroken { label: string; value: string; broken: number; of: number; others: { broken: number; of: number }; }
 
-/** The value of a column, or the person at the step, whose cases break the rule most often; null where none does beyond chance. */
-export function brokenMostOften({ rule, met, broken }: RuleResult, traces: readonly Trace[], table: FlatCases): OftenBroken | null {
+/**
+ * Round LM-C323: "6.1% of the cases do not go the usual way: 100% of those with Status “No Show”, none of the others" said of a log with the
+ * step "No Show" that whoever does not show up does not. Whether a value only names a step of the log, or what one came to ("Closed: duplicate").
+ */
+export function namingStep(names: readonly string[]): (value: string) => boolean {
+  const steps = new Set(names.flatMap((name) => { const own = plainWords(name), at = own.indexOf(": "); return at < 0 ? [own] : [own, own.slice(at + 2)]; }));
+  return (value) => steps.has(plainWords(value));
+}
+const plainWords = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, " ");
+
+/** The value of a column, or the person at the step, whose cases break the rule most often; null where none does beyond chance. `skip`: values that say nothing of it. */
+export function brokenMostOften({ rule, met, broken }: RuleResult, traces: readonly Trace[], table: FlatCases, skip?: (value: string) => boolean): OftenBroken | null {
   if (broken.length < FEWEST) return null;
   const found: { often: OftenBroken; chance: number }[] = [];
   let looked = 0;
@@ -129,7 +139,7 @@ export function brokenMostOften({ rule, met, broken }: RuleResult, traces: reado
       if (met[index] === MISSED) { own[value]++; missed++; }
     }
     values.forEach((value, place) => {
-      if (saysNothing(value) || !all[place] || all[place] === held) return;
+      if (saysNothing(value) || skip?.(value) || !all[place] || all[place] === held) return;
       looked++;
       const others = { broken: missed - own[place], of: held - all[place] };
       if (own[place] < FEWEST || own[place] / all[place] < TIMES * others.broken / others.of) return;

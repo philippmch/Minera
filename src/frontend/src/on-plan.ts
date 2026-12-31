@@ -15,6 +15,7 @@
 // back in May. "Loan end" is no word for a deadline to the target that is offered, and a day was left out here, as of nine o'clock on it nobody
 // can say whether that was late. The day after it is.
 
+import { arrivesWith } from "./agreed-times";
 import type { CaseDate } from "./case-dates";
 import { nearestDay, type ClockPlan } from "./clock-plans";
 import { compareMedians, saysNothing, stepsNamedLike, stepsNamedSo } from "./attribute-breakdown";
@@ -210,7 +211,7 @@ const AT_CLOCK = HOUR, MOST_LATE = 0.75, STEPS_TRIED = 3;
  * Round LM-C290: the steps that come around a time of day the cases were agreed for ("Appointment 09:15", "Shift start 22:00"), the nearest first. Patients
  * arrive before their appointment, all of them, and it is when they are called in that is late.
  */
-function* stepsAround(table: FlatCases, { at }: ClockPlan): Slices<{ step: number; begun: boolean; apart: number }[]> {
+function* stepsAround(table: FlatCases, at: ArrayLike<number>, planned: (agreed: number, time: number) => number = nearestDay): Slices<{ step: number; begun: boolean; apart: number }[]> {
   const { names, offsets, steps, ends, starts } = table, size = table.ids.length, stride = Math.max(1, size / SAMPLED), apart = Array.from({ length: 2 * names.length }, (): number[] => []);
   let timed = 0;
   for (let place = 0; place < size; place += stride) {
@@ -220,11 +221,13 @@ function* stepsAround(table: FlatCases, { at }: ClockPlan): Slices<{ step: numbe
     for (let event = offsets[index]; event < offsets[index + 1]; event++) {
       if (seen.has(steps[event])) continue;
       seen.add(steps[event]);
-      for (const [begun, time] of [ends[event], starts ? starts[event] : NaN].entries()) if (!Number.isNaN(time)) apart[2 * steps[event] + begun].push(Math.abs(time - nearestDay(at[index], time)) / 1000);
+      for (const [begun, time] of [ends[event], starts ? starts[event] : NaN].entries()) if (!Number.isNaN(time)) apart[2 * steps[event] + begun].push(Math.abs(time - planned(at[index], time)) / 1000);
     }
   }
   yield;
-  return apart.flatMap((own, place) => own.length && own.length >= COME_TO_IT * timed ? [{ step: place >> 1, begun: place % 2 === 1, apart: middle(own) }] : []).filter((near) => near.apart <= AT_CLOCK).sort((a, b) => a.apart - b.apart).slice(0, STEPS_TRIED);
+  return apart.flatMap((own, place) => own.length && own.length >= COME_TO_IT * timed ? [{ step: place >> 1, begun: place % 2 === 1, apart: middle(own) }] : []).filter((near) => near.apart <= AT_CLOCK)
+    // Round LM-C323: whoever has an appointment is late by when they arrive, though the next step may lie nearer to it.
+    .sort((a, b) => Number(arrivesWith(names[b.step])) - Number(arrivesWith(names[a.step])) || a.apart - b.apart).slice(0, STEPS_TRIED);
 }
 
 /** Round LM-C314: "Exchange (target)" is held to "Exchange" or to nothing; "Planned end of loan" not to "On loan". */
@@ -233,6 +236,16 @@ const ITS_END = /(?:^|[^a-z])(?:end|ende|until|bis|back|fin|fine)(?:[^a-z]|$)/i;
 function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly ClockPlan[]): Slices<OnPlan[]> {
   const found: OnPlan[] = [];
   for (const date of table.dates?.values() ?? []) {
+    if (date.agreed) {
+      for (const near of yield* stepsAround(table, date.at, (agreed) => agreed)) {
+        if (found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
+        const held = yield* heldTo(table, date.label, (index) => date.at[index], near, 15 * MINUTE, false, when);
+        if (!held || held.late.length > MOST_LATE * held.cases) continue;
+        found.push(held);
+        break;
+      }
+      continue;
+    }
     // Of a day alone nobody can say whether nine o'clock was late: the day after it is.
     const { days } = date, planned = plannedColumnName(date.label);
     if (!planned && !(days && (date.named || OVER_NAMED.test(plainName(date.label))))) continue;
@@ -241,7 +254,7 @@ function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly
     const held = yield* heldTo(table, date.label, (index) => date.at[index], near, leeway, days, when);
     if (held) found.push(held);
   }
-  for (const plan of clocks) for (const near of yield* stepsAround(table, plan)) {
+  for (const plan of clocks) for (const near of yield* stepsAround(table, plan.at)) {
     if (found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
     const held = yield* heldTo(table, plan.label, (index, time) => nearestDay(plan.at[index], time), near, 15 * MINUTE, false, when);
     if (!held || held.late.length > MOST_LATE * held.cases) continue;

@@ -4,7 +4,7 @@
 // copy it. The section holds the same check, with the way most cases go drawn above it. Where a model of one's own was checked on
 // Conformance it is that one. The check asks the server for the best match of every path (1 to 4 s), so it is made once it is wanted.
 import type { ImportedModelCheck } from "./api";
-import { brokenMostOften, brokenOverTimeSlices, brokenSentences, smallShare } from "./broken-rules";
+import { brokenMostOften, brokenOverTimeSlices, brokenSentences, namingStep, smallShare } from "./broken-rules";
 import { changePicture, drawnPicture, flowPicture, type ReportPicture } from "./report-pictures";
 import { keepCheck, keptCheck, MAIN_PATHS } from "./kept-checks";
 import type { LogClock } from "./log-clock";
@@ -89,7 +89,7 @@ export function* usualWaySlices({ check: whole, model, paths, share, drawn }: Us
     blocks.push({ kind: "text", small: true, text: [`${head}. ${lines.join(" ")}${aside.length ? ` ${aside.map((name) => `“${name}”`).join(", ")} ${aside.length === 1 ? "is" : "are"} only in the log and not counted as a difference.` : ""}`.trim()] });
   }
   if (settled && cases && others) {
-    const rule = asRule(settled.found), often = brokenMostOften(rule, traces, cases.table);
+    const rule = asRule(settled.found), often = brokenMostOften(rule, traces, cases.table, namingStep(cases.table.names));
     yield;
     const over = yield* brokenOverTimeSlices(rule, cases.table, clock);
     for (const text of brokenSentences(rule, often, over)) blocks.push({ kind: "text", text });

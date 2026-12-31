@@ -370,6 +370,9 @@ IMPLEMENTATION Implementation reported
 IMPLEMENTATIONUPDATE Implementation updated
 CONTRACTTERMINATION Contract ended`);
 
+/** Round LM-C323: how many payments a loan is behind, as Fannie Mae's and Freddie Mac's files of loans write it each month ("00", "01", or "0", "1"). */
+const BEHIND: ReadonlyMap<string, string> = new Map([...Array.from({ length: 100 }, (_, months): [string, string][] => { const words = months ? `${months * 30} days behind` : "Paid up to date"; return [[String(months), words], [String(months).padStart(2, "0"), words]]; }).flat(), ["XX", "Not known"], ["RA", "Taken over by the lender"]]);
+
 /** The names SAP gives the column of movement types, in its tables and above its lists (MB51, MB52). */
 export const MOVEMENT_TYPE = /^bwart$|^mvt$|^bwa$|^mvmt[ ._-]?type$|movement[ _-]?type|bewegungsart/i;
 
@@ -386,6 +389,7 @@ const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap
   { what: "SAP patient movements", column: /^bewty$/i, words: PATIENT_MOVEMENTS },
   { what: "activity types of Marketo", column: /^activity ?type ?id$/i, words: MARKETO, with: ["12"] },
   { what: "Sage's types of transactions", column: /^(?:tran(?:saction)?[ ._-]?)?(?:type|tp)$/i, words: SAGE_TYPES, with: ["SI", "PI"] },
+  { what: "the months a loan is behind", column: /^(?:current[ _-]?)?(?:loan[ _-]?)?delinquency[ _-]?(?:status|sts)$/i, words: BEHIND },
 ];
 
 export interface CodedSteps {

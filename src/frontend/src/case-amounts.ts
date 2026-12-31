@@ -100,7 +100,9 @@ const MONEY = /^(?:money|mrr|acv|tcv|gmv|amounts?|amt|costs?|prices?|revenues?|s
 /** "Value" may be a sensor's: only beside a word that says of what ("Order value", "Net value"). */
 const VALUE = /^(?:value|wert)$/u, VALUE_OF = /^(?:net|gross|order|invoice|contract|purchase|deal|claim|case|item|total|po|document|transaction|asset|goods|estimated|expected|opportunity|project|insured|loan|policy|repair|quote|offer|shipment|customer|netto|brutto|eur|usd|gbp|chf)$/u;
 /** Round LM-C282: weights, and the words for the load alone and for the load with what it came on. */
-const WEIGHED = /(?:^|[^a-z])(?:kg|t|to|tonnes?|tons?|lbs?|weight|gewicht|poids|peso)(?:[^a-z]|$)|gewicht/i, NET = /(?:^|[^a-z])(?:net|nett|netto|neto|neta)(?:[^a-z]|$)|nettogewicht/i, GROSS = /(?:^|[^a-z])(?:gross|brutto|bruto|brut|bruta)(?:[^a-z]|$)|bruttogewicht/i;
+const WEIGHED = /(?:^|[^a-z])(?:kg|t|to|tonnes?|tons?|lbs?|weight|gewicht|poids|peso)(?:[^a-z]|$)|gewicht/i, NET = /(?:^|[^a-z])(?:net|nett|netto|neto|neta)(?:[^a-z]|$)|nettogewicht/i, GROSS = /(?:^|[^a-z])(?:gross|brutto|bruto|brut|bruta)(?:[^a-z]|$)|bruttogewicht/i,
+  /** Round LM-C323: the empty lorry's, of which "15,668,918 kg in all" says nothing. */
+  TARE = /(?:^|[^a-z])(?:tare|tara|empty|unladen|leer)(?:[^a-z]|$)|leergewicht/i;
 /** Round LM-C95: "Brutto", "Net" as a column of its own (PayPal, payroll); beside another word ("Gross weight") that one tells. */
 const ALONE = /^(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|huf|brl|jpy|inr|cny|aud|cad|gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
 /** Round LM-C111: what somebody earns a year is no amount of a case: 3,600 applicants' salaries add up to nothing. What is paid out ("Net salary", "Salary paid") is. */
@@ -475,7 +477,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   const asked = [...others].filter(([, { level, key, filled, numbers, values }]) => numbers >= 0.95 * filled && values.size > 1 && (level === "case" || !others.has(`case:${key}`)))
     .slice(0, MOST_OTHERS).map(([id, { level, key, sums, varies }]): OtherNumbers => ({ id, label: labelOf(key), sums, bySteps: level === "event" && varies }));
   // Round LM-C282: and of two weights the load without the lorry it came on: "Brutto: 56,206,320 kg in all" was mostly lorries.
-  const loaded = (label: string) => WEIGHED.test(label) ? Number(NET.test(label)) - Number(GROSS.test(label)) : 0;
+  const loaded = (label: string) => WEIGHED.test(label) ? Number(NET.test(label)) - Number(GROSS.test(label)) - 2 * Number(TARE.test(label)) : 0;
   // Of the amounts, the one that most cases carry: the invoice before the reminder fee.
   const carried = ({ last }: AmountColumn) => last.reduce((sum, value) => sum + (Number.isNaN(value) ? 0 : 1), 0);
   return { columns: [...found.map((item) => ({ ...item, cases: carried(item.column) })).sort((a, b) => b.kind - a.kind || b.cases - a.cases || loaded(b.column.label) - loaded(a.column.label)), ...differences(found)].map(({ column }) => column), currencies: [...currencies].sort(), ...(asked.length ? { others: asked } : {}) };

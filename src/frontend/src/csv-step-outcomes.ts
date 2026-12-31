@@ -26,6 +26,8 @@ export function stepOutcomes(names: readonly string[], rows: readonly (readonly 
     if (!date.step || date.notes || date.day || date.status !== undefined) continue;
     const step = stem(date.name), own = names.indexOf(date.name);
     if (!step) continue;
+    const over = CLOSED.test(step) ? closedAs(names, rows, own, dated) : undefined;
+    if (over) { date.outcome = over; continue; }
     const found = says.find(({ words }) => words === step || words.startsWith(`${step} `) && SAYS_IT.test(words.slice(step.length + 1)) || step.startsWith(`${words} `) && SAYS_IT.test(words) && step.slice(words.length + 1) === "made");
     if (!found) { const status = DECIDED.test(step) ? statusSaysIt(names, rows, own, dated) : undefined; if (status) date.outcome = status; continue; }
     const texts = new Set<string>();
@@ -41,6 +43,33 @@ export function stepOutcomes(names: readonly string[], rows: readonly (readonly 
     if (texts.size < 2 || texts.size > MOST || said < SAID * on || said < AGAIN * texts.size) continue;
     if ([...texts].every((text) => text.length <= LONGEST && /\p{L}{2}/u.test(text))) date.outcome = found.name;
   }
+}
+
+const CLOSED = /^(?:(?:case|ticket|report|issue|request|incident|claim) )?(?:closed|closure|resolved|closing|geschlossen|abgeschlossen|erledigt|cerrado|ferme|cloture|chiuso|gesloten|afgesloten)$/,
+  CLOSED_AS = /^(?:(?:case|ticket|report|issue|request|incident|claim) )?(?:sub ?state|sub ?status|resolution|disposition|(?:close|closed|closing|closure|resolution)(?: (?:code|reason|type|status))|resolved as|closed as|abschlussgrund|schliessgrund|losungsart)$/;
+/** The most cases that may be closed as one thing: where nearly all are "Done" the step says as much. */
+const NEARLY_ALL_AS = 0.8;
+/**
+ * Round LM-C323: a report is closed as "resolved", "duplicate" or "informative", which HackerOne keeps in a column called "substate", others in "Resolution" or
+ * "Close reason": every case ended with "closed_at", and that four in ten on one website are duplicates was said nowhere. Not where a case still open has one of these texts too.
+ */
+function closedAs(names: readonly string[], rows: readonly (readonly string[])[], own: number, dated: ReadonlySet<string>): string | undefined {
+  const isClosed = (row: readonly string[]) => Boolean((row[own] ?? "").trim());
+  return names.find((name, at) => {
+    if (dated.has(name) || !CLOSED_AS.test(nameWords(name).join(" "))) return false;
+    const counts = new Map<string, number>(), still = new Set<string>();
+    let closed = 0, said = 0;
+    for (const row of rows) {
+      const text = (row[at] ?? "").trim(), none = !text || STAND_IN.test(text);
+      if (!isClosed(row)) { if (!none) still.add(text); continue; }
+      closed++;
+      if (none) continue;
+      said++;
+      counts.set(text, (counts.get(text) ?? 0) + 1);
+    }
+    return counts.size > 1 && counts.size <= MOST && said >= SAID * closed && said >= AGAIN * counts.size && Math.max(...counts.values()) <= NEARLY_ALL_AS * said
+      && [...counts.keys()].every((text) => !still.has(text) && text.length <= LONGEST && /\p{L}{2}/u.test(text));
+  });
 }
 
 const DECIDED = /^(?:decision|decided|entscheidung|entschieden|besluit|beslissing|decidido|decisione)$/, STATUS = /^(?:(?:request|application|approval|leave|current) )?(?:status|state)$/;

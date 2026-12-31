@@ -301,9 +301,24 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
       const [others, own] = held.map((count, one) => count / cases[one]);
       if (Math.min(...cases) < FEWEST || Math.sign(own - others) !== kept[value].apart[end] || !wide(own, others) || !sharesApart(held[1], cases[1], held[0], cases[0], errors)) continue;
     }
+    if (yield* partOfTold(value, end)) continue;
     const also = kept[value].way ? [] : alike(value, end);
     told.push(also.length ? [value, end, also] : [value, end]); if (kept[value].way) toldWays++; else each[end]++;
     yield;
+  }
+  /**
+   * Round LM-C323: "41% with “api.shop.example” are closed as duplicates, 15% of the others" and "3% with the title “IDOR on api.shop.example” are closed
+   * as informative, 40% of the others": the reports of the title are some of the first, fewer of which are closed so, too.
+   */
+  function* partOfTold(value: number, end: number): Slices<boolean> {
+    const { by, side, way, apart } = kept[value];
+    if (way) return false;
+    for (const other of told.map(([at]) => kept[at]).filter((other) => !other.way && other.by !== by && other.apart[end] === apart[end])) {
+      let own = 0, within = 0;
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] >= 0 && side(index) === 1) { own++; if (other.side(index) === 1) within++; } });
+      if (within >= PART_OF * own) return true;
+    }
+    return false;
   }
   /**
    * Round LM-C173: the other values of the column that end so about as often, held against the values left: loans rated 5
@@ -412,6 +427,8 @@ export const slightInShort = (board: EndBoard): boolean[] => [false, ...board.to
   return further || more - less < SLIGHT && more < 2 * less;
 })];
 const SLIGHT = 0.1;
+/** Round LM-C323: so large a part of a value's cases with another value, too: they are some of these. */
+const PART_OF = 0.9;
 
 /** Round LM-C273: and which of much: that 47% of the warranty claims from 100,000 km on are refused, 7% of the others, was left to the report.
  * Round LM-C280: nor that 38% of the children from one district are withdrawn from a waiting list, 12% of the others. */

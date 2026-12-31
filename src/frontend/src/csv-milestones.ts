@@ -12,6 +12,7 @@
 // viewed, a planned or due date) stays a column of its own, so Cases by
 // attribute can still tell met from missed due dates.
 
+import { agreedName, onQuarters, ON_QUARTERS, SELDOM_ON_QUARTERS } from "./agreed-times";
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, plainTime, slashDatesDayFirst } from "./csv-activity-join";
 import { firstRows, measuresOnly, rowsAreRides, rowsWithDates, withRowNumbers } from "./csv-each-row";
@@ -530,6 +531,23 @@ function scheduledFirst(names: readonly string[], rows: readonly string[][], dat
   return more;
 }
 
+/** Round LM-C323: dates with a time beside the one that was agreed for, at least, and the part of the rows that must have one of them on the day. */
+const BESIDE_AGREED = 3, TURNED_UP = 0.95;
+/**
+ * Round LM-C323: "Appointment" beside "Gate In" and "Gate Out" is what was agreed (agreed-times.ts), and no step. Where many never came, the row has
+ * nothing but that date, and says by its status what became of it (`onlyPlanned`): there it stays one. Tells how many fewer steps there are.
+ */
+function agreedFor(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean): number {
+  const steps = dates.filter((date) => date.step && !date.notes && !date.days);
+  if (steps.length <= BESIDE_AGREED || !steps.some(({ name }) => agreedName(name))) return 0;
+  const times = new Map(steps.map((date) => [date, rows.map((row) => { const text = (row[names.indexOf(date.name)] ?? "").trim(); return text ? changeTime(text, dayFirst) : NaN; })]));
+  const round = new Map([...times].map(([date, own]) => [date, onQuarters(own)])), done = steps.filter((date) => round.get(date)! < SELDOM_ON_QUARTERS).map((date) => times.get(date)!);
+  if (done.length < BESIDE_AGREED) return 0;
+  const agreed = steps.filter((date) => agreedName(date.name) && round.get(date)! >= ON_QUARTERS && times.get(date)!.filter((time, row) => done.some((own) => Math.abs(own[row] - time) < DAY)).length >= TURNED_UP * date.filled);
+  for (const date of agreed) { date.step = false; date.why = "plan"; }
+  return agreed.filter((date) => date.filled >= rows.length * 0.2).length;
+}
+
 /** What a list of absences is called by, in a column's name or its values, when one is asked for, and when somebody says yes or no. */
 const LEAVE = /(?<!\p{L})(?:(?:sick|annual|parental|maternity|unpaid|type of )?leave(?![ds])|absences?|time[ _-]?off|vacations?|holidays?|pto(?!\p{L})|(?:sonder|bildungs|eltern|rest)?urlaub|abwesenheit|fehlzeit|conges?(?!\p{L})|ausencia|vacaciones|permiso|ferie|assenza|verlof|afwezigheid)/u,
   ASKED = /(?<!\p{L})(?:request|appl(?:ied|ication)|submi(?:tted|ssion)|created|beantragt|antrag|eingereicht|gestellt|erstellt|demande|solicit|richiest|aangevraagd|aanvraag)/u,
@@ -636,6 +654,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common -= notYet(names, rows, dates, slashes);
   common -= askedFor(names, rows, dates, slashes);
   common -= leaveAskedFor(names, rows, dates, slashes);
+  common -= agreedFor(names, rows, dates, slashes);
   common += madeAhead(names, rows, dates, slashes);
   common += bookedOn(names, rows, dates, slashes);
   common += scheduledFirst(names, rows, dates, slashes);
@@ -991,6 +1010,9 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // own id beside its case's.
   const named = suggested.caseColumn;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
+  // Round LM-C323: a yard's gate log has a truck's plate on each of its visits, from the gate in to the gate out: they were read as events, with the gatekeeper as the step.
+  const visits = unique.length ? undefined : names.find((name) => namesVisits(names, rows, name, dates, dayFirst));
+  if (visits !== undefined) return { caseColumn: visits, dates, dayFirst, ...filler, ...calledOff(names, rows, dates, dayFirst), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
   // Round LM-C308: unless its rows only lie apart: a shop's order lines sorted by product hold an order's dates here and there, and always the same.
   // Round LM-C311: or that of the only id there is, on all its rows the same dates and more than one row: bride and groom of a marriage ("bookpageID"), whose
   // birthdays are no steps.
@@ -1062,6 +1084,29 @@ function codeColumn(names: readonly string[], rows: readonly string[][], dates: 
 
 /** Round LM-C321: what is under way again and again by the same number, where a report's or a booking's is given out once. */
 const COMES_BACK = /(^|[^a-z])(?:arcid|call ?sign|flight|flug|vuelo|vol|volo|vlucht|flyg|zug|train|tren|treno|trein|container|contenedor|conteneur|trailer|truck|lorry|lkw|vessel|ship|schiff|vehicle|fahrzeug|kennzeichen|aircraft|tail)(?:[ _-]?(?:id|no|nr|num|number|nummer|code|plate|reg))?\.?$/;
+/** Round LM-C323: rows of one number whose times lie after one another, of all that come after another one's; and the dates a visit has at least. */
+const ONE_BY_ONE = 0.95, VISIT_DATES = 3;
+/** Round LM-C323: whether a column holds the number of a truck, a ship or a container and each row is a visit of it, over before its next one begins, however often it comes. */
+function namesVisits(names: readonly string[], rows: readonly string[][], column: string, dates: readonly WithName[], dayFirst: boolean): boolean {
+  const at = names.indexOf(column), steps = dates.filter((date) => date.step && !date.notes && (date.filled ?? 0) >= rows.length * 0.5).map((date) => names.indexOf(date.name));
+  if (!COMES_BACK.test(plain(column)) || steps.length < VISIT_DATES) return false;
+  const visits = new Map<string, [number, number][]>();
+  let filled = 0, dated = 0;
+  for (const row of rows) {
+    const code = (row[at] ?? "").trim();
+    if (!code || !/\d/.test(code) || code.length > 30) continue;
+    filled++;
+    const times = steps.map((step) => fileTime(row[step], dayFirst)).filter((time) => !Number.isNaN(time));
+    if (times.length < 2) continue;
+    dated++;
+    const own = visits.get(code), visit: [number, number] = [Math.min(...times), Math.max(...times)];
+    if (own) own.push(visit); else visits.set(code, [visit]);
+  }
+  if (filled < rows.length * 0.95 || dated < filled * 0.9 || visits.size < 3) return false;
+  let next = 0, after = 0;
+  for (const own of visits.values()) { own.sort((a, b) => a[0] - b[0] || a[1] - b[1]); for (let place = 1; place < own.length; place++) { next++; if (own[place][0] >= own[place - 1][1] && own[place][0] > own[place - 1][0]) after++; } }
+  return next > 0 && after >= next * ONE_BY_ONE;
+}
 /** Round LM-C194: rows another name must stand on for the column to name what each row is of, where some come again. */
 const MOST_NAMES = 0.6;
 /**
@@ -1072,6 +1117,7 @@ const MOST_NAMES = 0.6;
 export function namesOwnRows(names: readonly string[], rows: readonly string[][], column: string | undefined, dates: readonly WithName[], dayFirst: boolean): boolean {
   const at = column === undefined ? -1 : names.indexOf(column), steps = dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name));
   const comesBack = at >= 0 && COMES_BACK.test(plain(names[at]));
+  if (comesBack && namesVisits(names, rows, column!, dates, dayFirst)) return true;
   if (at < 0 || steps.length < 2 || ID_NAME.test(plain(names[at])) && !titleNamed(names[at]) && !comesBack || dates.some((date) => date.notes && date.step)) return false;
   // Round LM-C219: a title says what a row is of with a number in it too ("Lease of office, Lumo 2026").
   // Round LM-C321: and a flight number is used again, or a container's on its next trip. That none came twice among the first rows does not say so of the

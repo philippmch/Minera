@@ -64,9 +64,15 @@ const PART_OF_STEP = /(^|[^a-z])(application|app|program|programm|anwendung|soft
 
 const ADDRESS_NAME = /(^|[^a-z])(ip|ip[ _-]?address|user[ _-]?agent)([^a-z]|$)/;
 
+/** So many values, nearly all of which say one thing, name no steps. */
+const MANY_VALUES = 8, NEARLY_ALL = 0.8;
+
 const cellOf = (row: readonly string[], at: number) => (row[at] ?? "").trim();
 
-/** Whether a column's values each stand for one step, as an event's number does: the rows of one value all say the same. */
+/**
+ * Whether a column's values each stand for one step, as an event's number does: the rows of one value all say the same.
+ * Round LM-C323: unless that is nearly the same for all of them: most loans are paid each month ("00"), and were taken for the names of steps, so that each day was a case.
+ */
 function namesStep(rows: readonly string[][], index: number, step: number): boolean {
   const seen = new Map<string, { rows: number; steps: Set<string> }>();
   for (const row of rows) {
@@ -77,7 +83,10 @@ function namesStep(rows: readonly string[][], index: number, step: number): bool
     held.rows++; held.steps.add(cellOf(row, step));
   }
   const several = [...seen.values()].filter((held) => held.rows >= 3);
-  return several.length >= 3 && several.filter((held) => held.steps.size > 1).length <= several.length * 0.1;
+  if (several.length < 3 || several.filter((held) => held.steps.size > 1).length > several.length * 0.1) return false;
+  const said = new Map<string, number>();
+  for (const { steps } of several) for (const step of steps) said.set(step, (said.get(step) ?? 0) + 1);
+  return several.length < MANY_VALUES || Math.max(...said.values()) < several.length * NEARLY_ALL;
 }
 
 /** Whether a column holds long numbers and nothing else. */
