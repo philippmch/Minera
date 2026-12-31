@@ -17,3 +17,6 @@ const GIVEN_UP = /^(?:fallen through|fell through|cancell?ed|called off|missed|a
 export const isGivenUp = (value: string): boolean => GIVEN_UP.test(value.trim());
 /** The same of a step: "Cancelled", "Order cancelled", "Cancel order". */
 export const stepGivenUp = (name: string): boolean => { const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").trim().split(/[\s_.-]+/u); return isGivenUp(name) || isGivenUp(words[words.length - 1]) || /^(?:cancel|withdraw|abort)$/i.test(words[0]); };
+/** Round LM-C341: that what was begun came to nothing, as an end is called: "Quote lost", "Expired", "Cancelled", "No response", "Closed". */
+const TO_NOTHING = /(^|[^\p{L}])(expired?|lapsed?|unanswered|no (?:response|reply|answer|show|decision)|closed|dropped|dormant|dead|write[ _-]?off|written off|abgelaufen|verfallen|geschlossen|keine (?:antwort|rückmeldung)|expirée?|périmée?|sans réponse|caducad[oa]|vencid[oa]|sin respuesta|cerrad[oa]|scadut[oa]|verlopen|vervallen|gesloten)([^\p{L}]|$)/iu;
+export const cameToNothing = (name: string): boolean => WENT_WRONG.test(name) || TO_NOTHING.test(name) || isRefusal(name) || stepGivenUp(name);

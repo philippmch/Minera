@@ -92,6 +92,8 @@ export interface MilestoneColumns {
   likely?: boolean;
   /** Round LM-C217: no column names a case, so each row is one (see csv-each-row.ts). */
   eachRow?: boolean;
+  /** Round LM-C341: the column that tells the rows of one case apart, each with a way of its own ("ANALYSIS" beside "SAMPLE_NUMBER"). */
+  beside?: string;
   /** Round LM-C279: the day each row lasts through, as rows begin and end on one ("Bis" of an absence): it counts as a whole (`lastDay`). */
   through?: { from: string; to: string };
   /** The date columns, in file order. */
@@ -306,7 +308,7 @@ function givenUp(names: readonly string[], rows: readonly string[][], dates: rea
   const at = steps.map(({ name }) => names.indexOf(name)), has = (row: readonly string[], column: number) => { const text = (row[column] ?? "").trim(); return text !== "" && !NO_VALUE.test(text); };
   for (const [column, status] of names.entries()) {
     // Round LM-C320: nor a status whose date is a step: a permit was “withdrawn” twice.
-    if (dates.some(({ name, outcome, status: now }) => name === status || outcome === status || now === status) || !STATUS_OF_ROW.test(plain(status.trim()))) continue;
+    if (dates.some(({ name, outcome, status: now }) => name === status || outcome === status || now === status) || !STATUS_OF_ROW.test(plain(status.trim())) && !KEPT_UNDER.test(plain(status.trim()))) continue;
     const said = rows.map((row) => (row[column] ?? "").trim()), all = [...new Set(said)].filter(Boolean);
     if (all.length < 2 || all.length > MOST_STATUSES) continue;
     // Round LM-C339: or turned down: 44 building permits with the status "Denied" had their dates until the review, and "stop early" was said of them.
@@ -329,6 +331,9 @@ function givenUp(names: readonly string[], rows: readonly string[][], dates: rea
 
 /** A column that says how a row stands: "Status", "Booking status", "Attendance", "Outcome". */
 const STATUS_OF_ROW = /(?<![a-z])(?:status|state|zustand|statut|estado|stato|stan|attendance|attended|outcome|result|ergebnis|resultat|resultado|esito|uitkomst|wynik)(?![a-z])/;
+
+/** Round LM-C341: where a row is kept by how it stands: a lender's "Loan Folder" ("Active", "Closed", "Denied", "Withdrawn"), a tracker's "Stage" or "Disposition". */
+const KEPT_UNDER = /(?<![a-z])(?:folder|stage|phase|disposition|standing|decision|etapa|fase)$/;
 
 /** Round LM-C216: "NA" where a trip that was cancelled never ended: no date, as an empty cell is none. */
 const NO_VALUE = /^(?:n\/?a|null|none|nan|nat|nil)$/i;
@@ -755,7 +760,7 @@ export function dateStepColumns(names: readonly string[], rows: readonly string[
   if (foundAndFixed(dates)) return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), likely: true, eachRow: true };
   if (common < 2) return null;
   const steps = dates.filter((date) => date.step && !date.notes).map((date) => date.name), eachRow = rowsWithDates(names, rows, steps, dayFirst) || rowsAreRides(names, rows, steps, dayFirst) || rowsBetweenDates(names, rows, dates, dayFirst) || dates.some((date) => date.asked) && !ids.some((id) => id.unique);
-  return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow, ...lastDay(names, rows, dates, dayFirst) } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) };
+  return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow, ...lastDay(names, rows, dates, dayFirst) } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true, ...partsOfCase(names, rows, dates) } : {}) };
 }
 
 const FIRST_DAY = /^(?:start(?:s|ing)?|begin(?:s|n|ning)?|beginn(?:datum)?|anfang(?:sdatum)?|startdatum|from|von|vom|ab|du|debut|desde|inicio|inizio|dal|van|fra|fran|first)$/, LAST_DAY = /^(?:end(?:s|ing)?|ende|enddatum|until|till|to|thru|through|bis|fin|au|hasta|fim|fine|al|tot|einde?|einddatum|til|slut|last)$/;
@@ -797,6 +802,36 @@ export const daysOfRows = ({ caseColumn, lines, dates }: MilestoneColumns, guess
  */
 export const timesOfRows = ({ caseColumn, lines, dates }: MilestoneColumns): boolean => caseColumn !== null && !lines && dates.filter((date) => date.step && !date.days && !date.notes).length >= 3;
 
+/** Values a status has at most to be how each row came out, and the part of what comes back whose rows all have the same one. */
+const RESULTS = 4, ALL_THE_SAME = 0.5;
+/**
+ * Round LM-C341: whether a status says how each row came out and not what happened next: the tests of a laboratory's samples, each with its days from
+ * login to review, are "A" (accepted) or "R" (to be repeated). They opened as events called "A" and "R" at one of the five dates. Where a status is what
+ * happened, the rows of a case have one after the other.
+ */
+function resultOfRow(names: readonly string[], rows: readonly string[][], at: number): boolean {
+  if (!/(?:^|[ _])(?:status|state|result|outcome)$/i.test(names[at].trim()) || new Set(rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)).size > RESULTS) return false;
+  const id = names.findIndex((name, index) => index !== at && ID_NAME.test(plain(name)) && !SIGNED_BY.test(name.trim()));
+  if (id < 0) return false;
+  const own = new Map<string, { rows: number; values: Set<string> }>();
+  for (const row of rows) { const key = (row[id] ?? "").trim(), item = own.get(key) ?? { rows: 0, values: new Set<string>() }; if (!key) continue; item.rows++; item.values.add((row[at] ?? "").trim()); own.set(key, item); }
+  const several = [...own.values()].filter((item) => item.rows > 1);
+  return several.length > 0 && several.filter((item) => item.values.size === 1).length >= ALL_THE_SAME * several.length;
+}
+
+/** The part of the rows of a case that must each have another value for the column to tell them apart. */
+const EACH_ANOTHER = 0.8;
+/** Round LM-C341: of rows that each came out some way (`resultOfRow`), what their case's others are told from them by: a sample's tests, each begun and reviewed by itself. */
+function partsOfCase(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): { beside?: string } {
+  if (!names.some((name, at) => surelyStep(name) && resultOfRow(names, rows, at))) return {};
+  const id = names.findIndex((name) => ID_NAME.test(plain(name)) && !SIGNED_BY.test(name.trim())), cell = (row: readonly string[], at: number) => (row[at] ?? "").trim(), own = new Map<string, string[][]>();
+  for (const row of rows) own.set(cell(row, id), [...own.get(cell(row, id)) ?? [], [...row]]);
+  const several = [...own].flatMap(([key, held]) => key && held.length > 1 ? [held] : []);
+  const beside = names.find((name, at) => at !== id && !dates.some((date) => date.name === name) && !personNamed(name) && !surelyStep(name) && rows.every((row) => /\p{L}{2}/u.test(cell(row, at))) && new Set(rows.map((row) => cell(row, at))).size <= rows.length * 0.25
+    && several.filter((held) => new Set(held.map((row) => cell(row, at))).size >= EACH_ANOTHER * held.length).length >= ALL_THE_SAME * several.length);
+  return beside === undefined ? {} : { beside };
+}
+
 /** Dates a row has at least to be read as the way of one unit, one visit or one line of its case. */
 const ALONG = 4;
 /**
@@ -806,7 +841,7 @@ const ALONG = 4;
  */
 function datesAlongRows(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): boolean {
   const steps = dates.filter((date) => date.step && !date.notes && date.filled >= rows.length * 0.5).map((date) => names.indexOf(date.name));
-  if (steps.length < ALONG || names.some((name) => surelyStep(name) && !dates.some((date) => date.name === name) && new Set(rows.map((row) => row[names.indexOf(name)])).size > 1)) return false;
+  if (steps.length < ALONG || names.some((name) => surelyStep(name) && !dates.some((date) => date.name === name) && new Set(rows.map((row) => row[names.indexOf(name)])).size > 1 && !resultOfRow(names, rows, names.indexOf(name)))) return false;
   let next = 0, forth = 0;
   for (const row of rows) {
     const times = steps.map((index) => changeTime((row[index] ?? "").trim(), dayFirst)).filter((time) => !Number.isNaN(time));
@@ -1059,6 +1094,10 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => VISITOR_NAME.test(plain(name.trim())) && comesBack(name)) && names.some((name) => KIND_OF_VISIT.test(plain(name)) && comesBack(name))) return null;
   // Round LM-C132: and the runs of named jobs ("workflowData.name", startedAt, stoppedAt) are the steps of the order they were run for.
   if (spans.length === 2 && RAN_FROM.test(spans[0]) && RAN_TO.test(spans[1]) && names.some((name) => JOB_NAME.test(plain(name)) && comesBack(name) && names.some((other) => other !== name && caseNamed(other) && comesBack(other) && tellsApart(rows, names.indexOf(other), names.indexOf(name))))) return null;
+  // Round LM-C341: and a warehouse's tasks ("OPRCOD, ORDNUM, TRNBEG, TRNEND"), each with an id of its own, those of the order: every pick was a case of two steps.
+  const ends = spans.map((name) => /^(.*?)[ _]?(beg(?:in|an)?|start(?:ed)?|end(?:ed)?|fin(?:ish(?:ed)?)?|stop(?:ped)?)(?:[ _]?(?:at|on|time|date|dt|dttm|ts))?$/.exec(name));
+  if (ends.length === 2 && ends[0] && ends[1] && ends[0][1] === ends[1][1] && /^(?:beg|start)/.test(ends[0][2]) && !/^(?:beg|start)/.test(ends[1][2]) && names.some((name) => OPERATION_CODE.test(plain(name).trim()) && comesBack(name)
+    && names.some((other) => other !== name && caseNamed(other) && comesBack(other) && tellsApart(rows, names.indexOf(other), names.indexOf(name))))) return null;
   // Round LM-C141: nor is a form that was filled in (SurveyCTO's and ODK's "KEY", "uuid:…"), begun and ended, where the household it is about comes back.
   if (names.some((name, at) => /^(?:key|_uuid|(?:meta[/_-])?instanceid)$/i.test(name.trim()) && rows.every((row) => /^uuid:/i.test((row[at] ?? "").trim()))) && names.some((name) => caseNamed(name) && !/device|sim|phone|form|survey/i.test(name) && comesBack(name))) return null;
   if (repeating && !eachRowAStay(rows, ids, dates)) {
@@ -1272,6 +1311,8 @@ const VISITOR_NAME = /^(patient|person|resident|client|student|pupil|klient|bewo
 const RAN_FROM = /^start(?:ed)?[ _]?(?:at|on|time|date)?$/, RAN_TO = /^(?:stop(?:ped)?|end(?:ed)?|finish(?:ed)?|complete[d]?)[ _]?(?:at|on|time|date)?$/;
 /** What a tool that runs jobs calls them. */
 const JOB_NAME = /(workflow|job|pipeline|flow|scenario|process|automation|task|bot|robot)[a-z]*[ _.-]*(name|title)$/;
+/** A warehouse system's code for what was done ("OPRCOD", "TASK_TYPE", "op_code"). */
+const OPERATION_CODE = /^(?:opr|oper(?:ation)?|op|task|work|activity|movement|transaction|tran|trn)[ _]?(?:cod|code|type|typ)$/;
 /** Whether the rows of most values of one column hold several of another's, not one each as an id beside its name does. */
 function tellsApart(rows: readonly string[][], index: number, other: number): boolean {
   const held = new Map<string, Set<string>>();
@@ -1397,6 +1438,9 @@ const ACTUALLY = /(?<=\S)\s*(?:[([]\s*(?:actual|ist|real)\s*[)\]]|\s[-–:]\s*ac
 const UNDER_HEADING = /(?<=\S)\s+(?:data|datum|fecha)$/i;
 /** What a form's answers are headed with where each has its moment, in the languages of Google Forms. */
 const SENT_IN = /^(?:timestamp|zeitstempel|horodateur|marca temporal|carimbo de data\/hora|informazioni cronologiche|tijdstempel|tidsst(?:ä|a)mpel|tidsstempel)$/i;
+/** "Arrival Date" or "Date started": a step as a word, and that it is a date; not "Due Date", which is none. */
+const AS_A_DATE = /^(?!(?:due|end|start|target|birth|value|last|first|next)\s|.*\bstatus\b)(?:(\p{L}[\p{L} ./-]{2,}?)\s+date|date\s+(\p{L}{3,}ed|paid|sent))$/iu;
+const SAYS_DATE = /^date[ _]|[ _]date$/i;
 /**
  * The step names of the step columns: each column's own name made readable, where that is unique. Round LM-C62: the
  * start and the end of one step (`pairs`) both under the step's name.
@@ -1416,6 +1460,11 @@ export function stepNames(steps: readonly string[], pairs: readonly StepPair[] =
   const truly = steps.length > 1 && steps.every((step) => ACTUALLY.test(step.trim()));
   const before = lead || dated ? null : dateBefore(steps);
   const named = steps.map((step, index) => pairOf.get(step)?.name ?? (before ? beginning(leftOfDate(step, before[index])) : null) ?? (truly ? stepNameOf(step.trim().replace(ACTUALLY, "")) : null) ?? (headed && UNDER_HEADING.test(step.trim()) ? step.trim().replace(UNDER_HEADING, "") : null) ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
+  // Round LM-C341: "Dispatched → Arrival Date → Completion Date → Invoice Date": where others lost the word that they are a date, so do these.
+  if (steps.some((step, index) => !pairOf.has(step) && SAYS_DATE.test(step.trim()) && !/date/i.test(named[index]))) named.forEach((name, index) => {
+    const [, ahead, behind] = pairOf.has(steps[index]) ? [] : AS_A_DATE.exec(name) ?? [], bare = beginning(ahead ?? behind ?? "");
+    if (bare && !named.includes(bare)) named[index] = bare;
+  });
   return named.map((name, index) => {
     const pair = pairOf.get(steps[index]);
     if (pair) return name;

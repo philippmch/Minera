@@ -8,6 +8,7 @@
 
 import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { NO_VALUE, saysOutcome } from "./case-columns";
+import { saysWhatTheyThought } from "./same-kinds";
 import { columnsWithOwners } from "./case-owners";
 import { errorsAmong } from "./chance";
 import { MET, MISSED, OPEN, type CaseTarget, type TargetResult } from "./case-target";
@@ -100,7 +101,8 @@ function valueMostOften({ target, met }: Pick<TargetResult, "met"> & { target?: 
   let looked = 0;
   for (const [id, column] of table.columns ?? []) {
     // Where the target differs by a column, Timing has a table of its values beside it.
-    if (!column.tells || id === target?.by?.id) continue;
+    // Round LM-C341: nor what whoever waited thought of it: "With Satisfaction (1-5) “2” 100% are late" was told of repairs, and not whose they were.
+    if (!column.tells || id === target?.by?.id || saysWhatTheyThought(column)) continue;
     const late = new Int32Array(column.values.length), of = new Int32Array(column.values.length);
     let allLate = 0, all = 0;
     for (let index = 0; index < met.length; index++) {

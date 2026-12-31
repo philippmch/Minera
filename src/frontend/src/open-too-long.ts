@@ -11,6 +11,7 @@ import { roundTimes, type RoundTime } from "./late-outcomes";
 import { FEWEST } from "./log-parts";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
+import { cameToNothing } from "./verdict-words";
 
 /** Of the cases that came to `step` and were still open more than `cut` after it, how many end with `end`, and of those settled sooner. */
 export interface OpenTooLong { step: number; end: number; cut: RoundTime; open: { cases: number; held: number }; sooner: { cases: number; held: number }; }
@@ -30,6 +31,14 @@ const ALL_SOONER = 0.98, NONE_LATER = 0.02;
  * three hours, that it is handed over one, and nobody is waiting for either. A quote is open for weeks after the last ones that were accepted.
  */
 const MOST_SOONER = 0.95, FEW_LATER = 0.05, HALF_LEFT = 0.5;
+/**
+ * Round LM-C341: and where nearly all of those settled sooner end so, those left must come to nothing for it to be of no use: "Of the cases still undecided
+ * more than 1 hour after “Disposition Decision” only 3% end with “ED Discharge”" was said of patients who wait for a bed, and are "Admitted".
+ */
+const waitsForAnother = (own: readonly number[], end: number, asked: readonly (number | null)[], names: readonly string[]): boolean => {
+  const other = own.reduce((most, cases, way) => way !== end && (most < 0 || cases > own[most]) ? way : most, -1), step = asked[other];
+  return typeof step === "number" && !cameToNothing(names[step]);
+};
 /** Steps this near to the clearest are about as clear. */
 const ABOUT = 0.85;
 
@@ -84,6 +93,7 @@ export function* openTooLongSlices({ names, offsets, steps, ends, ids }: FlatCas
       if (!first && share <= FEW_LATER && sooner.held >= MOST_SOONER * sooner.cases) {
         const twice = times.findIndex(({ seconds }) => seconds >= 2 * times[band].seconds);
         if (twice >= 0 && cases[twice + 1] < HALF_LEFT * open.cases) break;
+        if (waitsForAnother(Array.from({ length: width }, (_, way) => { let left = 0; for (let later = band + 1; later < bands; later++) left += held[at][later * width + way]; return left; }), end, asked, names)) break;
       }
       first ??= { step, end, cut: times[band], open, sooner };
       clearest = Math.max(clearest, Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(sooner.held / sooner.cases))) * Math.sqrt(open.cases * sooner.cases / cases[0]));

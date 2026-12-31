@@ -22,8 +22,9 @@ export type StartSource =
   | { kind: "lifecycle" }
   | { kind: "column"; key: string; dayFirst: boolean };
 
+// Round LM-C341: "TRNBEG" beside "TRNEND", as a warehouse's database (Blue Yonder) heads the begin and the end of a task.
 // Round LM-C38: "von"/"from" as words ("Datum Von", the start of a step whose end is "Datum Bis").
-export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date|ts|dt|at|timestamp|date[ _-]?time))?$|^intime$|arriv|(?:^|[^a-z])ata$|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|(?:^|[^a-z])create[ _-]?(?:date|time|d?ts?)?$|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|activat|assigned?[ _-]?(?:on|at|date|time)|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
+export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date|ts|dt|at|timestamp|date[ _-]?time))?$|^intime$|arriv|(?:^|[^a-z])ata$|admi(?:t|ssion)|entered|start|begin|beginn|anfang|(?:^|[^a-z])[a-z]{2,4}beg$|opened|created|(?:^|[^a-z])create[ _-]?(?:date|time|d?ts?)?$|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|activat|assigned?[ _-]?(?:on|at|date|time)|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
 /**
  * Round LM-C186: and as the tables of other countries head the time someone or something came in, or a step began, without
  * accents: "Aufnahme", "Zugang", "Ankunft", "Entrada", "Arrivée", "Opname", "Indlagt", "Przyjęcie", "Начало", "開始".

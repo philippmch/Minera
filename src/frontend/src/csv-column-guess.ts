@@ -136,6 +136,15 @@ function kindsOfCustomers(name: string, cells: readonly string[]): boolean {
 }
 /** Round LM-C89: whether a column is named for steps by more than "name" ("Operation", not "Hostname" or "runner_name"). */
 export const surelyStep = (name: string) => stepNamed(name.replace(/name/i, ""));
+/**
+ * Round LM-C341: whether a "code" is written in words, several each ("GATE_IN", "VESSEL_DEPARTED", "CUSTOMS_RELEASED" of a shipment's milestones): that is what
+ * happened. The name of the port beside it was taken for the step.
+ */
+const eventCodes = (rows: readonly string[][], {name, index}: ColumnProfile): boolean => {
+  if (!/(?:^|[ ._])code$/.test(folded(name).trim())) return false;
+  const kinds = [...new Set(rows.map(row => (row[index] ?? "").trim()).filter(Boolean))];
+  return kinds.length >= 3 && kinds.length <= 60 && kinds.filter(kind => /^\p{L}{2,}(?:[ _-]\p{L}{2,})+$/u.test(kind)).length >= kinds.length * 0.6;
+};
 /** Round LM-C92: a place passed by, the step of a door's or a gate's records. Not "door" alone in Dutch, where it is "by": only beside results. */
 const PLACE_WORD = /(^|[^a-z])(door|gate|reader|turnstile|checkpoint|zone|area|room|station|scanner|location)([^a-z]|$)/;
 /**
@@ -968,7 +977,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C249: a list of messages without their texts too (Re:amaze's "Message ID" beside "Conversation Slug").
     const chat = names.some(name => SPOKEN.test(folded(name).trim())) || names.some(name => /^message[ _-]?(?:id|number)$/.test(folded(name).trim())) && names.some(name => /^(?:conversation|chat|thread)(?:[^a-z]|$)/.test(folded(name).trim())), tracked = names.some(name => hinted(name, SAID_WORD)) && names.some(name => TRACKED.test(folded(name)));
     const became = (column: ColumnProfile) => !kindsSay && hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : chat && SPEAKER.test(folded(column.name).trim()) && column.distinct <= 8 ? 1.4 : person(column) || hinted(column.name, COMPANY_WORD) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : tracked && TAG_NAME.test(folded(column.name).trim()) ? 2 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : URGENCY.test(folded(column.name).trim()) ? -1 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? /^tcode$/i.test(column.name) ? 0.75 : 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : chat && SPEAKER.test(folded(column.name).trim()) && column.distinct <= 8 ? 1.4 : person(column) || hinted(column.name, COMPANY_WORD) ? -2 : surelyStep(own(column.name)) || eventCodes(rows, column) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : tracked && TAG_NAME.test(folded(column.name).trim()) ? 2 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : URGENCY.test(folded(column.name).trim()) ? -1 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? /^tcode$/i.test(column.name) ? 0.75 : 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
