@@ -30,6 +30,7 @@ import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
 import { bandWords } from "./number-bands";
 import { numbersOf } from "./number-list";
+import { newSinceSlices } from "./new-steps";
 import { countedOfSlices, type LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
@@ -201,7 +202,9 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C279: but where that only follows from a longer wait, the wait is told.
   const order: ShareChange[] = [], turned: ShareChange[] = [];
   for (const change of yield* orderChangeSlices(cases, when, columns)) ((yield* laterAnyway(change, cases.table, when)) ? turned : order).push(change);
-  const follows = ({ from, to }: CaseTime, since: number, part: boolean) => order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
+  // Round SC: nor that "New price" comes 52 days after the start, 172 before, where the step is new since July: who came in January could only wait for there to be one.
+  const newSince = yield* newSinceSlices(cases.table);
+  const follows = ({ from, to }: CaseTime, since: number, part: boolean) => !Number.isNaN(newSince[to]) || order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
   const slower: PartChange[] = [], steps: ShareChange[] = [];
   const told = joinedParts((yield* partChangeSlices(cases, parts, timed)).map((change) => ({ change, part: parts.find((part) => part.group === change.group)! })), parts);
   for (const { change, part } of told) {
@@ -226,7 +229,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const found: LogChanges = yield* withHandsSlices(yield* withOriginsSlices({
     parts: slower, steps, kinds, ...(stops.length ? { ends: stops } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, ended) } : {}), targets: [],
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
-    times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, order.length ? follows : undefined),
+    times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, follows),
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
     amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
   }, cases, ended, periods, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);

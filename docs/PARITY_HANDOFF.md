@@ -17502,6 +17502,50 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SC, the two-hundred-fifth usability round: a kind of cases that waits longer than any did before still waits and is not said to have become quicker; a change at the start of long cases is told while the newest still run; a shorter time is put down to what really became shorter; a storm is told of the visit nobody made; and where a town's cases end otherwise only as they wait longer, its line says so
+(big logs/speed/memory line, on SB). Frontend only.
+
+Walked were orders for a fibre connection (100,000 cases, 1,154,565 events, 120 towns) and claims at a civil court (130,000 cases, 990,399 events, days without a time), each with some eight planted causes, and the court once more with a chamber that has no judge for a year and a half.
+
+| | before | now |
+|---|---|---|
+| Court of 5,000 cases, hearings of chamber 4 after 420 days instead of 60 | "Since Jan 2026 cases with Chamber “4” take 102 days less: 43.5 days on average, 145 days before", beside "274 cases with Chamber “4” are still at “Defence”" | "Since Sep 2025 cases with Chamber “4” typically spend 378 days between “Defence” and “Hearing fixed”, 59 days before" |
+| The same on 980,888 events (424 days planted) | "299 days … 62 days before", "93% of the cases go through “File closed”, over 99% before", "49% of the cases with claimant lawyer “Ebert Associates” go through “Judgment”, 63% before", 1,773 cases stop early | "396 days … 61 days before", the other two gone, 293 cases stop early |
+| Court, claims served electronically since October 2024, chamber 4 slower since February 2025 | nothing under "What changed" | "Since Q4 2024 cases typically spend 2 days between “Fee paid” and “Claim served”, 13 days before", "Since Q1 2025 cases with chamber “4” typically spend 161 days between “Defence received” and “Hearing fixed”, 61 days before" |
+| Fibre, consent by a portal since April; houses no longer surveyed since January | "Since Apr 2025 fewer of the cases go through “Survey”, so cases take 7.5 days less" | "Since Apr 2025 cases take 7.5 days less … They spend 6.1 days less between “Owner asked for consent” and “Consent received” and 2.4 days less between “Order checked” and “Survey”" |
+| Fibre, a storm in February | "“No access” was not done …: 187 cases waited for it" | "“Installed” was not done between 10 Feb and 19 Feb 2025: 1,183 cases waited for it, typically 17.2 days instead of 7 days" |
+| Fibre, towns that take six weeks for a permit | "27% of the cases with Town “Langfeld” end with “Order cancelled”, 7% of the others", and far below that long waits lead there | the same line goes on "That goes by how long they wait: 82% of them come to “Trench dug” more than 45 days after their start, 15% of the others. Of all cases as late 25% go on to “Order cancelled”, otherwise 5%." |
+
+What changed:
+- usual-waits.ts, `heldUpThereSlices`: whoever waits longer than 95% ever did had "stopped early" and was over, with a short time. Where at least half of a kind's cases (a value of a column) that came to a step since some time are there yet, a third of that at most of the others and a tenth at most of its own before, they still run. It is asked of the cases, so everything that goes by which ones run has it: durations, how cases end, what changed, open cases.
+- value-changes.ts: a period is too recent for a time only while enough of its cases may yet have that time (`odds`), not because the cases themselves go on for half a year. A time that became longer may be read off periods in which up to three in four still wait (`MOST`): those that are through first are the quick ones.
+- change-origins.ts, `withinPart`: a step that a part of the log does more or less often is weighed within that part.
+- standstills.ts: whoever came before a pause and waited through it no longer hides it; and where most cases at that point go on to another step that rested as well, the pause is that one's ("Installed", not "No access").
+- waits-behind.ts (new): each value told of with what its cases go on to is held against the others that waited about as long (six bands). Where at most 40% of the difference is left, the line says that it goes by the wait, and the separate line about that wait is left out of "In short".
+
+Timed: whole report of 1,154,565 events 13.7 and 13.8 s before, 14.7 and 15.3 s now; of 990,399 events 11.3 and 13.3 s before, 12.2 and 12.3 s now.
+
+Checked: 53 logs of the harness, public ones among them, before and now: 51 reports are the same to the letter. The receipt log has "24 seconds" for "23 seconds" in one line; in RO's claims two more cases still run, of 9 of the 11 from one region that are stuck at "Photos requested" (none of 64 others, none of 151 before). Both large reports were read line by line against what was planted, the fibre report seen in the browser on a desktop and on a phone. The rules switched off one at a time: a test fails for each of 22 but one (that a kind's cases there are more than luck against its own before; the shares and the fewest cases asked for say nearly the same). The whole frontend test run in six shards: 17,529 of 17,530. The one failure was a mistake of this round: "cases typically spend 52 days between “Subscribed” and “New price”, 172 before" of a step that is new since July. A wait for a step that came in while the log went on is no longer told as changed (log-changes.ts); after that the 254 test files that touch these parts pass (3,569 tests), and the 53 logs give what they gave before it.
+
+With the import/export line: the newest is LM-C343 (8ea8f009, claude/project-thread-rjjtb0, which holds LM-C328 to C343). Conflicts in usual-way.ts, how-they-end.ts, report-findings.ts, report.ts (round-sc/resolve_sc.py does these, in place of resolve_rz.py) and csv-column-guess.ts (round-sb/resolve_sb.py). Tried in a copy: type check clean, the newest tests of both lines pass (106 in 6 files).
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only.
+
+Lessons:
+- The worst line of the round (102 days less for a chamber that had become seven times slower) came up while a test for something else was given larger numbers. Vary how strong a planted cause is, and look at the lines that contradict each other.
+- Two lines of one report that cannot both be true ("91% are still there", "take 102 days less") point at a difference in what is counted, not at the wording.
+- End-to-end tests of made-up logs let most rules be switched off unnoticed: 15 of 22 tests failed to see it at first. A small table given straight to the function sees it, and takes milliseconds.
+- A rule that lets more through needs the whole test run, not only the tests near it: the one that failed was about steps that are new, which nobody had thought of.
+
+Ideas for SD, biggest first:
+- "8 of the 120 towns have 65% of the longest waits" and "27% of the cases with Town “Langfeld” end with “Order cancelled” … also with …" are of the same eight towns, the second names four: one line could say both.
+- The line of the few ("4 of the 40 towns make 40% of the cases that go through “Cancelled”") does not say that it goes by their waits, as the line of one value does now.
+- A change of the whole log that comes of one kind held up ("Since May 2026 cases typically spend 66 days …, 60 before") could name it.
+- "The log holds several processes … “Closed” only with “Contract”" of one process with two ends (SB).
+- "21% of the cases that start between 22:00 and 6:00 go through “Reassigned”" does not say since when (SB); nor do the few (SA).
+- "“Packing” takes the most work … 7%" says little where all steps take about as long; after a merge (RV) keep which test it was as a column.
+- The rest under "Ideas for RX" and "Ideas for RU" below stands.
+
 Round SB, the two-hundred-fourth usability round: offices that are put together, split or renamed are read as one part of the log; refused applications are over with their letter; that all cases take longer is held against whose cases came; a repair opens as a repair and no longer as its lift; one of many lifts is told for nothing that all of its kind do; and the report shows its first lines while it is still being written
 (big logs/speed/memory line, on SA). Frontend only.
 

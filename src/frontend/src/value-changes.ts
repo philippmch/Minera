@@ -20,7 +20,7 @@ import { amountText } from "./amount-text";
 import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { joinedPart, withRuns } from "./joined-parts";
-import { BY_ITSELF, A_FEW, enoughFor, errorsOfFew, FEWEST, sinceWords, SMALLEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { BY_ITSELF, A_FEW, enoughFor, errorsOfFew, FEWEST, sinceWords, SMALLEST, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
@@ -95,6 +95,8 @@ const ALSO = 2;
  * longer may be read off a period with up to half its cases running, one that became shorter only where nearly all are over.
  */
 const HALF = 0.5, NEARLY_ALL = 0.02;
+/** Round SC: those that are through first are the quick ones. Where these take longer than cases did before, the others will: up to three in four may still wait, if no change shows without them. */
+const MOST = 0.75;
 /** Round LM-C275: where the last of these periods holds the quick ones only, it hides the change: 28 days in October, 50 since July, 21 before. Those with up to a third are asked next. */
 const THIRD = 1 / 3;
 
@@ -109,7 +111,9 @@ interface Numbers { values: readonly CaseValue[]; until: Int32Array; which: Int3
    * Round LM-C185: of times, those each case that still runs may yet spend: `yet[at]` for `at` from open[c] to open[c + 1]. A joiner is on probation
    * for three months, and that the background check takes nine days since September was not told before all of September's were through it.
    */
-  open?: Int32Array; yet?: Int32Array; }
+  open?: Int32Array; yet?: Int32Array;
+  /** Round SC: of a case that is over as far as one can see, how likely it goes on after all, for each such place; NaN for one that still runs. */
+  odds?: Float32Array; }
 
 function* rankSlices(values: readonly CaseValue[], until: Int32Array, which: Int32Array, numbers: Float64Array, grow: boolean): Slices<Numbers> {
   const ranks = new Float64Array(numbers.length), counts = new Int32Array(values.length + 1);
@@ -148,7 +152,7 @@ const A_PART = 0.001;
  * tickets were reopened twice, "cases typically spend 20 hours between “Resolved” and “Reopened”, 17 before" said that
  * each of those waits had become longer. That steps come again more often is told by itself (share-changes.ts).
  */
-function* timeNumbers({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Numbers> {
+function* timeNumbers({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, measure: SpanMeasure): Slices<Numbers> {
   const walk = yield* caseTimesWalk(table, measure), size = table.ids.length, count = table.names.length, spent = new Spent((table.names.length + 1) ** 2);
   const keyOf = (from: number | null, to: number) => (from ?? count) * (count + 1) + to;
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => {
@@ -172,22 +176,23 @@ function* timeNumbers({ table, running }: Pick<LogCases, "table" | "running">, m
     for (let at = begin; at < end; at++) if (comings[at] > 1) numbers[at] /= comings[at];
     until[index + 1] = end;
   } });
-  return { ...yield* rankSlices(values, until, which, numbers, true), ...yield* timesToCome(table, running, values, until, which) };
+  return { ...yield* rankSlices(values, until, which, numbers, true), ...yield* timesToCome(table, running, later, values, until, which) };
 }
 
 /** Which of the times each case that still runs has not spent and may: it stands where one begins, or has not come there yet. One that went on another way will not. */
-function* timesToCome({ offsets, steps, ids, names }: LogCases["table"], running: Uint8Array, values: readonly CaseValue[], until: Int32Array, which: Int32Array): Slices<Required<Pick<Numbers, "open" | "yet">>> {
-  const open = new Int32Array(ids.length + 1), yet: number[] = [], been = new Int32Array(names.length).fill(-1), has = new Int32Array(values.length).fill(-1);
+function* timesToCome({ offsets, steps, ids, names }: LogCases["table"], running: Uint8Array, later: ArrayLike<number> | undefined, values: readonly CaseValue[], until: Int32Array, which: Int32Array): Slices<Pick<Numbers, "open" | "yet" | "odds">> {
+  const open = new Int32Array(ids.length + 1), yet: number[] = [], odds: number[] = [], been = new Int32Array(names.length).fill(-1), has = new Int32Array(values.length).fill(-1);
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
-    if (running[index] === RUNNING) {
+    const runs = running[index] === RUNNING, chance = runs ? NaN : later?.[index] ?? 0;
+    if (runs || chance > 0) {
       for (let at = offsets[index]; at < offsets[index + 1]; at++) been[steps[at]] = index;
       for (let at = until[index]; at < until[index + 1]; at++) has[which[at]] = index;
       const last = offsets[index] < offsets[index + 1] ? steps[offsets[index + 1] - 1] : -1;
-      for (let one = 0; one < values.length; one++) { const { from: begin, to: end } = values[one] as CaseTime, start = begin ?? end; if (has[one] !== index && (start === last || been[start] !== index)) yet.push(one); }
+      for (let one = 0; one < values.length; one++) { const { from: begin, to: end } = values[one] as CaseTime, start = begin ?? end; if (has[one] !== index && (start === last || been[start] !== index)) { yet.push(one); odds.push(chance); } }
     }
     open[index + 1] = yet.length;
   } });
-  return { open, yet: Int32Array.from(yet) };
+  return { open, yet: Int32Array.from(yet), ...(later ? { odds: Float32Array.from(odds) } : {}) };
 }
 
 function* amountNumbers({ label, values }: ChosenAmount, grow: boolean): Slices<Numbers> {
@@ -197,25 +202,25 @@ function* amountNumbers({ label, values }: ChosenAmount, grow: boolean): Slices<
 }
 
 /** Cases by period, and for each number (`one * periods + period`) those still running that may yet have it, how many cases have it, with their ranks' sums and squares. */
-interface Tally { all: Float64Array; open: Float64Array; cases: Float64Array; sums: Float64Array; squares: Float64Array; }
+interface Tally { all: Float64Array; open: Float64Array; /** Round SC: and how many of those that seem to be over may yet, by how likely each goes on. */ late: Float64Array; cases: Float64Array; sums: Float64Array; squares: Float64Array; }
 const sum = (values: ArrayLike<number>, places: readonly number[]) => { let total = 0; for (const at of places) total += values[at]; return total; };
-const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof Tally) => whole[key].map((value, at) => value - own[key][at]); return { all: without("all"), open: without("open"), cases: without("cases"), sums: without("sums"), squares: without("squares") }; };
+const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof Tally) => whole[key].map((value, at) => value - own[key][at]); return { all: without("all"), open: without("open"), late: without("late"), cases: without("cases"), sums: without("sums"), squares: without("squares") }; };
 
 interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; /** The cases it is found in. */ times: number; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
 
 /** `among`: how many such lists of numbers are looked at in all; `follows`: whether a time that changed in a period, of a part of the cases or all, only follows from a step that moved; `least`: what a middle one must differ by. */
 function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0, /** Round OX: whether a change is the cases' and not the end of the file's. */ holds?: (item: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number) => Slices<boolean>): Slices<ValueChange[]> {
-  const { values, until, which, numbers, ranks, open: openFrom, yet } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
+  const { values, until, which, numbers, ranks, open: openFrom, yet, odds } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
   if (!values.length) return found;
   const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * among * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * among * values.length * parts.length));
   /** `told`: the cases already spoken of for each number. */
   const tally = function* (members: Int32Array | null, told: ReadonlyMap<number, Uint8Array> | null): Slices<Tally> {
-    const out: Tally = { all: new Float64Array(count), open: new Float64Array(count * values.length), cases: new Float64Array(count * values.length), sums: new Float64Array(count * values.length), squares: new Float64Array(count * values.length) }, room = new Float64Array(3 * out.cases.length);
+    const out: Tally = { all: new Float64Array(count), open: new Float64Array(count * values.length), late: new Float64Array(count * values.length), cases: new Float64Array(count * values.length), sums: new Float64Array(count * values.length), squares: new Float64Array(count * values.length) }, room = new Float64Array(3 * out.cases.length);
     yield* inChunks(members?.length ?? size, (from, to) => { for (let place = from; place < to; place++) {
       const index = members ? members[place] : place, at = of[index];
       if (at < 0) continue;
       out.all[at]++;
-      if (openFrom && yet) for (let next = openFrom[index]; next < openFrom[index + 1]; next++) out.open[yet[next] * count + at]++;
+      if (openFrom && yet) for (let next = openFrom[index]; next < openFrom[index + 1]; next++) { const cell = yet[next] * count + at, chance = odds ? odds[next] : NaN; if (Number.isNaN(chance)) out.open[cell]++; else out.late[cell] += chance; }
       else if (own.grow && running[index] === RUNNING) for (let one = 0; one < values.length; one++) out.open[one * count + at]++;
       // Round NW: what a case adds to stands side by side, by its period first: every part of the cases goes through all of them.
       const row = 3 * at * values.length;
@@ -244,9 +249,11 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
   for (const part of [null, ...parts]) {
     const mine = part ? yield* tally(part.cases, null) : whole, rest = part ? less(whole, mine) : null, errors = part ? errorsOfPart : errorsOfAll;
     for (let one = 0; one < values.length; one++) {
-      const settled = (from: Tally, at: number, bar: number) => from.open[one * count + at] < bar * Math.max(1, from.all[at]) && !(own.grow && bar < HALF && recent?.[at]);
+      // Round SC: a period is too recent for a time while enough of its cases may yet have it. A court's claims are served a week after they come in, and that this
+      // takes 2 days since October, 12 before, was not told as the cases themselves go on for half a year.
+      const settled = (from: Tally, at: number, bar: number) => from.open[one * count + at] < bar * Math.max(1, from.all[at]) && !(own.grow && bar < HALF && (odds ? from.late[one * count + at] >= TO_COME * Math.max(1, from.all[at]) : recent?.[at]));
       const within = (bar: number) => periods.map((_, at) => at).filter((at) => settled(mine, at, bar) && (!rest || settled(rest, at, bar)));
-      const usual = within(UNFINISHED), loose = within(HALF), third = within(THIRD), strict = within(NEARLY_ALL), over = new Set(usual);
+      const usual = within(UNFINISHED), loose = within(HALF), nearly = within(MOST), third = within(THIRD), strict = within(NEARLY_ALL), over = new Set(usual);
       const known = rest !== null && differs(mine, rest, one, usual);
       if (known) differing++;
       const split = (usable: readonly number[], errors: number) => {
@@ -259,7 +266,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       };
       const partedBy = (errors: number) => {
         const longer = (usable: readonly number[]) => { const found = split(usable, errors); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict, errors);
-        return longer(loose) ?? (usual.length < third.length && third.length < loose.length ? longer(third) : null) ?? (usual.length < loose.length ? longer(usual) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
+        return longer(loose) ?? (usual.length < third.length && third.length < loose.length ? longer(third) : null) ?? (usual.length < loose.length ? longer(usual) : null) ?? (loose.length < nearly.length ? longer(nearly) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
       };
       const sure = partedBy(errors), parted = sure ?? (known ? partedBy(ERRORS_SINCE) : null);
       if (!parted) continue;
@@ -361,7 +368,7 @@ export function leastTime({ seconds }: Pick<CasePeriods, "seconds">): number {
 }
 
 /** The places in the process where cases typically spend more or less time since some period, the clearest first. */
-export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, follows?: (value: CaseTime, at: number, part: boolean) => boolean): Slices<ValueChange[]> {
+export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end" | "later">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, follows?: (value: CaseTime, at: number, part: boolean) => boolean): Slices<ValueChange[]> {
   const numbers = yield* timeNumbers(cases, measure), size = cases.table.ids.length;
   function* holds({ one, part, before, since }: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number): Slices<boolean> {
     if (gap >= 0) return true;

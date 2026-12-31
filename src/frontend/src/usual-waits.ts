@@ -34,6 +34,7 @@ export function* stillUsualSlices(table: FlatCases, stopped: readonly Stopped[],
     const comings = comingsOf(table, stopped), still = yield* asTheirKindSlices(table, stopped, comings);
     const waiting = [...yield* stalledCaseSlices(table, stopped), ...yield* waitLongerSlices(table, stopped.filter(({ index }) => !still.has(index)), comings)];
     for (const index of waiting) still.add(index);
+    for (const index of yield* heldUpThereSlices(table, stopped, still, comings)) { still.add(index); waiting.push(index); }
     askedLast.set(table, known = { cases: numbersOf(Int32Array, stopped, ({ index }) => index), steps: numbersOf(Int32Array, stopped, ({ step }) => step), waited: numbersOf(Float64Array, stopped, ({ waited }) => waited), still, stalled: waiting });
   }
   if (stalled) for (const index of known.stalled) stalled.add(index);
@@ -109,6 +110,45 @@ function* waitLongerSlices({ offsets, ends }: FlatCases, stopped: readonly Stopp
   return out;
 
   function whenOf(index: number): number { let last = -Infinity; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (ends[at] > last) last = ends[at]; return last; }
+}
+
+/** Of a kind's cases that came to the step since the first of these did, the part that is still there at least; how many times the others' part; and of its own before, at most. */
+const HELD = 0.5, MORE_OFTEN = 3, LEFT_BEFORE = 0.1;
+
+/**
+ * Round SC: hearings of chamber 4 are fixed after a year since its judge is ill, those of the others after two months. Whoever of its cases has waited longer
+ * than anyone before had "stopped early", so only those were over that need no hearing: "since January cases with chamber “4” take 99 days less" stood beside
+ * "274 cases with chamber “4” are still at “Defence”" (held-up.ts). Where most of a kind's cases that came to a step since some time are there yet, hardly
+ * any of the others and hardly any of its own before, they wait.
+ */
+function* heldUpThereSlices({ columns, offsets, ends }: FlatCases, stopped: readonly Stopped[], still: ReadonlySet<number>, comings: ReturnType<typeof comingsOf>): Slices<number[]> {
+  const out = new Set<number>(), kinds = [...columns?.values() ?? []].filter(({ tells, label }) => tells && !saysOutcome(label)), asked = new Map<number, Stopped[]>();
+  if (!kinds.length) return [];
+  for (const item of stopped) { const own = asked.get(item.step); if (own) own.push(item); else asked.set(item.step, [item]); }
+  const cameTo = (index: number) => { for (let at = offsets[index + 1] - 1; at >= offsets[index]; at--) if (!Number.isNaN(ends[at])) return ends[at]; return NaN; };
+  for (const [step, theirs] of asked) {
+    if (theirs.length < MORE_WAIT || theirs.every(({ index }) => still.has(index))) continue;
+    const { cases, when, waits } = (yield* comings())(step), stand = numbersOf(Float64Array, theirs, ({ index }) => cameTo(index));
+    if (waits.length < OF_THEM) continue;
+    // Whoever came later than this may be there as usual.
+    const over = stand[0] + theirs[0].waited - usualWait(waits);
+    for (const { values, of } of kinds) {
+      const many = new Int32Array(values.length);
+      for (const { index } of theirs) if (of[index] !== NO_VALUE) many[of[index]]++;
+      for (const [value, count] of many.entries()) {
+        if (count < MORE_WAIT || theirs.every(({ index }) => of[index] !== value || still.has(index) || out.has(index))) continue;
+        yield;
+        const mine = ascending(stand.filter((_, place) => of[theirs[place].index] === value)), since = mine[Math.floor(0.1 * mine.length)];
+        let there = 0, left = 0, othersThere = 0, gone = 0, before = 0, othersGone = 0;
+        for (let place = 0; place < theirs.length; place++) { const own = of[theirs[place].index]; if (own === value) { if (stand[place] < since) left++; else if (stand[place] <= over) there++; } else if (own !== NO_VALUE && stand[place] >= since && stand[place] <= over) othersThere++; }
+        for (let at = 0; at < when.length; at++) { const own = of[cases[at]]; if (own === value) { if (when[at] < since) before++; else if (when[at] <= over) gone++; } else if (own !== NO_VALUE && when[at] >= since && when[at] <= over) othersGone++; }
+        const all = there + gone, others = othersThere + othersGone, earlier = left + before;
+        if (there < MORE_WAIT || there < HELD * all || earlier < FEWEST || left > LEFT_BEFORE * earlier || others < FEWEST || there * others < MORE_OFTEN * othersThere * all) continue;
+        if (beyondLuck(there, all, left, earlier, SURE) && beyondLuck(there, all, othersThere, others, SURE)) theirs.forEach(({ index }, place) => { if (of[index] === value && stand[place] >= since) out.add(index); });
+      }
+    }
+  }
+  return [...out].filter((index) => !still.has(index));
 }
 
 /** Round PD: by table, what cases of a kind usually wait at a step ("step/kind/value"; "step" alone: too few waits there to tell), null where no longer than the others. The cases' ends ask it of the same steps right after which of them still run. */

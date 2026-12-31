@@ -226,7 +226,9 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
         const wait = measure(since, until);
         otherwise.push(wait);
         if (since >= next && since < next + beside) later.push(wait);
-        if (since < last && since >= last - beside) earlier.push(wait);
+        // Round SC: whoever came shortly before and waited through it would have been done sooner by as long as it rested. In a storm no visits were made for nine
+        // days, and that 1,183 cases waited 17 days for theirs instead of 7 was not told, as those that had come before waited longer for it as well.
+        if (since < last && since >= last - beside) earlier.push(until >= next ? Math.max(0, wait - measure(last, next)) : wait);
       }
     }
     const waited = middleOf(inOrder(Float64Array.from(waits))), sorted = inOrder(Float64Array.from(otherwise)), typical = middleOf(sorted);
@@ -241,8 +243,22 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     if (later.length < SEEN) return [];
     // An appointment is given three weeks ahead from September on, not one: for two weeks nobody comes, and nothing stood still.
     if ([earlier, later].some((own) => own.length >= SEEN && !(waited >= FAR * middleOf(inOrder(Float64Array.from(own)))))) return [];
+    if (restedForMost()) return [];
     const by = doer(events, last, next), each = new Map(held.map((index, place) => [index, waits[place]]));
     return [{ step, ...(where ? { where, among } : {}), last, next, ...(by ? { by } : {}), waited, usual: typical, ids: Int32Array.from(each.keys()), waits: Float64Array.from(each.values()), weight: held.length * (waited - typical) }];
+
+    /**
+     * Round SC: nobody waits for "No access". Where most that come as far go on to another step ("Installed"), and hardly any did in these days either, it
+     * is that step that stood still, told by itself where enough waited for it.
+     */
+    function restedForMost(): boolean {
+      const before = new Int32Array(width), after = new Int32Array(width), meanwhile = new Int32Array(width);
+      for (const at of events) if (at > offsets[caseOf[at]]) before[steps[at - 1]]++;
+      const from = before.indexOf(Math.max(...before));
+      for (let at = 0; at + 1 < steps.length; at++) if (steps[at] === from && caseOf[at + 1] === caseOf[at] && (!among || among(caseOf[at]))) { const time = moment(at + 1); after[steps[at + 1]]++; if (time > last && time < next) meanwhile[steps[at + 1]]++; }
+      const most = after.indexOf(Math.max(...after));
+      return most !== step && meanwhile[most] < GOES_ON * after[most] * (next - last) / (days * DAY);
+    }
 
     /** How long before the end of the log this step may have begun without being in it (ms): as long as nearly all of its times took, unless those not over are listed too. */
     function unseen(): number {

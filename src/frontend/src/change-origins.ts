@@ -29,7 +29,7 @@ const explained = (origins: readonly ChangeOrigin[]) => origins.reduce((total, o
 
 /** What a change of the times and amounts is read from, and the parts that are ranges of an amount. */
 interface ChangeSources { amounts: readonly ChosenAmount[]; measure: SpanMeasure; ranges: ReadonlySet<CaseGroup>; }
-export interface Cause { deed: CaseDeed; does: Uint8Array; /** Round LM-C129: the step whose place this one took, and the cases that went through that. */ replaces?: number; did?: Uint8Array; }
+export interface Cause { deed: CaseDeed; does: Uint8Array; /** Round LM-C129: the step whose place this one took, and the cases that went through that. */ replaces?: number; did?: Uint8Array; /** Round SC: the part of the log whose cases do it more or less often. */ of?: CaseGroup; }
 
 /** `sides`: 0 for the cases before the change, 1 for those since, -1 for those that do not count; `values`: what changed, of each case. */
 export function* originsOf(values: Float64Array, sides: Int8Array, causes: readonly Cause[], named: number): Slices<ChangeOrigin[]> {
@@ -41,6 +41,11 @@ export function* originsOf(values: Float64Array, sides: Int8Array, causes: reado
   while (found.length < named && left.length) {
     const parts: { cause: Cause; part: number; more: boolean }[] = [];
     for (const cause of left) {
+      if (cause.of) {
+        const part = yield* withinPart(values, sides, cause.does, cause.of, told);
+        if (part) parts.push({ cause, more: part.more, part: part.saved / all[1] });
+        continue;
+      }
       const cases = [0, 0], held = [0, 0], own = [0, 0], squares = [0, 0], was = [0, 0];
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
         const side = sides[index], does = cause.does[index];
@@ -70,6 +75,28 @@ export function* originsOf(values: Float64Array, sides: Int8Array, causes: reado
   return found;
 }
 
+/** Cases a mean is read from, at least. */
+const ENOUGH = 30;
+/**
+ * Round SC: single houses are no longer surveyed since January, and since April an apartment house has its owners' consent two weeks sooner. "Since April
+ * fewer of the cases go through “Survey”, so cases take 7.5 days less": whoever is still surveyed is an apartment house, and these take longer. So where it is
+ * a part of the log that does a step more or less often, its cases are held against each other: those that do and those that do not, the ones from before the
+ * change where all of them do now, or none. What it comes to for all the part's cases since then, in the unit of `values`; null where it makes no difference.
+ */
+function* withinPart(values: Float64Array, sides: Int8Array, does: Uint8Array, { holds }: CaseGroup, told: Uint8Array): Slices<{ saved: number; more: boolean } | null> {
+  // Of each side, those that do not and those that do: how many, the sum of their values and of its squares.
+  const cases = new Float64Array(4), sums = new Float64Array(4), squares = new Float64Array(4);
+  yield* inChunks(values.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (sides[index] < 0 || told[index] || !holds(index)) continue;
+    const at = 2 * sides[index] + does[index];
+    cases[at]++; sums[at] += values[index]; squares[at] += values[index] * values[index];
+  } });
+  const all = [cases[0] + cases[1], cases[2] + cases[3]], own = [0, 1].map((side) => cases[2 + side] >= ENOUGH ? 2 + side : side), [not, those] = own;
+  if (!sharesApart(cases[1], all[0], cases[3], all[1]) || !meansDiffer(sums[those], squares[those], cases[those], sums[not], squares[not], cases[not])) return null;
+  const change = cases[3] / all[1] - cases[1] / all[0];
+  return { saved: all[1] * change * (sums[those] / cases[those] - sums[not] / cases[not]), more: change > 0 };
+}
+
 /** Of the cases on either side, the share that goes through a step where hardly any does, and where nearly all do. */
 const HARDLY = 0.05, NEARLY = 0.8;
 /**
@@ -94,10 +121,10 @@ function* newStepOrigin({ offsets, steps, names, ids }: LogCases["table"], sides
 }
 
 /** Round OB: what a change may come from; the steps' own only where something can come from them. */
-export type ToldCause = Pick<ShareChange, "deed"> & Partial<Pick<ShareChange, "replaces" | "instead">>;
+export type ToldCause = Pick<ShareChange, "deed"> & Partial<Pick<ShareChange, "group" | "replaces" | "instead">>;
 function* causesOf(told: readonly ToldCause[], table: LogCases["table"]): Slices<Cause[]> {
   const causes: Cause[] = [];
-  for (const { deed, replaces, instead } of told) causes.push({ deed, does: yield* deedSlices(deed, table), ...(replaces && instead ? { replaces: instead.step, did: yield* deedSlices({ kind: "through", step: instead.step }, table) } : {}) });
+  for (const { deed, group, replaces, instead } of told) causes.push({ deed, does: yield* deedSlices(deed, table), ...(group && !(replaces && instead) ? { of: group } : {}), ...(replaces && instead ? { replaces: instead.step, did: yield* deedSlices({ kind: "through", step: instead.step }, table) } : {}) });
   return causes;
 }
 const sidesOf = ({ of }: CasePeriods, usable: (period: number) => boolean, since: number, counts: (index: number) => boolean) =>
@@ -126,7 +153,7 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
   const { seconds } = when, whole = periods?.change, own = isOwn(ranges);
   // Round LM-C115: "2.1 days of that come from more cases that go through without a person."
   const before = [...changes.kinds, ...(changes.alone ? [changes.alone] : []), ...changes.order ?? [], ...changes.ends ?? []].map(({ deed }): ToldCause => ({ deed }));
-  const told = [...before, ...changes.steps.map(({ deed, replaces, instead }): ToldCause => ({ deed, ...(replaces && instead ? { replaces, instead } : {}) }))];
+  const told = [...before, ...changes.steps.map(({ deed, group, replaces, instead }): ToldCause => ({ deed, ...(group && deed.kind === "through" ? { group } : {}), ...(replaces && instead ? { replaces, instead } : {}) }))];
   const causes = yield* causesOf(whole || changes.parts.length || changes.times.length ? told : before, table), kinds = causes.slice(0, changes.kinds.length);
   if (!causes.length) return { ...changes, whole: [], ...(told.length ? { causes: told } : {}) };
   const timed = (index: number) => !Number.isNaN(seconds[index]);

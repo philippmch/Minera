@@ -34,6 +34,7 @@ import { BY_ITSELF } from "./owners-luck";
 import { beyondKind, eachOfOneSlices, KINDS } from "./own-kind";
 import { beyondOwners, beyondOwnersSlices, type Owners } from "./same-owners";
 import { inChunks, type Slices } from "./slices";
+import { waitBehindWords, type WaitsBehind } from "./waits-behind";
 import { tellsWhenStarted } from "./when-started";
 
 /** Cases that are over, and how many of them end each way. */
@@ -64,6 +65,8 @@ export interface EndBoard {
   closing?: string;
   /** Round LM-C278: how many are over by when, in a log whose cases last until something ends them (lasting.ts); those that still go on are one of the `ends` there. */
   lasting?: readonly Leaving[];
+  /** Round SC: the values whose cases end so more often only as they wait longer (waits-behind.ts). */
+  waits?: WaitsBehind;
 }
 
 /** Round LM-C138: the one case that stopped somewhere is no way to end worth a word, but for the first two. */
@@ -396,8 +399,8 @@ const endName = ({ name, alike }: { name: string; alike?: readonly number[] }, n
  * What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often.
  * Round LM-C167: `goal` is the step at the end of the way in a log that cases leave off in all along it; to end anywhere before it is to leave off.
  */
-export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong, goal: last, closing, lasting }: EndBoard, names: readonly string[], goal: number | undefined = last): ComparisonText[][] {
-  const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).filter(({ cases }, at) => at < 2 || cases >= FEW_ENDS * all.over).slice(0, 4), out: ComparisonText[][] = [];
+export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong, goal: last, closing, lasting, waits }: EndBoard, names: readonly string[], goal: number | undefined = last): ComparisonText[][] {
+  const waited = new Set<number | null>(), named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).filter(({ cases }, at) => at < 2 || cases >= FEW_ENDS * all.over).slice(0, 4), out: ComparisonText[][] = [];
   // Round LM-C150: 87.5% and 12.5% are "88% and 12%", not "88% and 13%".
   if (named.length === 2 && named[0].cases + named[1].cases === all.over) named[1].cases -= 1e-6;
   const verb = (step: number | null) => goal === undefined || step === null || step === goal ? "end with" : "leave off after";
@@ -408,8 +411,9 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   else if (named.some(({ cases }) => cases < all.over)) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, alike, cases, step, after }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && !named.some((end) => end.alike) && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${endNamed({ name, alike }, names)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${endNamed({ name, alike }, names)}`, after === undefined ? "" : ` after ${quoted(names[after])}`]), closing === undefined ? "." : `, before “${closing}”.`]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end, also = []] of told) {
-    const { words, over, cases, way } = values[value], others = withoutAlso(values, value, end, also);
-    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${endNamed(ends[end], names)}${ends[end].after === undefined ? "" : ` after ${quoted(names[ends[end].after!])}`}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.`]);
+    const { words, over, cases, way } = values[value], others = withoutAlso(values, value, end, also), behind = waitBehindWords(waits, words.replace(/^cases with /, ""), ends[end].step, names, waited.has(ends[end].step));
+    if (behind) waited.add(ends[end].step);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${endNamed(ends[end], names)}${ends[end].after === undefined ? "" : ` after ${quoted(names[ends[end].after!])}`}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.${behind}`]);
   }
   for (const item of together) out.push(endTogetherSentence(item, endName(ends[item.end], names), verb(ends[item.end].step)));
   if (tooLong) out.push(openTooLongSentence(tooLong, endName(ends[tooLong.end], names), names));

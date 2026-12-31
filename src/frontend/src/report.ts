@@ -59,6 +59,7 @@ import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { keepsOfKinds, kindWaysSentence, saidByWays, type KindWays } from "./kind-ways";
 import { originWords, type ValueOrigins } from "./value-origins";
+import { BY_WAITS, waitBehindWords, type WaitsBehind } from "./waits-behind";
 import { fewCases, fewSentence, longerBesideFew, outcomesBesideFew, waitsBesideFew, type FewOfMany } from "./few-of-many";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
@@ -272,6 +273,8 @@ export interface ReportFindings {
   /** Round LM-C326: the column whose values have steps of their own (kind-ways.ts), and what the values that make cases longer go with (value-origins.ts). */
   kindWays?: KindWays | null;
   origins?: ValueOrigins;
+  /** Round SC: whose cases go on to a step more often only as they wait longer (waits-behind.ts). */
+  waitsBehind?: WaitsBehind;
   farAhead?: readonly FarAhead[];
   /** Round LM-C282: the steps that wait for the day a case names, and what comes of a step done shortly before it. */
   itsDays?: readonly ItsDay[];
@@ -570,6 +573,8 @@ function withoutStops(f: ReportFindings): ReportFindings {
   const told = board.told.filter(([value, end]) => { const { words, cases, over, others } = board.values[value]; return board.ends[end].step === null || !saidAsStopped(f.said!, words.replace(/^cases with /, ""), { cases: over, held: cases[end], others: others.over, othersHeld: others.cases[end] }); });
   return told.length === board.told.length ? f : { ...f, overview: { ...overview, value: { ...overview.value, board: { ...board, told } } } };
 }
+/** Round SC: how the cases end is told with the waits behind it. */
+const withWaitsBehind = (f: ReportFindings): ReportFindings => { const { overview, waitsBehind: waits } = f, board = overview?.value.board; return overview && board && waits?.size ? { ...f, overview: { ...overview, value: { ...overview.value, board: { ...board, waits } } } } : f; };
 /**
  * Round LM-C296: that Finance hold the welcome meeting before the access is there, and that since May the goals are agreed before the training is done, is
  * that the access and the training come late there and since then: told of the late step itself, which says why.
@@ -619,7 +624,7 @@ const withoutKindWays = (f: ReportFindings): ReportFindings => f.kindWays && f.o
 const withoutFew = (f: ReportFindings): ReportFindings => !f.few?.length ? f : { ...f, ...(f.outcomes ? { outcomes: outcomesBesideFew(f.few, f.outcomes) } : {}), longer: longerBesideFew(f.few, f.longer), waitingLonger: waitsBesideFew(f.few, f.waitingLonger) };
 
 function summaryItems(found: ReportFindings): SummaryItem[] {
-  const f = withoutFew(withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutKindWays(found)))))), { data, duration } = f, items: SummaryItem[] = [];
+  const f = withoutFew(withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutKindWays(withWaitsBehind(found))))))), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -999,7 +1004,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     return again.after === undefined ? `; ${shareOfCases(again.held, again.cases)} do “${activityNames[again.step]}” more than once, ${shareOfCases(again.othersHeld, again.others)} of the others`
       : `; of those that come to “${activityNames[again.after]}” ${shareOfCases(again.held, again.cases)} do it more than once, ${shareOfCases(again.othersHeld, again.others)} of the others`;
   };
-  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here" | "slight") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}${comesWords(item, activityNames, duration)}${againToo(item)}.${item.within ? ` ${whereWords(item)}` : ""}`]); of(casesWithValue(item, total)); if (item.also?.length) items.at(-1)!.also = item.also; };
+  const byWaits = (item: OutcomeStandOut) => item.before === undefined && !item.after ? waitBehindWords(f.waitsBehind, item.label, item.step, activityNames) : "";
+  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here" | "slight") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}${comesWords(item, activityNames, duration)}${againToo(item)}.${item.within ? ` ${whereWords(item)}` : ""}${byWaits(item)}`]); of(casesWithValue(item, total)); if (item.also?.length) items.at(-1)!.also = item.also; };
   // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
   // Round LM-C175: that inspections of cars below 150,000 km need no parts is how the process is laid out, and stood first of all.
@@ -1096,7 +1102,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   for (const item of f.readings ?? []) { tell({ view: "log" }, readingSentence(item, activityNames)); of(casesAt(item.ids, readingCases(item, activityNames), total)); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes, value: said }) => said || !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
-  if (late) { // Round LM-C261: "14%, otherwise 8%" took the last line there was from what is reported in the evening waiting 15 hours, 2.5 at other times.
+  // Round SC: nor what a value told of comes to only by such a wait: that line says both.
+  if (late && !items.some(({ text }) => { const line = plainText(text); return line.includes(BY_WAITS) && line.includes(`“${activityNames[late.then]}”`); })) { // Round LM-C261: "14%, otherwise 8%" took the last line there was from what is reported in the evening waiting 15 hours, 2.5 at other times.
     const slight = Math.abs(late.late.held / late.late.cases - late.soon.held / late.soon.cases) < 0.1; tell({ view: "timing", part: "What long waits lead to", ...(slight ? { kind: "slight" } as const : {}) }, lateOutcomeSentence(late, activityNames)); of(casesAt(late.ids, lateCasesWords(late, activityNames), total)); }
   // Round LM-C263: that 30% of the callers put through call again, 6% of the others; not beside a long wait that leads to the same.
   const extra = f.skippedSteps?.find((item) => item.extra && ![late?.then, skipped?.then].includes(item.then));
@@ -1329,7 +1336,7 @@ const SO_FAR_BESIDE: ReadonlySet<ToldAt["kind"]> = new Set(["news", "plain"]);
  * Round LM-C272: what comes of a value "above all where ana does it" waits for the pairs: told as one of them, its line was gone again.
  */
 export function inShortSoFar(found: ReportFindings, before: readonly SummaryItem[]): SummaryItem[] {
-  const f = found.combined || !found.outcomes ? found : { ...found, outcomes: found.outcomes.filter(({ within }) => !within) };
+  const f = withWaitsBehind(found.combined || !found.outcomes ? found : { ...found, outcomes: found.outcomes.filter(({ within }) => !within) });
   const written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join(""), beside = besideTheRest(f), all = [...beside, ...summaryItems(f).filter(({ at }) => at !== null)], kinds = beside.length ? SO_FAR_BESIDE : SO_FAR;
   const stay = before.flatMap((item) => all.find((now) => written(now).startsWith(written(item))) ?? []), there = new Set(stay.map(written));
   return [...stay, ...inShort(f).shown.filter((item) => (kinds.has(item.at!.kind) || beside.some((own) => written(own) === written(item))) && !there.has(written(item)))].slice(0, Math.max(MOST_SO_FAR, stay.length));
@@ -1383,7 +1390,7 @@ function slowBlocks({ slowCases: slow, slowShared, data, duration }: ReportFindi
 }
 
 export function reportSections(found: ReportFindings): ReportSection[] {
-  const f = withoutStepTexts(found);
+  const f = withWaitsBehind(withoutStepTexts(found));
   const { data, duration } = f, sections: ReportSection[] = [];
   const add = (id: ReportSectionId, blocks: ReportBlock[]) => {
     if (blocks.length) sections.push({ id, title: REPORT_SECTIONS.find((section) => section.id === id)!.title, blocks, ...(f.booked?.noProcess && OF_PROCESS.has(id) ? { asked: true as const } : {}) });
@@ -1486,7 +1493,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   if (outcomes.length) differences.push({ kind: "text", text: [`Cases go notably more or less often through some steps${outcomes.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with (${stillCounted(f)}):`] }, { kind: "list", items: outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
     const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
-    return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}${comesWords(item, names, duration)}.${item.within ? ` ${whereWords(item)}` : ""}`];
+    return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}${comesWords(item, names, duration)}.${item.within ? ` ${whereWords(item)}` : ""}${!f.overview?.value.board && item.before === undefined && !item.after ? waitBehindWords(f.waitsBehind, item.label, item.step, names) : ""}`];
   }) });
   const ofCases = f.said?.filter(({ on }) => on === undefined) ?? [], ofSteps = withoutNextOfCases(f.said ?? [], f.combined ?? [], data.activities.map((activity) => activity.name), f.outcomes ?? []).filter(({ on }) => on !== undefined);
   if (ofCases.length) differences.push({ kind: "text", text: [`What came of the cases (${stillCounted(f)}):`] }, { kind: "list", items: ofCases.map(saidOutcomeSentence) });

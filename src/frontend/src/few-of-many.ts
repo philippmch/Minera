@@ -99,7 +99,8 @@ export function fewWho(cases: ArrayLike<number>, held: ArrayLike<number>): numbe
 }
 
 interface Column { entry: AttributeBreakdown; values: string[]; of: Int32Array; cases: Float64Array }
-function* columnSlices(traces: readonly Trace[], entry: AttributeBreakdown): Slices<Column> {
+/** Of a column of any number of values: each case's place among them, -1 for none. */
+export function* columnSlices(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "level" | "key">): Slices<Omit<Column, "entry">> {
   const places = new Map<string, number>(), of = new Int32Array(traces.length).fill(-1), counts: number[] = [];
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
     const value = entry.level === "case" ? traces[index].attributes?.[entry.key] : firstCell(traces[index], entry.key);
@@ -110,7 +111,7 @@ function* columnSlices(traces: readonly Trace[], entry: AttributeBreakdown): Sli
   } });
   const values: string[] = [];
   for (const [value, place] of places) if (place >= 0) values[place] = value;
-  return { entry, values, of, cases: Float64Array.from(counts) };
+  return { values, of, cases: Float64Array.from(counts) };
 }
 
 const known = sharedSlices<FewOfMany[]>();
@@ -179,7 +180,7 @@ function* findFew(traces: readonly Trace[], { table, running }: LogCases, breakd
     });
   };
   const columns: Column[] = [];
-  for (const entry of asked) columns.push(yield* columnSlices(traces, entry));
+  for (const entry of asked) columns.push({ entry, ...yield* columnSlices(traces, entry) });
   const counted = columns.map(({ values }) => ({ cases: new Float64Array(values.length * targets.length), held: new Float64Array(values.length * targets.length) }));
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     read(index);
@@ -204,7 +205,7 @@ function* findFew(traces: readonly Trace[], { table, running }: LogCases, breakd
   // Where nearly all of the few are of one region, and whoever else is there does so as well, or nobody else is, it is the region.
   const kinds = telling.filter(({ distinct, numeric }) => distinct > 1 && distinct <= KINDS && !numeric), kept: Found[] = [];
   const kindColumns: Column[] = [];
-  for (const entry of kinds) kindColumns.push(yield* columnSlices(traces, entry));
+  for (const entry of kinds) kindColumns.push({ entry, ...yield* columnSlices(traces, entry) });
   for (const item of found) {
     const own = new Uint8Array(item.column.values.length), stand = new Uint8Array(size);
     for (const value of item.few) own[value] = 1;
