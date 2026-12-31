@@ -236,6 +236,8 @@ export function amountKind(label: string): Kind | null {
   if (things) return things.some((word) => TIME.test(word)) ? null : things.some((word) => QUANTITY.test(word)) ? 1 : 0;
   // "Cost code" and "Payment no", but "Line total": the last word, before any unit in brackets, is what the column is.
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
+  // Round LM-C335: the value of a reference is a number that names something: a container's bookings ("documentReferenceValue") came to 91,202,232,310.
+  if (/^(?:value|wert)$/u.test(end) && /^(?:reference|ref|references|referenz|identifier|key|id|barcode|tag|field|attribute|property)$/u.test(own[own.length - 2] ?? "")) return null;
   // Round LM-C180: "Cost centre" was added up to 6,193,800; it is written "Centre de coûts" and "Centro de coste", too.
   if (NAMES.test(end) || /^cent(?:re|er|ro)$/u.test(own[0] ?? "") || /#\s*$/u.test(label)) return null;
   // Round RG: "Salary expectation" was added up to 201,645,000: what somebody asks for or is offered is pay, too.

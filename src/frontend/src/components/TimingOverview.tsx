@@ -35,6 +35,7 @@ import { useAskAhead } from "./useAskAhead";
 import { useWhoElse } from "./useWhoElse";
 import { useSliced } from "./useSliced";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
+import { leftLyingSentence, leftLyingSlices, leftLyingTable, LYING_PART, lyingIntro } from "../left-lying";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
 import { useWorkingHours, workingSchedule } from "../working-hours";
@@ -189,6 +190,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C292: but for what the filters themselves bring about.
   const changes = useMemo(() => allChanges && filters?.length ? withoutConditionChanges(allChanges, filters) : allChanges, [allChanges, filters]);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
+  // Round LM-C335: and how long tasks lie that are handed out beside others.
+  const lying = useSliced(() => cases ? leftLyingSlices(cases.table, measure) : known(null), [cases, measure], small), lies = lying && leftLyingSentence(lying, activityNames, shown);
   // Round LM-C118: and what comes of the cases that waited long.
   const lateOutcomes = useSliced(() => cases ? longWaitSlices(wanted, cases, clock, schedule?.dayHours ?? null) : known(null), [cases, clock, measure, schedule], small);
   // Round LM-C157: and where it is the cases in front of them they wait for. Those the filters leave out wait as well, and nobody knows of them here.
@@ -283,6 +286,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
       ...(slowWhere && cases ? [slowCaseTable(slowWhere, cases.table, (yield* caseSpanSlices(cases.table, measure)).seconds, Boolean(schedule))] : []),
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
+      ...(lying ? [leftLyingTable(lying, activityNames, Boolean(schedule))] : []),
       ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
       ...(standstills?.length ? [standstillTable(standstills, activityNames, Boolean(schedule))] : []),
       ...(onPlan?.length ? [onPlanTable(onPlan, activityNames)] : []),
@@ -347,6 +351,13 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     </>}
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dayHours={schedule?.dayHours} dateOnly={dateOnly}
       shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} spans={spans} fileBase={fileBase} />}
+    {lying && <>
+      <h3>{LYING_PART}</h3>
+      <p className="query-intro">{lyingIntro(lying)}{schedule ? " In working hours." : ""}</p>
+      {lies && <p>{lies.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</p>}
+      <CardRows><table className="activity-table timing-lying"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Nine in ten within</th><th>Share of all time lain</th></tr></thead>
+        <tbody>{lying.steps.slice(0, 8).map((step) => <tr key={step.step}><td>{activityNames[step.step]}</td><td>{count(step.times)}</td><td title={`${Math.round(step.median)} s`}>{shown(step.median)}</td><td title={`${Math.round(step.mean)} s`}>{shown(step.mean)}</td><td title={`${Math.round(step.p90)} s`}>{shown(step.p90)}</td><td>{Math.round(step.share * 100)}%</td></tr>)}</tbody></table></CardRows>
+    </>}
     {standing && cases && <StandingCases last={last} rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
       endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} next={comesNext} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}

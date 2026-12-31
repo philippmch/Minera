@@ -28,7 +28,10 @@ function startCells(traces: readonly Trace[]): { key: string; text: (raw: string
   const clock = logClock(traces), like = sample;
   return { key: source.key, text: (raw) => {
     const time = parseStartTime(raw, source.dayFirst);
-    return Number.isFinite(time) ? timeLike(time, like, clock) : raw;
+    if (!Number.isFinite(time)) return raw;
+    // Round LM-C335: "07:48:00.020" went out as "07:48:00" beside an end of "07:48:00.536": opened again, a step of half a second had taken 25 times as long.
+    const written = timeLike(time, like, clock), thousandths = ((time % 1000) + 1000) % 1000;
+    return thousandths ? written.replace(/\d\d:\d\d:\d\d/u, (text) => `${text}.${String(thousandths).padStart(3, "0")}`) : written;
   } };
 }
 

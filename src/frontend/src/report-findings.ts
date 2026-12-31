@@ -79,6 +79,7 @@ import { withCaseColumnSlices } from "./case-table";
 import { activityTable, caseDurationTableSlices, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
 import { caseDurationWithStartSlices, caseSteps, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
+import { leftLyingSlices, leftLyingTable } from "./left-lying";
 import { stepStaySlices, stepStayTable } from "./step-stays";
 import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSlices, whoElse, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurationSlices, dayDuration, dayStepDuration, durationBuckets, longDuration, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingWords, type Measure } from "./timing-overview";
@@ -221,7 +222,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const amount = chosenAmount(table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
-  const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure);
+  const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure), lying = yield* leftLyingSlices(table, measure);
   const plan = amount && table.amounts ? againstPlan(table.amounts, amount) : null;
   // Round LM-C259: of a log with a thin beginning the charts show the time nearly all events lie in, as on the Timeline.
   const far = yield* farDateSlices(traces), main = yield* mainSpanSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, main ?? far?.within);
@@ -249,7 +250,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
-    repeats: null, stepDurations, stays, waits, answers, spans, tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, started: table.starts !== null, ...overTime(work), booked,
+    repeats: null, stepDurations, stays, waits, answers, spans, lying, tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, started: table.starts !== null, ...overTime(work), booked,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
   };
   tell({ ...first, complete: ["waits"] });
@@ -470,6 +471,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     const waits = answersLast(timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, Infinity) : waitingSteps(data, Infinity), findings.endings?.asked?.asked);
     if (waits.length) tables.push(waitTable(waits, working, undefined, tied));
     if (findings.spans?.length) tables.push(stepSpansTable(findings.spans, activities, Boolean(working)));
+    if (findings.lying) tables.push(leftLyingTable(findings.lying, activities, Boolean(working)));
   }
   yield;
   if (sections.has("rules") && findings.rules?.length) {

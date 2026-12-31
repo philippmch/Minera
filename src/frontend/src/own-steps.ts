@@ -23,7 +23,7 @@ export interface OwnSteps {
   mean: number;
   others: number;
   /** The two steps between which most of the difference lies (`from` null: the step itself), and how long it takes there. */
-  at?: { from: number | null; to: number; mean: number; others: number; /** Round QF: nearly all of it: whoever does one step only is slow at that. */ all?: true };
+  at?: { from: number | null; to: number; mean: number; others: number; /** Round LM-C335: only the first (1), second (2) or a later time (3) a case goes that way, which are apart. */ nth?: number; /** Round QF: nearly all of it: whoever does one step only is slow at that. */ all?: true };
 }
 
 const WAYS: readonly OwnWay[] = ["after", "before", "work"];
@@ -33,6 +33,31 @@ const OTHERS_FEWEST = 5, FEWEST = 10;
 const LONGER = 1.2, MOST = 0.5, NEARLY_ALL = 0.9;
 /** Pairs of steps looked at: a website has hundreds of thousands. */
 const MOST_PAIRS = 20_000;
+
+/** Round LM-C335: cases looked at for pairs of steps a case goes through again, the part of the cases that must, and how many times as long one time must be as the next. */
+const SAMPLED = 2000, AGAIN = 0.5, APART = 1.5, LATER = 3;
+/**
+ * Round LM-C335: a container departs and arrives twice, at the port where it changes ships and at the last one, and the first way takes sixteen days,
+ * the second eight. Held against each other, "From “Departed” to “Arrived” with location “MAPTM” it takes 16.9 days on average, with others 8.5 days"
+ * was said of each port ships are changed at, and nothing was slow there. Such ways are held against the same time of other cases. The pairs of steps
+ * (from * count + to) that most cases go through again, and take otherwise for.
+ */
+function goneAgain({ offsets, steps, ends, starts }: FlatCases, count: number, measure: SpanMeasure): Set<number> {
+  const size = offsets.length - 1, tallies = new Map<number, [cases: number, first: number, again: number, second: number]>(), seen = new Map<number, number>();
+  for (let index = 0, stride = Math.max(1, Math.floor(size / SAMPLED)); index < size; index += stride) {
+    seen.clear();
+    for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) {
+      const from = starts && starts[at] <= ends[at] ? starts[at] : ends[at], pair = steps[at - 1] * count + steps[at], nth = (seen.get(pair) ?? 0) + 1;
+      if (!(from >= ends[at - 1])) continue;
+      seen.set(pair, nth);
+      if (nth > 2) continue;
+      let tally = tallies.get(pair);
+      if (!tally) tallies.set(pair, tally = [0, 0, 0, 0]);
+      tally[2 * nth - 2]++; tally[2 * nth - 1] += measure(ends[at - 1], from);
+    }
+  }
+  return new Set([...tallies].filter(([, [cases, first, again, second]]) => again >= Math.max(FEWEST, AGAIN * cases) && Math.max(first / cases, second / again) >= APART * Math.min(first / cases, second / again)).map(([pair]) => pair));
+}
 
 /** Groups told of, and those set aside at most before the one that is asked of. */
 const TOLD = 4, ASIDE = 8;
@@ -62,8 +87,17 @@ export function* ownStepsSlices(table: FlatCases, traces: readonly Trace[], meas
   // Of each way and pair of steps: how many times, their sum and squares, of all and then of each group.
   const of = 3 * (1 + width);
   let sums = new Float64Array(64 * of), own: Int32Array = new Int32Array(64);
-  const add = (way: number, from: number, to: number, group: number, seconds: number) => {
-    const key = (way * count + from) * count + to;
+  const again = goneAgain(table, count, measure), gone = new Map<number, number>();
+  /** Which time a case goes from one step to another, 0 where that makes no difference; asked once for each time it does, in order. */
+  const nthOf = (from: number, to: number): number => {
+    const pair = from * count + to;
+    if (!again.size || !again.has(pair)) return 0;
+    const nth = Math.min(LATER, (gone.get(pair) ?? 0) + 1);
+    gone.set(pair, nth);
+    return nth;
+  };
+  const add = (way: number, from: number, to: number, group: number, seconds: number, nth = 0) => {
+    const key = ((nth * WAYS.length + way) * count + from) * count + to;
     let place = places.get(key);
     if (place === undefined) {
       if (keys.length === MOST_PAIRS) return;
@@ -81,19 +115,20 @@ export function* ownStepsSlices(table: FlatCases, traces: readonly Trace[], meas
     if (events.length !== size) continue;
     if (own.length < size) own = new Int32Array(2 * size);
     if (placeAt) for (let event = 0; event < size; event++) own[event] = placeAt(index, event);
+    if (again.size) gone.clear();
     const held = placeAt ? [] : groups.map((group) => group.holds(index));
     if (!placeAt) for (let event = 0; event < size; event++) { own[event] = -1; for (let group = 0; group < width; group++) if (held[group] && whose[group]!(index, event)) { own[event] = group; break; } }
     for (let event = 0; event < size; event++) {
       const at = first + event, begun = starts && starts[at] <= ends[at] ? starts[at] : NaN, from = Number.isNaN(begun) ? ends[at] : begun;
       if (!Number.isNaN(begun) && (!among || own[event] >= 0)) add(2, count - 1, steps[at], own[event], measure(begun, ends[at]));
       if (!event || !(from >= ends[at - 1])) continue;
-      const seconds = measure(ends[at - 1], from);
-      if (!among || own[event - 1] >= 0) add(0, steps[at - 1], steps[at], own[event - 1], seconds);
-      if (!among || own[event] >= 0) add(1, steps[at - 1], steps[at], own[event], seconds);
+      const seconds = measure(ends[at - 1], from), nth = nthOf(steps[at - 1], steps[at]);
+      if (!among || own[event - 1] >= 0) add(0, steps[at - 1], steps[at], own[event - 1], seconds, nth);
+      if (!among || own[event] >= 0) add(1, steps[at - 1], steps[at], own[event], seconds, nth);
     }
   } });
   yield;
-  const aside: number[] = [], byWay = WAYS.map((_, way) => [...keys.keys()].filter((place) => Math.floor(keys[place] / (count * count)) === way));
+  const aside: number[] = [], byWay = WAYS.map((_, way) => [...keys.keys()].filter((place) => Math.floor(keys[place] / (count * count)) % WAYS.length === way));
   /** The spread of what was found last, as a standard error of its sum. */
   const spreadOf = new WeakMap<OwnSteps, number>();
   const found = (group: number, bar: number): OwnSteps | null => {
@@ -108,10 +143,10 @@ export function* ownStepsSlices(table: FlatCases, traces: readonly Trace[], meas
         for (const other of aside) { const at = row + 3 * (1 + other); all -= sums[at]; total -= sums[at + 1]; squares -= sums[at + 2]; }
         const rest = all - mine, took = sums[row + 1 + 3 * (1 + group)];
         if (rest < OTHERS_FEWEST) continue;
-        const usual = (total - took) / rest, mean = total / all, key = keys[place], from = Math.floor(key / count) % count;
+        const usual = (total - took) / rest, mean = total / all, key = keys[place], from = Math.floor(key / count) % count, nth = Math.floor(key / (count * count * WAYS.length));
         pairs++; times += mine; sum += took; due += mine * usual;
         spread += Math.max(0, squares / all - mean * mean) * mine * (1 + mine / rest);
-        gaps.push({ gap: took - mine * usual, at: { from: from === count - 1 ? null : from, to: key % count, mean: took / mine, others: usual } });
+        gaps.push({ gap: took - mine * usual, at: { from: from === count - 1 ? null : from, to: key % count, mean: took / mine, others: usual, ...(nth ? { nth } : {}) } });
       }
       const gap = sum - due, sure = spread > 0 ? Math.abs(gap) / Math.sqrt(spread) : 0;
       if (times < FEWEST || sure < surest || !(gap > 0 ? sum >= LONGER * due : due >= LONGER * sum)) continue;
@@ -140,13 +175,14 @@ export function* ownStepsSlices(table: FlatCases, traces: readonly Trace[], meas
       let any = false;
       for (let event = 0; event < size && !any; event++) any = isOwn(event);
       if (!any) continue;
+      if (again.size) gone.clear();
       for (let event = 0; event < size; event++) {
         const at = first + event, begun = starts && starts[at] <= ends[at] ? starts[at] : NaN, from = Number.isNaN(begun) ? ends[at] : begun;
         if (way === "work") {
           const expected = Number.isNaN(begun) || isOwn(event) ? undefined : usual.get((number * count + count - 1) * count + steps[at]);
           if (expected !== undefined) { times++; took += measure(begun, ends[at]); due += expected; }
-        } else if (event && from >= ends[at - 1] && !isOwn(way === "after" ? event - 1 : event)) {
-          const expected = usual.get((number * count + steps[at - 1]) * count + steps[at]);
+        } else if (event && from >= ends[at - 1]) {
+          const nth = nthOf(steps[at - 1], steps[at]), expected = isOwn(way === "after" ? event - 1 : event) ? undefined : usual.get(((nth * WAYS.length + number) * count + steps[at - 1]) * count + steps[at]);
           if (expected !== undefined) { times++; took += measure(ends[at - 1], from); due += expected; }
         }
       }
@@ -197,7 +233,7 @@ export function ownStepsSentence({ way, mean, others, at }: OwnSteps, words: str
   // Round QF: "A step with Gang “G07” takes 7.6 minutes … Most of that is at “Picking”: 7.5 minutes" for an aisle where nothing but picking is done.
   if (at?.all && duration(at.mean) !== duration(at.others)) {
     const from = at.from === null ? "" : `“${names[at.from]}”`, to = `“${names[at.to]}”`;
-    return [way === "work" ? `${to} ${own} takes ` : way === "after" ? `From ${from} ${own} to ${at.from === at.to ? "doing it again" : to} it takes ` : `From ${from} to ${at.from === at.to ? "doing it again" : to} ${own} it takes `, { b: duration(at.mean) }, ` on average, ${other} ${duration(at.others)}.`];
+    return [way === "work" ? `${to} ${own} takes ` : way === "after" ? `From ${from} ${own} to ${at.from === at.to ? "doing it again" : to} it takes ` : `From ${from} to ${at.from === at.to ? "doing it again" : to} ${own} it takes `, { b: duration(at.mean) }, ` on average${nthWords(at)}, ${other} ${duration(at.others)}.`];
   }
   const line: ComparisonText[] = way === "after" ? [`After a step ${own} the next one ${started ? "starts" : "is done"} `, { b: `${duration(mean)} later` }, ` on average, after the same steps ${other} ${duration(others)} later.`]
     : way === "before" ? [`A step ${own} ${started ? "starts" : "is done"} `, { b: `${duration(mean)} after the one before it` }, ` on average, the same steps ${other} ${duration(others)} after.`]
@@ -211,8 +247,9 @@ export function groupOwnSteps({ way, mean, others, at }: OwnSteps, short: string
     : way === "before" ? [`: its steps ${started ? "start" : "are done"} `, { b: `${duration(mean)} after the one before` }, ` on average, the same steps of others ${duration(others)} after.`]
     : [": its steps take ", { b: duration(mean) }, ` on average, the same ones of others ${duration(others)}.`]), ...mostlyAt(at, names, duration, "of others")];
 }
+const nthWords = ({ nth }: { nth?: number }) => nth ? ` ${["the first time", "the second time", "after that"][nth - 1]}` : "";
 const mostlyAt = (at: OwnSteps["at"], names: readonly string[], duration: (seconds: number) => string, other: string): ComparisonText[] => !at || duration(at.mean) === duration(at.others) ? []
-  : [` Most of that is ${at.from === null ? `at “${names[at.to]}”` : at.from === at.to ? `between “${names[at.to]}” and doing it again` : `between “${names[at.from]}” and “${names[at.to]}”`}: ${duration(at.mean)}, ${duration(at.others)} ${other}.`];
+  : [` Most of that is ${at.from === null ? `at “${names[at.to]}”` : at.from === at.to ? `between “${names[at.to]}” and doing it again` : `between “${names[at.from]}” and “${names[at.to]}”`}${nthWords(at)}: ${duration(at.mean)}, ${duration(at.others)} ${other}.`];
 
 /** Round QF: a sheet of what it takes at the own steps of each value, for the workbooks of Compare and the report. `of`: what the first columns (`heads`) say of it. */
 export const ownStepsTable = (rows: readonly { of: readonly string[]; found: OwnSteps }[], heads: readonly string[], names: readonly string[], unit: string): SheetTable => ({

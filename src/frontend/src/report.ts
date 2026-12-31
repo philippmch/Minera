@@ -82,6 +82,7 @@ import { casesTogether, type HandsCases } from "./hands-cases";
 import { handsNextSentence, type HandsNext } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
+import { leftLyingSentence, LYING_PART, lyingIntro, type LeftLying } from "./left-lying";
 import type { FlatCases } from "./flat-cases";
 import type { SinceRow } from "./since-export";
 import { handWords, systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
@@ -179,6 +180,8 @@ export interface ReportFindings {
   answers?: readonly (WaitingStep | StepWait)[];
   /** Round LM-C108: steps that wait for each other while others go on. */
   spans?: readonly StepSpan[];
+  /** Round LM-C335: how long tasks handed out beside others lie before somebody begins them. */
+  lying?: LeftLying | null;
   endings: CaseEndings | null;
   /** Round LM-C118: the steps marked as an end of the process. */
   endMarks?: readonly string[];
@@ -804,7 +807,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C275: that a donor's gifts come a month apart left no room for whose cancel twice as often.
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
+  // Round LM-C335: a review that lies for four days beside two others waits for whoever does it, not for "“Security Review”", which happened to end last before it.
+  const lies = !stand && f.lying ? leftLyingSentence(f.lying, activityNames, duration) : null, forLying = lies !== null && !inSteps && activityNames[f.lying!.odd!.step] === wait?.to;
+  if (lies) tell({ view: "timing", kind: forLying ? "wait" : "here", part: LYING_PART }, lies);
+  if (wait && !forLying && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.${f.slowCases ? mostSlowWords(f.slowCases, activityNames, duration, wait.to) : ""}`,
   ]);
   // Round LM-C93: a step that mostly rests is no work.
@@ -1456,6 +1462,11 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     { kind: "text", small: true, text: ["Other steps often come between these, so the waits above show only parts of this time."] },
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Cases", right: true }, { header: "Half within", right: true }, { header: "Nine in ten within", right: true }],
       rows: f.spans.slice(0, ROWS).map((span) => [name(span.from), name(span.to), count(span.cases), duration(span.median), duration(span.p90)]) });
+  if (f.lying) waits.push(
+    { kind: "subheading", text: LYING_PART },
+    { kind: "text", small: true, text: [lyingIntro(f.lying)] },
+    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Nine in ten within", right: true }, { header: "Share of all time lain", right: true }],
+      rows: f.lying.steps.slice(0, ROWS).map((step) => [name(step.step), count(step.times), duration(step.median), duration(step.mean), duration(step.p90), shareCell(step.share, 1)]) });
   if (waits.length && measured) waits.unshift({ kind: "text", small: true, text: [measured.trim()] });
   add("waits", waits);
   add("rules", ruleBlocks(f));

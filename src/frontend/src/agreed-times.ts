@@ -5,9 +5,9 @@
 // read as a step, before the gate for most and after it for those who came early, and that one haulier comes late to every second appointment was told nowhere.
 
 /** Columns named as what is agreed on, without a word that it is a plan ("Scheduled …" is one anyway). */
-const AGREED_NAME = /(?<!\p{L})(?:appointments?|appt|booking|booked|bookings?|slot|time ?slot|window|reservation|arrival|departure|visit|session|shift|termin|zeitfenster|rendez ?vous|rdv|creneau|cita|turno|appuntamento|prenotazione|afspraak|tijdslot|wizyta|marcacao|agendamento|avtale|aftale|bokad|bestilt)(?!\p{L})/u;
+const AGREED_NAME = /(?<!\p{L})(?:(?:reserved|reserviert|gebucht|reservee?|reservad[oa]|prenotat[oa]|gereserveerd|geboekt) (?:for|fur|pour|para|per|voor)|appointments?|appt|booking|booked|bookings?|slot|time ?slot|window|reservation|arrival|departure|visit|session|shift|termin|zeitfenster|rendez ?vous|rdv|creneau|cita|turno|appuntamento|prenotazione|afspraak|tijdslot|wizyta|marcacao|agendamento|avtale|aftale|bokad|bestilt)(?!\p{L})/u;
 /** Of what was done rather than agreed: "Appointment made", "Booked at" say when somebody agreed. */
-const MADE = /(?<!\p{L})(?:made|created|entered|requested|confirmed|cancell?ed|booked (?:at|on|by)|actual|real|gebucht|erstellt|angelegt|completed?|finished|ended|closed)(?!\p{L})/u;
+const MADE = /(?<!\p{L})(?:made|created|entered|requested|confirmed|cancell?ed|booked (?:at|on|by)|actual|real|gebucht(?! fur)|erstellt|angelegt|completed?|finished|ended|closed)(?!\p{L})/u;
 /** Whether a column may hold the time a case was agreed for, by its name. */
 export function agreedName(name: string): boolean {
   const words = name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_\s-]+/gu, " ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();

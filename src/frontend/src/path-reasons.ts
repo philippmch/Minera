@@ -13,7 +13,7 @@
 // columns it carried and the case's own columns are compared the same way.
 
 import { cellAt, columnsOf, leanLog } from "./lean-cases";
-import { leastGap } from "./least-gap";
+import { leastGap, leastOfWaits } from "./least-gap";
 import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, numberOrClock, restatesSpan, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
@@ -155,7 +155,8 @@ const FEW_COLUMNS = 6;
  * then tells which of them go with notably longer or shorter times.
  */
 function reasonCollector(traces: readonly Trace[], activities: readonly string[], subject: string, exclude: ReadonlySet<number>, work = false) {
-  const times = numberList(), least = leastGap(traces);
+  // Round LM-C335: an order is on its way for five hours, and that its invoice takes 41 seconds for one client and 3 for the others is a fault all the same.
+  const times = numberList(), least = work ? leastOfWaits(leastGap(traces)) : leastGap(traces);
   /** The case (position in `traces`) of each time. */
   const cases = placeList();
   /** Where each time's event is among its case's, and who did it where only a field of its own says so, by their place among `people` (0: nobody). */

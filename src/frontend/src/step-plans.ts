@@ -27,8 +27,11 @@ const SAMPLED = 400, MOST = 3, MANY_DATES = 20_000;
 /** The planned dates that change from step to step; none of a table whose rows are gone. */
 export const stepPlanSlices = (table: Pick<FlatCases, "steps" | "offsets" | "dates">): Slices<StepPlan[]> => plansOf(table, [], () => findStepPlans(table));
 const plansOf = sharedSlices<StepPlan[]>();
+/** Round LM-C335: the dates of other names that change from step to step, such as when each task was handed out. */
+export const stepDateSlices = (table: Pick<FlatCases, "steps" | "offsets" | "dates">, named: (column: string) => boolean): Slices<StepPlan[]> => datesOf(table, [named], () => findStepPlans(table, named));
+const datesOf = sharedSlices<StepPlan[]>();
 
-function* findStepPlans(table: Pick<FlatCases, "steps" | "offsets" | "dates">): Slices<StepPlan[]> {
+function* findStepPlans(table: Pick<FlatCases, "steps" | "offsets" | "dates">, named: (column: string) => boolean = plannedColumnName): Slices<StepPlan[]> {
   const { steps, offsets, dates } = table, traces = casesOfTable(table), size = offsets.length - 1;
   if (!traces || traces.length !== size) return [];
   const seen = new Map<string, { filled: number; dates: number }>();
@@ -36,7 +39,7 @@ function* findStepPlans(table: Pick<FlatCases, "steps" | "offsets" | "dates">): 
     const value = attributes[key];
     if (!value || key === SEEN_UNTIL) continue;
     let column = seen.get(key);
-    if (!column) seen.set(key, column = { filled: 0, dates: plannedColumnName(key) ? 0 : NaN });
+    if (!column) seen.set(key, column = { filled: 0, dates: named(key) ? 0 : NaN });
     column.filled++;
     if (readsAsDate(value)) column.dates++;
   }
