@@ -22,7 +22,7 @@ import { otherEndSlices, withTurnedDown } from "./other-ends";
 import { overSteps, shownEndMarks } from "./end-marks";
 import { withoutLasting } from "./lasting";
 import { useSyncExternalStore } from "react";
-import { NO_VALUE, type CaseColumns } from "./case-columns";
+import { namedOutcome, NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { leaverSlices } from "./how-far";
 import { numbersOf } from "./number-list";
@@ -32,6 +32,7 @@ import { readStored, writeStored } from "./storage";
 import { unendedSlices } from "./open-steps";
 import { allComplete, shownStillOpen } from "./still-open";
 import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
+import { isGivenUp } from "./verdict-words";
 import type { WorkingSchedule } from "./working-hours";
 import { ascending, inOrder, orderOf } from "./sorted";
 
@@ -271,6 +272,19 @@ export interface TargetResult {
 const over = (seconds: number, limit: number) => seconds > limit + 0.001;
 
 /**
+ * Round LM-C322: the cases a column says were given up ("Status: Fallen through"): what they never came to is not late. Of a law firm's sales that fell
+ * through, each was "late" for the completion there will never be: "With Status “Fallen through” 100% are late".
+ */
+function givenUpOf(columns: CaseColumns | undefined): ((index: number) => boolean) | null {
+  const told = [...columns?.values() ?? []].flatMap(({ label, values, of }) => {
+    if (!namedOutcome(label)) return [];
+    const over = values.map(isGivenUp);
+    return over.includes(true) ? [{ over, of }] : [];
+  });
+  return told.length ? (index) => told.some(({ over, of }) => of[index] !== NO_VALUE && over[of[index]]) : null;
+}
+
+/**
  * How each case of `table` does against each target. `running` (runningCaseSlices) marks the cases still running, and
  * `logEnds` says when each case's log ends: that of the cases up to `until` (two logs in one table end at two times).
  * Round QX: `known`: of logs held against each other, up to when each case is known (ms). One that has not had the time of the target is then not
@@ -281,10 +295,10 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
   const { offsets, steps, ends, starts, names } = table, size = table.ids.length;
   const results: TargetResult[] = [], whole = targets.some(({ span, due }) => !span && !due?.step), leavers = whole ? yield* leaverSlices(table, running) : null;
   // Round LM-C211: an order delivered within the hour was in time, whenever its customer rates it.
-  const asked = whole ? yield* askedAfterOf(table) : null, isAfter = (index: number, step: number) => asked !== null && asked.endsAt[index] >= 0 && asked.asked.includes(step);
+  const asked = whole ? yield* askedAfterOf(table) : null, isAfter = (index: number, step: number) => asked !== null && asked.endsAt[index] >= 0 && asked.asked.includes(step), gaveUp = targets.some(({ span, due }) => span || due) ? givenUpOf(table.columns) : null;
   for (const target of targets) {
     const met = new Int8Array(size).fill(NOT_FOR), took = new Float64Array(size).fill(NaN), waits = new Uint8Array(size);
-    if (target.due) { const margin = new Float64Array(size).fill(NaN); yield* dueSlices(table, target.due, { met, took, waits, margin }, measure, running, logEnds, isAfter); results.push(finished({ target, met, took, waits, margin })); continue; }
+    if (target.due) { const margin = new Float64Array(size).fill(NaN); yield* dueSlices(table, target.due, { met, took, waits, margin }, measure, running, logEnds, isAfter, gaveUp); results.push(finished({ target, met, took, waits, margin })); continue; }
     const column = target.by ? table.columns?.get(target.by.id) : undefined, own = column?.values.map((value) => target.by!.own.get(value) ?? target.seconds);
     const from = target.span ? names.indexOf(target.span[0]) : -1, to = target.span ? names.indexOf(target.span[1]) : -1;
     let log = 0;
@@ -302,7 +316,7 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
           for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === to && ends[at] >= first && ends[at] < reached) reached = ends[at];
           if (reached === Infinity) {
             // Not there yet: late once the time is up, however long it waits by now. A case that ended without it is held to nothing.
-            if (!running[index]) continue;
+            if (!running[index] || gaveUp?.(index)) continue;
             const waited = measure(first, logEnds[log].end);
             if (over(waited, limit)) { met[index] = MISSED; took[index] = waited; waits[index] = 1; } else met[index] = OPEN;
             continue;
@@ -350,7 +364,7 @@ function onlyPlannedOf({ offsets, ends, ids, dates }: FlatCases): ((index: numbe
 
 /** Round LM-C70: the same for a target by each case's date: against its last step, or the last time it reached the target's. */
 function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met, took, waits: waiting, margin }: Required<Omit<TargetResult, "target" | "ended">>, measure: (start: number, end: number) => number, running: Uint8Array,
-  logEnds: readonly { until: number; end: number }[], isAfter: (index: number, step: number) => boolean): Slices<void> {
+  logEnds: readonly { until: number; end: number }[], isAfter: (index: number, step: number) => boolean, gaveUp: ((index: number) => boolean) | null): Slices<void> {
   const { offsets, steps, ends } = table, dates = table.dates?.get(due.id)?.at, wanted = due.step === null ? -1 : table.names.indexOf(due.step);
   if (!dates || (due.step !== null && wanted < 0)) return;
   const neverCame = wanted < 0 ? onlyPlannedOf(table) : null;
@@ -364,7 +378,7 @@ function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met
       for (let at = offsets[index]; at < offsets[index + 1]; at++) if ((wanted < 0 ? !isAfter(index, steps[at]) : steps[at] === wanted) && ends[at] > reached) reached = ends[at];
       // Not there yet: late once the date has passed. A case that stopped long ago is done when all of it counts, and never got to a step.
       const waits = wanted < 0 ? running[index] === RUNNING && reached <= date : reached === -Infinity;
-      if (waits && !running[index]) continue;
+      if (waits && (!running[index] || gaveUp?.(index))) continue;
       if (waits) { reached = logEnds[log].end; if (reached <= date) { met[index] = OPEN; continue; } waiting[index] = 1; }
       if (reached === -Infinity) continue;
       met[index] = reached > date ? MISSED : MET;

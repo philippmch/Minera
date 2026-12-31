@@ -29,13 +29,16 @@ const SAID_ALREADY = 0.9;
 /** A larger table is opened as it is: all of it is read before its first row is written. */
 const LARGEST = 1 << 27;
 
+/** Round LM-C322: what a security team made of an alert once it was closed ("Classification": TruePositive, FalsePositive), as their systems call it. */
+const CLASSED = /^(?:(?:alert|incident|case|final|closing) ?)?(?:classification|determination|klassifizierung|einstufung|clasificaci[oó]n|classificazione)$/iu;
+
 const isEnd = (text: string) => isVerdict(text) || DID_NOT_COME.test(text), runs = (text: string) => STILL_OPEN.test(text) || NOT_DONE.test(text) || RUNNING.test(text);
 const plain = (text: string) => text.trim().toLocaleLowerCase("en");
 
 /** The columns that may say it: by their names, and empty on some of the first rows, with nothing but ends where they are not. */
 function outcomeColumns(names: readonly string[], rows: readonly (readonly string[])[], taken: readonly string[]): number[] {
   return names.flatMap((name, at) => {
-    if (taken.includes(name) || !(saysHowItEnded(name) || saysOutcome(name))) return [];
+    if (taken.includes(name) || !(saysHowItEnded(name) || saysOutcome(name) || CLASSED.test(name.trim()))) return [];
     const texts = rows.map((row) => (row[at] ?? "").trim()), said = texts.filter((text) => !BLANK.test(text));
     return said.length < texts.length && said.every((text) => isEnd(text) || runs(text)) ? [at] : [];
   });

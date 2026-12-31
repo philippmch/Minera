@@ -853,8 +853,11 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   // the rows read here. The number that stands on several rows of its day names none of them, but says that what is on them does not either.
   const dish = ofDay ?? again, lines = !!dish && !idNamed(dish.name) && !personNamed(dish.name) && new Set(dish.values).size <= 0.1 * rows.length && others.some((column) => column !== dish && idNamed(column.name) && new Set(column.values).size >= 0.2 * rows.length && !unique(pairsOf(column)));
   const caseColumn = own ?? (lines ? undefined : dish);
+  // Round LM-C322: and of a kitchen display's, where a dish comes often a day and nothing tells the rows apart: "Item" was the step and the business date its time. The rows of
+  // one check are lines, not its steps, as the next one began before the one above it was over.
+  const linesOfOne = !dish && !own && !names.some(surelyStep) && others.some((column) => !idNamed(column.name) && !personNamed(column.name) && new Set(column.values).size > 1 && new Set(column.values).size <= 0.1 * rows.length) && others.some((column) => idNamed(column.name) && new Set(column.values).size >= 0.2 * rows.length && besideEachOther(pairsOf(column), facts));
   // Round LM-C219: where nothing says whose a row is (a practice's day sheet, whose patients are called Bella and Max), each is a case of its own.
-  const eachRow = !caseColumn && facts.length >= CLOCKS && rows.length >= 5 && !suggestCsvColumns(names).activityColumn && (lines || !names.some((name) => caseNamed(name)));
+  const eachRow = !caseColumn && facts.length >= CLOCKS && rows.length >= 5 && !suggestCsvColumns(names).activityColumn && (lines || linesOfOne || !names.some((name) => caseNamed(name)));
   if (!caseColumn && !eachRow) return null;
   // Round LM-C289: and what few rows have: that a vehicle was refused or left behind. And what has its own day beside its time, when it was booked.
   const seldom = columns.filter((column) => !days.includes(column) && !clocks.includes(column) && !column.planned && !spanName(column.name) && (() => { const filled = column.values.filter(Boolean); return filled.length >= SELDOM && filled.length < Math.max(3, 0.2 * rows.length) && filled.every(looksLikeTimeOfDay); })());
@@ -868,6 +871,22 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
     caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst,
     dates, ...calledOff(names, rows, dates, dayFirst), ...givenUp(names, rows, dates),
   };
+}
+
+/** The part of the rows of one id that begin before the row above them has ended, where they are lines beside each other. */
+const BESIDE = 0.6;
+/** Whether the rows that share an id and a day go on side by side, by their times of day. */
+function besideEachOther(ids: readonly string[], clocks: readonly { values: readonly string[] }[]): boolean {
+  const before = new Map<string, { first: number; last: number }>();
+  let again = 0, beside = 0;
+  ids.forEach((id, row) => {
+    const times = clocks.map(({ values }) => clockSeconds(values[row])).filter((time) => !Number.isNaN(time));
+    if (!id || times.length < 2) return;
+    const own = { first: times[0], last: times.at(-1)! }, other = before.get(id);
+    if (other) { again++; if (secondsOn(own.first - other.first) < secondsOn(other.last - other.first) || secondsOn(other.first - own.first) < secondsOn(own.last - own.first)) beside++; }
+    before.set(id, own);
+  });
+  return again >= 5 && beside >= BESIDE * again;
 }
 
 function rowsBetweenClocks(names: readonly string[], rows: readonly string[][], days: readonly { name: string; index: number; values: readonly string[]; planned: boolean }[], clocks: readonly { name: string; index: number; values: readonly string[] }[]): MilestoneColumns | null {

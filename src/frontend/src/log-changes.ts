@@ -404,6 +404,32 @@ function beginsChange({ group, from, mean }: SlowSpell, { parts }: LogChanges, w
 }
 const A_MONTH = 31 * 86_400_000;
 
+/** Round LM-C322: from this part of a spell's gap on it is told by which cases came, where the cases beside it with the same value are so many. */
+const BY_KIND = 0.6, BESIDE_IT = 20;
+/**
+ * Round LM-C322: "Outpatients of the week of 2 February took 2.2 days less than those before and after" was the first thing said of a hospital's scans:
+ * that week had a few MRIs less, which wait for 11 days and all others for one. Where cases like those that came took as long before and after, no week was
+ * quicker. How long a value's cases take is asked of those beside the spell only: a lot that came within it explains nothing.
+ */
+function* onlyOtherCases({ group, within, around }: SlowSpell, columns: readonly LogPart[], { of, seconds }: Pick<CasePeriods, "of" | "seconds">): Slices<boolean> {
+  const inside = new Set(within), beside = new Set(around), all = [0, 0], cases = [0, 0], side = new Int8Array(of.length).fill(-1);
+  yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (of[index] < 0 || Number.isNaN(seconds[index]) || group && !group.holds(index)) continue;
+    const at = inside.has(of[index]) ? 1 : beside.has(of[index]) ? 0 : -1;
+    if (at >= 0) { side[index] = at; cases[at]++; all[at] += seconds[index]; }
+  } });
+  if (!cases[0] || !cases[1]) return false;
+  const usual = all[0] / cases[0], gap = all[1] / cases[1] - usual, shifted = new Map<string, number>();
+  for (const { by, column, cases: own, toCome } of columns) {
+    if (!column || toCome || saysOutcome(by.slice(by.indexOf(":") + 1))) continue;
+    yield;
+    let sum = 0, before = 0, since = 0;
+    for (let at = 0; at < own.length; at++) { const index = own[at]; if (side[index] === 0) { before++; sum += seconds[index]; } else if (side[index] === 1) since++; }
+    if (before >= BESIDE_IT) shifted.set(by, (shifted.get(by) ?? 0) + (sum / before - usual) * (since / cases[1] - before / cases[0]));
+  }
+  return [...shifted.values()].some((moved) => moved / gap >= BY_KIND);
+}
+
 /** From this part of a slow spell on, what cases did then is all there is to it. */
 const ALL_OF_IT = 0.75;
 /** Round LM-C130: what was otherwise for some months and passed again: how many cases came, how long they took and what of that is holidays, and what they did. */
@@ -415,6 +441,7 @@ function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPa
   const busy = yield* busySpellSlices(when, daysOff, kinds);
   const spells: SlowSpell[] = [];
   for (const spell of slow) {
+    if (yield* onlyOtherCases(spell, columns, took)) continue;
     // In working hours the days off are left out already.
     const own = measure === calendarSeconds ? yield* withDaysOffSlices(spell, cases.table, timed, yield* daysOff(), clock) : spell, causes: Cause[] = [];
     for (const { deed, within, group } of passed) if ((!group || group === spell.group) && deed.kind !== "ends" && within.some((at) => spell.within.includes(at))) causes.push({ deed, does: yield* deedSlices(deed, cases.table) });

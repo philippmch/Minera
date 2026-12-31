@@ -25,7 +25,7 @@ const REPLY_OF = /subject|betreff|onderwerp|asunto|objet|oggetto/;
 const MANY_TEXTS = 40, MOST_STEPS = 60;
 const SAMPLE_ROWS = 400;
 
-export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** Round LM-C133: only the persons are left out. */ persons?: true; /** Round OP: the texts are addresses of pages. */ pages?: true; /** A text and the step it is read as. */ example: [string, string] }
+export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** Round LM-C133: only the persons are left out. */ persons?: true; /** Round LM-C322: the column whose value of the same row is left out ("Assigned to Dry Walls Ltd" beside "Subcontractor"). */ of?: string; /** Round OP: the texts are addresses of pages. */ pages?: true; /** A text and the step it is read as. */ example: [string, string] }
 
 /** Whether a column's texts are sentences that differ in the values they name, not names, codes or free comments. */
 function tellsSteps(name: string, values: readonly string[]): boolean {
@@ -181,22 +181,48 @@ function withoutPerson(text: string, who: string): string | null {
   return /\p{L}{3}/u.test(left) ? left.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : null;
 }
 
+/** Rows whose text names what another column holds, how many different values they name at least, and the part of the texts that begin so which must do it. */
+const NAMING_ROWS = 10, NAMING_PART = 0.05, NAMED_VALUES = 3, SAME_ROW = 0.95;
+const TO_IT = new RegExp(`\\s+(?:${TOWARDS}|${BY})\\s+…$`, "iu");
+/** The text without a value it ends with ("Assigned to Dry Walls Ltd": "Assigned"), null for one that does not. */
+function withoutEnd(text: string, value: string): string | null {
+  const left = text.trim().endsWith(value.trim()) ? withoutPerson(text, value) : null;
+  return left !== null && TO_IT.test(left) ? left.replace(TO_IT, "") : null;
+}
+/**
+ * Round LM-C322: the texts of a table some of which end with what another column of their own row holds: a site's list of defects says "Assigned to Dry Walls
+ * Ltd" beside the subcontractor, and the usual way was "Created → Assigned to Brook Plumbing → …", 24% of the cases, as each of four firms made a step of its
+ * own. Only where all texts that begin so name the value of their row: one handed on to somebody else says something the column does not.
+ */
+function textsNamingColumn(names: readonly string[], rows: readonly string[][]): { index: number; who: number } | null {
+  const step = guessCsvRoles(names, rows).activityColumn, index = names.indexOf(step ?? "");
+  if (index < 0 || rows.length < 20) return null;
+  const who = names.findIndex((_, at) => {
+    if (at === index) return false;
+    const named = new Map<string, { rows: number; values: Set<string> }>();
+    for (const row of rows) { const left = withoutEnd(row[index] ?? "", row[at] ?? ""); if (left === null) continue; const own = named.get(left) ?? { rows: 0, values: new Set<string>() }; own.rows++; own.values.add(row[at].trim()); named.set(left, own); }
+    const told = [...named].filter(([, { rows: count, values }]) => count >= Math.max(NAMING_ROWS, NAMING_PART * rows.length) && values.size >= NAMED_VALUES);
+    return told.length > 0 && told.every(([left, { rows: count }]) => { const begin = new RegExp(`^${left.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(?:${TOWARDS}|${BY})\\s`, "iu"); return count >= SAME_ROW * rows.filter((row) => begin.test((row[index] ?? "").trim())).length; });
+  });
+  return who < 0 ? null : { index, who };
+}
+
 const read = new WeakMap<File, StepTexts>();
 export function keepStepTexts(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
 /** The column of steps made from a file's texts, and the column of the texts. */
 export const stepTexts = (file: File | null | undefined): StepTexts | undefined => file ? read.get(file) : undefined;
 
 /** The table with a column of its texts without the persons they name, or null where that leaves too many. */
-async function fileWithoutPersons(file: File, delimiter: string, names: readonly string[], { index, who }: { index: number; who: number }): Promise<File | null> {
+async function fileWithoutPersons(file: File, delimiter: string, names: readonly string[], { index, who }: { index: number; who: number }, without = withoutPerson): Promise<File | null> {
   const texts = new Set<string>(), persons = new Map<string, Set<string>>();
   await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) {
     if (texts.size > 20_000) return;
-    const values = csvHeaderNames(record, delimiter), said = (values[index] ?? "").trim(), left = withoutPerson(said, values[who] ?? "");
+    const values = csvHeaderNames(record, delimiter), said = (values[index] ?? "").trim(), left = without(said, values[who] ?? "");
     if (said) texts.add(said);
     if (left) persons.set(left, (persons.get(left) ?? new Set()).add(values[who].trim()));
   } });
   // "Triggered through the API." names no person: nothing but the one value ever stands there.
-  const step = (text: string, person: string) => { const left = withoutPerson(text, person); return left && persons.get(left)!.size > 1 ? left : text; };
+  const step = (text: string, person: string) => { const left = without(text, person); return left && persons.get(left)!.size > 1 ? left : text; };
   const kinds = new Set<string>();
   let example: [string, string] | undefined, column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
@@ -209,8 +235,8 @@ async function fileWithoutPersons(file: File, delimiter: string, names: readonly
     values.splice(index + 1, 0, own);
     return values.map((value) => cell(value, delimiter)).join(delimiter);
   }).join("\n") + "\n");
-  if (!example || texts.size > 20_000 || kinds.size < 2 || kinds.size > MOST_STEPS || kinds.size * 2 > texts.size) return null;
-  read.set(written, { index, name: names[index].trim(), column, texts: texts.size, steps: kinds.size, example, persons: true });
+  if (!example || texts.size > 20_000 || kinds.size < 2 || kinds.size > MOST_STEPS || (without === withoutPerson ? kinds.size * 2 > texts.size : texts.size - kinds.size < NAMED_VALUES - 1)) return null;
+  read.set(written, { index, name: names[index].trim(), column, texts: texts.size, steps: kinds.size, example, ...(without === withoutPerson ? { persons: true as const } : { of: names[who].trim() }) });
   return written;
 }
 
@@ -311,7 +337,8 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   // read first; "passed House, Ayes 72, Nays 4" comes thousands of rows on, and each count of votes was a step of its own.
   let index = textsAt(rows);
   if (index < 0 && (truncated || lines.length >= SAMPLE_ROWS)) index = textsAt(await laterRows(file, delimiter, names.length));
-  if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
+  if (index < 0) { const naming = textsNaming(names, rows); const byPerson = naming && await fileWithoutPersons(file, delimiter, names, naming); if (byPerson) return byPerson;
+    const beside = textsNamingColumn(names, rows); return beside && await fileWithoutPersons(file, delimiter, names, beside, withoutEnd); }
   if (shortBeside(names, rows, index)) return null;
   // Every text decides what changes: a value may come back on the first rows only.
   const texts = new Set<string>();
@@ -351,5 +378,6 @@ export function stepTextsText(file: File | null | undefined): string | null {
   if (!found) return null;
   const short = (text: string) => text.length > 90 ? `${text.slice(0, 89)}…` : text;
   if (found.pages) return `The ${found.texts.toLocaleString("en-US")} different addresses in “${found.name}” are of ${found.steps} kinds of page. “${found.column}” holds them without the numbers, names and searches that change in them: “${short(found.example[0])}” is “${short(found.example[1])}”.`;
+  if (found.of) return `Some texts in “${found.name}” end with the “${found.of}” of their row, which made one step several. “${found.column}” holds them without it: “${short(found.example[0])}” is “${short(found.example[1])}”.`;
   return `The ${found.texts.toLocaleString("en-US")} different texts in “${found.name}” say ${found.steps} kind${found.steps === 1 ? "" : "s"} of step ${found.persons ? "and who did each" : "with changing values in them"}. “${found.column}” holds them without the ${found.persons ? "names" : "values"}: “${short(found.example[0])}” is “${short(found.example[1])}”.${found.about ? ` “${found.about}” holds the number most of them name.` : ""}`;
 }

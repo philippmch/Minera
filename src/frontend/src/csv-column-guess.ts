@@ -274,6 +274,8 @@ export const servedIds = (rows: readonly string[][], index: number) => { const v
 const LONG = /^(?:\d+(?:\.|d(?:ays?)?,? ?| days? ))?\d{1,4}:\d{2}(?::\d{2}(?:[.,]\d+)?)?$/i;
 const howLong = (rows: readonly string[][], index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length > 0 && values.every(value => LONG.test(value)); };
 const UUID = /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i;
+/** Round LM-C322: the address of a wallet or the hash of a transaction, as block explorers export them: "To" was the step of a token's way, and 120 wallets its steps, beside the "Method" ("Mint", "Match Orders"). */
+const HEX_ADDRESS = /^(?:0x[0-9a-f]{16,}|(?=.*\d)(?=.*[a-f])[0-9a-f]{32,})$/i;
 // Round LM-C216: not the "Fire Prevention District" of a fire department's calls.
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
 // Round LM-C234: "actcod", "lodnum" and "usr_id", as the warehouses of Blue Yonder (RedPrairie) shorten them.
@@ -904,7 +906,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   if (!kindsSay) guess.activityColumn ??= changes?.field;
   if (!guess.activityColumn) {
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
-    const labels = notDates().filter(column => column.name !== marks?.name && (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !howLong(rows, column.index) && !rows.every(row => UUID.test((row[column.index] ?? "").trim() || "-") || !(row[column.index] ?? "").trim()));
+    const labels = notDates().filter(column => column.name !== marks?.name && (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !howLong(rows, column.index) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || UUID.test(value) || HEX_ADDRESS.test(value); }));
     // Round LM-C67: people ("Attending" beside "Ward") are who did it, not what, unless nothing else is left.
     // Round LM-C68: nor are people called by name ("performer_name", "EMPLOYEE_NAME").
     // Round LM-C88: nor are texts that can be nothing else ("Dr. Koch", "Koch, Anna", "a.koch@…").

@@ -16,12 +16,16 @@ import type { LogCases } from "./over-time";
 import { labelOf, type OutcomeStandOut } from "./outcomes";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, type Slices } from "./slices";
+import { ascending } from "./sorted";
+import { quantile } from "./timing-overview";
 import type { Trace } from "./types";
 
 /** Cases with the value, and others, that do both steps; and of them in the other order, at least. */
 const FEWEST = 30, HOLDERS = 20;
 /** Steps (the most common), pairs of them and columns looked at; findings at most. */
 const MOST_STEPS = 40, MOST_PAIRS = 200, MOST_COLUMNS = 60, TOLD = 2;
+/** The order is told with the step that comes this many times later, or sooner, than in the other cases. */
+const FAR_LATER = 1.5;
 /** The order is the usual one where hardly any of the other cases has it turned, and a value's cases turn it this much more often. */
 const HARDLY = 0.1, MORE_OFTEN = 0.1;
 
@@ -102,10 +106,52 @@ export function* turnedOrderSlices(traces: readonly Trace[], { table, running }:
     yield* read((index, a, b, turned) => { if (pairAt[a * width + b] === item.pair && turned === (step === b)) does[index] = 1; });
     if (!onlyOtherMonths(does, item.of.map((own) => own < 0 ? -1 : Number(own === item.row)), months)) out.push(item);
   }
-  return out.map((item): OutcomeStandOut => ({
+  // How long after a case's start each of the two comes, with the value and without: which of them moved.
+  const comes: OutcomeStandOut["comes"][] = [];
+  for (const { of, row, pair } of out) {
+    const { step, before } = pairs[pair], after: number[][] = [[], [], [], []];
+    yield* read((index, a, b) => {
+      if (pairAt[a * width + b] !== pair || of[index] < 0) return;
+      const begun = ends[offsets[index]], side = of[index] === row ? 0 : 1;
+      after[side].push(first[step] - begun); after[2 + side].push(first[before] - begun);
+    });
+    const [stepOwn, stepOthers, beforeOwn, beforeOthers] = after.map((times) => quantile(ascending(times), 0.5) / 1000), apart = (own: number, others: number) => own > 0 && others > 0 ? Math.max(own / others, others / own) : 0;
+    const sooner = apart(stepOwn, stepOthers), later = apart(beforeOwn, beforeOthers);
+    comes.push(Math.max(sooner, later) < FAR_LATER ? undefined : later >= sooner ? { step: asked[before], own: beforeOwn, others: beforeOthers } : { step: asked[step], own: stepOwn, others: stepOthers });
+  }
+  return out.map((item, at): OutcomeStandOut => ({
     key: item.column.entry.key, level: item.column.entry.level, row: item.column.entry.values[item.row], label: labelOf(item), step: asked[pairs[item.pair].step], before: asked[pairs[item.pair].before],
-    cases: item.cases, held: item.held, others: item.others, othersHeld: item.othersHeld,
+    cases: item.cases, held: item.held, others: item.others, othersHeld: item.othersHeld, ...(comes[at] ? { comes: comes[at] } : {}),
   }));
+}
+
+/** Counted with those that did the step before the other one, no more than this of the difference is left. */
+const LEFT_OF_IT = 0.5;
+
+/**
+ * Round LM-C322: "4% of the cases with Lender “Halcyon BS” that come to “Mortgage offer” go on to “Enquiries raised”, 44% of the others" was the first
+ * thing said of a law firm's sales. The enquiries are raised at every sale, of this lender's long before its late offer. Where the cases that do not go
+ * on to a step have been at it before, nothing came of them otherwise, and which step comes first is told by itself (turnedOrderSlices).
+ */
+export function* withoutDoneBefore(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], found: readonly OutcomeStandOut[]): Slices<OutcomeStandOut[]> {
+  const { offsets, steps } = table, gone = new Set<OutcomeStandOut>();
+  for (const item of found) {
+    const entry = item.after && !item.limit ? breakdowns.find(({ key, level }) => key === item.key && level === item.level) : undefined, row = entry?.values.findIndex(({ value }) => value === item.row.value) ?? -1, grouping = entry && row >= 0 ? columnGrouping(traces, entry) : null;
+    if (!grouping?.placesOf) continue;
+    // Of the value's cases and of the others: how many come to the step it is told after, and how many of those are at the other one at any time.
+    const come = [0, 0], held = [0, 0], after = item.after!;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      if (running[index] === RUNNING) continue;
+      let comes = false, does = false, own = 1;
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) { if (steps[at] === after.step) comes = true; else if (steps[at] === item.step) does = true; }
+      if (!comes) continue;
+      grouping.placesOf!(index, (at) => { if (at === row) own = 0; });
+      come[own]++; if (does) held[own]++;
+    } });
+    const gap = after.held / after.cases - after.othersHeld / after.others, left = held[0] / Math.max(1, come[0]) - held[1] / Math.max(1, come[1]);
+    if (left / gap < LEFT_OF_IT) gone.add(item);
+  }
+  return gone.size ? found.filter((item) => !gone.has(item)) : [...found];
 }
 
 /** The part of the cases with two steps the other way round that must come to a further step, and of that step's cases that must have them so. */

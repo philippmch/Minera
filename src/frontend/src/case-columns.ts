@@ -61,9 +61,9 @@ const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|decli
 /**
  * Round LM-C308: what a yes or a no beside a case says came of it, whatever it is called: "No-show", "Churned", "Readmitted", "Returned", a garage's
  * "Retorno". That 38% of the appointments booked two weeks ahead have No-show "Yes", 14% of the others, was nowhere, and that those with No-show
- * "Yes" had waited longer, which has it the wrong way round, was told in its place.
+ * "Yes" had waited longer, which has it the wrong way round, was told in its place. Round LM-C322: and a kitchen's "Remake", a parcel's "Damaged".
  */
-const IT_HAPPENED = /^(?:case:)?(?:is |was |has |did |had )?(?:no ?shows?|no ?showed|churn(?:ed)?|attrition|attrited|readmi(?:ssion|tted)(?: .*)?|default(?:ed)?|fraud(?:ulent)?|chargeback|reopened|re ?opened|return(?:ed)?|came back|complained|complaint|converted|conversion|retorno|devolvid[oa]|devolucao|devolucion|devuelt[oa]|reclamacao|reclamacion|reclamo|reaberto|reabiert[oa]|reklamation|reklamiert|retour|retourniert|nicht erschienen|kundigung|gekundigt|reclamation|absent|absence|reclamo|reso|klacht|wiedereroffnet|desistencia|evasao|falta|faltou)\??$/;
+const IT_HAPPENED = /^(?:case:)?(?:is |was |has |did |had )?(?:no ?shows?|no ?showed|churn(?:ed)?|attrition|attrited|readmi(?:ssion|tted)(?: .*)?|default(?:ed)?|fraud(?:ulent)?|chargeback|reopened|re ?opened|return(?:ed)?|came back|complained|complaint|converted|conversion|retorno|devolvid[oa]|devolucao|devolucion|devuelt[oa]|reclamacao|reclamacion|reclamo|reaberto|reabiert[oa]|reklamation|reklamiert|retour|retourniert|nicht erschienen|kundigung|gekundigt|reclamation|absent|absence|reclamo|reso|klacht|remakes?|remade|redone|redo|re ?work(?:ed)?|damaged?|defect(?:ive)?|scrapped|spoil(?:ed|t)|escalated|disputed|nacharbeit|nachgearbeitet|beschadigt|beanstandet|eskaliert|mangelhaft|endommage|litige|danneggiat[oa]|danad[oa]|beschadigd|wiedereroffnet|desistencia|evasao|falta|faltou)\??$/;
 const itHappened = (label: string): boolean => IT_HAPPENED.test(unaccented(spaced(label)).replace(/[- ]+/g, " "));
 /** Whether a column of these values says of each case whether that came of it. */
 export function saysWhether(label: string, values: readonly (string | { value: string })[] | undefined): boolean {

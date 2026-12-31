@@ -7,6 +7,7 @@
 // codes are used, so they stand beside the code ("85…") and are found, filtered and compared like any other column.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForHeader } from "./app-logic";
 import { CellRows } from "./csv-cells";
+import { rowsAcross } from "./rows-across";
 import { tableJob } from "./table-jobs";
 import { fileRewrittenBy } from "./table-work";
 
@@ -41,6 +42,9 @@ export function codeGroup(cell: string, { kind, first, length = 0 }: Pick<CodeGr
   const digits = text.replace(/\.0$/, ""), whole = digits.length === length - 1 ? `0${digits}` : digits;
   return whole.length === length ? `${whole.slice(0, first)}…` : "";
 }
+
+/** Whether a column is called for such codes: only then more of a table is looked at than its first rows. */
+const codesNamed = (name: string) => { const own = words(name); return [POSTAL, GOODS, DIAGNOSIS, ACCOUNT].some((names) => names.test(own)); };
 
 /** The columns with such codes, and how each is grouped: by as many signs as leave a few codes in each group. */
 export function codeGroups(names: readonly string[], rows: readonly (readonly string[])[]): CodeGroup[] {
@@ -85,7 +89,10 @@ const groupsJob = tableJob("code groups", ({ delimiter, groups, width }: { delim
 export async function fileWithCodeGroups(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
   if (!header) return null;
-  const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",", names = csvHeaderNames(header, delimiter), groups = codeGroups(names, lines.map((line) => csvHeaderNames(line, delimiter)));
+  const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",", names = csvHeaderNames(header, delimiter);
+  if (!names.some(codesNamed)) return null;
+  // Round LM-C322: a table sorted by its codes has one chapter in its first rows: those from all over it are asked.
+  const groups = codeGroups(names, [...lines.map((line) => csvHeaderNames(line, delimiter)), ...lines.length < 400 && !truncated ? [] : await rowsAcross(file, delimiter, names.length)]);
   if (!groups.length) return null;
   const written = await fileRewrittenBy(file, groupsJob, { delimiter, groups, width: names.length }), columns = groups.map(({ at }) => `“${groupColumn(names[at])}”`);
   read.set(written, `${columns.join(" and ")} ${columns.length === 1 ? "is" : "are"} added: how each code begins, as codes that begin alike belong together.`);

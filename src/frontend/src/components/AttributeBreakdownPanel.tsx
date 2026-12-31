@@ -25,7 +25,7 @@ import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
 import { caseEndingSlices, casesLast } from "../open-cases";
 import { pairsWithoutCancelled, saidOutcomeSentence, withoutCancelled, withoutNextOfCases } from "../said-outcomes";
-import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
+import { furtherStep, comesWords, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useAskAhead } from "./useAskAhead";
 import { useSliced } from "./useSliced";
 import { type Trace } from "../types";
@@ -527,7 +527,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                     onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{withUnits(item.label)}</button>
                   {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
                   {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(outcomeCounts(item).cases)} cases{outcomeAmong(item, activities)} {outcomeDeed(item, activities)}, {others} of the {count(outcomeCounts(item).others)} others{movedLimit(item)[1]}{" "}
-                  {!item.limit && !item.moved && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}
+                  {!item.limit && !item.moved && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}{comesWords(item, activities, duration)}
                   {item.within && <span className="attribute-breakdown-also">{`. ${whereWords(item)}`}</span>}
                   {standOutKeep(item, null)}
                 </li>

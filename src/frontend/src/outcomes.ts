@@ -53,6 +53,8 @@ export interface OutcomeStandOut {
   before?: number;
   /** Round LM-C318: the step those cases go through as well, and hardly any others. */
   leads?: number;
+  /** Round LM-C322: with `before`: which of the two steps comes far later (or sooner) there, and how long after the case's start it typically comes, with the value and with the others (seconds). */
+  comes?: { step: number; own: number; others: number };
   /** Cases with the value that no longer run, and those of them that go through the step. */
   cases: number;
   held: number;
@@ -1036,6 +1038,12 @@ const someHaveBoth = ({ before, cases, row }: OutcomeStandOut): boolean => befor
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);
 /** "go through “Hired”"; "do “Order sent” before “Approved”". */
 export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => someHaveBoth(item) ? `do “${activities[item.step]}” first` : item.after ? `go on to ${outcomeSteps(item, activities)}` : item.before === undefined ? comesTo(activities, item) : `do “${activities[item.step]}” before “${activities[item.before]}”${item.leads === undefined ? "" : ` and go through “${activities[item.leads]}”`}`;
+/**
+ * Round LM-C322: why two steps are the other way round there: "; “Mortgage offer” typically comes 36 days after the start there, 17 days with the others".
+ * That a lender's cases have their enquiries answered before its offer reads as if they did it on purpose, where the lender takes twice as long.
+ */
+export const comesWords = ({ comes }: Pick<OutcomeStandOut, "comes">, activities: readonly string[], duration: (seconds: number) => string): string =>
+  comes ? `; “${activities[comes.step]}” typically comes ${duration(comes.own)} after the start there, ${duration(comes.others)} with the others` : "";
 /** "24% go through “Hired”", and "6%" of the others. */
 export const outcomeShares = (item: OutcomeShares & Pick<OutcomeStandOut, "after">, starts = false): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareOfCases(held, cases, starts), shareOfCases(othersHeld, others)]; };
 /** Round LM-C145: the cases it is told of: those that come to the step they part after, or all. */
