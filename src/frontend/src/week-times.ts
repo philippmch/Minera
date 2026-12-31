@@ -174,6 +174,16 @@ const OWN_GAPS = 3;
 /** The most days that go by from one of these days of the week to the next. */
 const longestGap = (days: readonly number[]): number => Math.max(...days.map((day, at) => (days[(at + 1) % days.length] - day + 7) % 7 || 7));
 
+/** Whether a time is midnight to the millisecond, as one is that was given by its day alone. */
+const atMidnight = (time: number, clock: LogClock): boolean => (time + clockOffset(clock, time) * 60_000) % DAY === 0;
+/**
+ * Round LM-C333: the operations that were called off stand on their day without a time, and "99% of the cases that start between 22:00 and 1:00 end with
+ * “Cancelled”" was the second thing said of a theatre. The cases but those that begin at midnight exactly, where hardly any other begins in that hour.
+ */
+function withoutDayAlone(cases: Int32Array, began: (index: number) => number, clock: LogClock): Int32Array {
+  const kept = cases.filter((index) => !atMidnight(began(index), clock)), alone = cases.length - kept.length;
+  return alone >= 3 && kept.reduce((count, index) => count + Number(hourOf(clock, began(index)) === 0), 0) < 0.1 * alone ? kept : cases;
+}
 /** The hour of the day of a time on the log's clock, and its day of the week from Monday on. */
 export const hourAndDay = (clock: LogClock, time: number): readonly [hour: number, day: number] => [hourOf(clock, time), dayOf(clock, time)];
 /** Round NW: each by itself, for whoever asks it of every event: a pair is an object to make and to clear away. */
@@ -428,7 +438,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   const found: Candidate[] = [];
   let logsOfWaits: Float64Array | null = null;
   /** Times are held against each other by how many are over the middle of all: a few cases of a month each move no typical time. */
-  const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, elapsed: () => Float64Array, until: number, what: Candidate["what"]) => {
+  const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, elapsed: () => Float64Array, until: number, what: Candidate["what"], among = units) => {
     let counted: Float64Array | null | undefined;
     // Round NW: which of the times are over the middle of all is the same for the hours, the days and the months.
     const above = new Map<Float64Array, Uint8Array>(), aboveOf = (seconds: Float64Array) => {
@@ -436,7 +446,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       if (!does) { const middle = median(seconds.slice()); above.set(seconds, does = new Uint8Array(seconds.length)); for (let place = 0; place < seconds.length; place++) if (seconds[place] > middle) does[place] = 1; }
       return does;
     };
-    for (const unit of units) {
+    for (const unit of among) {
       const paused = pauses(unit, until);
       // By the day alone: what comes late in the day is done some time the next morning, which no working hours tell.
       // Round LM-C203: but where it takes a working day more, the hour does tell: what is handed in after 15:00 misses the round of the next morning.
@@ -492,14 +502,17 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   }
   if (over.length >= 2 * FEWEST) {
     const cases = Int32Array.from(over);
-    const lasted = (by: SpanMeasure) => numbersOf(Float64Array, cases, (index) => { const until = ends[offsets[index + 1] - 1], from = moment(began[index]); return until >= from ? by(from, until) : 0; });
-    timed(cases, (unit, place) => start[unit][cases[place]], (place) => moment(began[cases[place]]), lasted(measure), () => office && lasted(office.measure), () => lasted(calendarSeconds), width, { kind: "case" });
-    yield;
+    const clocked = withoutDayAlone(cases, (index) => moment(began[index]), clock);
+    for (const [those, among] of clocked === cases ? [[cases, units] as const] : [[clocked, units.filter((unit) => unit === "hour")] as const, [cases, units.filter((unit) => unit !== "hour")] as const]) {
+      const lasted = (by: SpanMeasure) => numbersOf(Float64Array, those, (index) => { const until = ends[offsets[index + 1] - 1], from = moment(began[index]); return until >= from ? by(from, until) : 0; });
+      timed(those, (unit, place) => start[unit][those[place]], (place) => moment(began[those[place]]), lasted(measure), () => office && lasted(office.measure), () => lasted(calendarSeconds), width, { kind: "case" }, among);
+      yield;
+    }
     for (const step of asked) {
       const does = new Uint8Array(cases.length);
       for (let place = 0; place < cases.length; place++) for (let at = offsets[cases[place]]; at < offsets[cases[place] + 1]; at++) if (steps[at] === step) { does[place] = 1; break; }
       for (const unit of units) {
-        const one: Asked = { places: numbersOf(Uint8Array, cases, (index) => start[unit][index]), does, cases, when: (place) => moment(began[cases[place]]) }, best = bestWindow(one, unit, false, errors);
+        const own = unit === "hour" ? clocked : cases, one: Asked = { places: numbersOf(Uint8Array, own, (index) => start[unit][index]), does: own === cases ? does : does.filter((_, place) => !atMidnight(moment(began[cases[place]]), clock)), cases: own, when: (place) => moment(began[own[place]]) }, best = bestWindow(one, unit, false, errors);
         if (!best || !wide(best.held[0] / best.cases[0], best.held[1] / best.cases[1])) continue;
         // What cases end with, and what they do more often, is told first.
         found.push({ best, asked: one, what: { kind: "step", step }, weight: best.weight * (last[step] >= 0.02 * over.length ? 1.5 : 1) * (best.held[0] * best.cases[1] > best.held[1] * best.cases[0] ? 1.5 : 1) });

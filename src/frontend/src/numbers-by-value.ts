@@ -183,7 +183,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   }
   const errors = errorsAmong(asked), told: (NumberStandOut & { from: Measured })[] = [];
   for (const { item, groups, caseOf, places } of tests) {
-    const found: { group: Group; value: number; gap: number }[] = [];
+    const found: { group: Group; value: number; gap: number; among: Int32Array }[] = [];
     // Round LM-C208: what the steps came to is told by what each adds, not step by step.
     const adds = item.paid && !caseOf && !item.by ? yield* stepsAddSlices(traces, item.values, activities.length, fewest) : null;
     if (adds) {
@@ -202,7 +202,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
         const of: Int32Array = left ?? group.of, [best] = furthest(of, group, places, caseOf, size, errors, fewest);
         if (!best) break;
         // Round LM-C207: that horses weigh more than dogs, and a truck carries more than a van, is what those are. What accidents cost beside other claims is not known by their name.
-        if (item.result || group.kind !== "value" || amountKind(item.label) === 2 || !setsApart(item.values, of.map((value) => value < 0 ? -1 : Number(value === best.value)), OF_ITSELF)) found.push({ group, ...best });
+        if (item.result || group.kind !== "value" || amountKind(item.label) === 2 || !setsApart(item.values, of.map((value) => value < 0 ? -1 : Number(value === best.value)), OF_ITSELF)) found.push({ group, ...best, among: of });
         left = of.map((value) => value === best.value ? -1 : value);
       }
     }
@@ -214,8 +214,11 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     // Round LM-C207: "Repaired" and "Paid" are the same cases, and one finding.
     const through: Int32Array[] = [];
     for (const one of found.filter((other) => !out.has(other)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap))) {
-      const { group, value, gap } = one, read = standing(one).values;
+      const { group, value, gap, among } = one, read = standing(one).values;
       yield;
+      // Round LM-C333: "CNC-08 have lower Scrap: on average 1.6, the others 3.5" only as the others hold CNC-07, whose parts are scrapped four times as
+      // often and which is told before it: without those told before, it has to be apart as well.
+      if (among !== group.of) { const beside = figuresOf(item, among, value); if (!beside || Math.sign(beside.figure - beside.othersFigure) !== Math.sign(gap)) continue; }
       if (onlyOtherMonths(sampled, read.map((other) => other < 0 ? -1 : Number(other === value)), months)) continue;
       if (group.kind === "through") { if (through.some((other) => sameCases(other, group.of))) continue; through.push(group.of); }
       const figures = figuresOf(item, group.of, value);

@@ -13,6 +13,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
+import { placesInTexts } from "./csv-text-places";
 import { shortBeside } from "./csv-said-in-short";
 import { arePages, pageStep, readPages, type PagesRead } from "./page-steps";
 import { mergedBy, stepOf, varyingSteps } from "./program-log";
@@ -302,8 +303,9 @@ async function pagesReading(file: File, delimiter: string, index: number): Promi
 /** Names a place has at least for a step to be read without them, and the part of the steps that may be left. */
 const NAMED_AT = 3, FEWER_STEPS = 2 / 3;
 /** How a column's texts are read: what changes in them, whether they are subjects of mails, and some that tell what they are about. */
-interface StepReading { varying: ReadonlySet<string>; /** Round LM-C221: the people and firms they name. */ names?: Names; mail: boolean; first: readonly string[]; /** Round OP: how addresses of pages are read. */ pages?: PagesRead }
-function stepReader({ varying, names, mail, first, pages }: StepReading) {
+interface StepReading { varying: ReadonlySet<string>; /** Round LM-C221: the people and firms they name. */ names?: Names; mail: boolean; first: readonly string[]; /** Round OP: how addresses of pages are read. */ pages?: PagesRead; /** Round LM-C333: the step and the place of each text that names one. */ places?: ReadonlyMap<string, readonly [string, string]> }
+function stepReader({ varying, names, mail, first, pages, places }: StepReading) {
+  if (places) return { about: null, named: (text: string) => places.get(text.trim())?.[1] ?? "", steps: (text: string) => places.get(text.trim())?.[0] ?? text.trim() };
   if (pages) return { about: null, named: null, steps: eachOnce(pageStep(pages)) };
   // "Order … received" of a mail about order 4711 is what was done with it.
   const about = aboutTexts(first), told = names ? unnamed({ varying, names }) : stepsBy(varying);
@@ -322,6 +324,17 @@ const stepColumnsJob = tableJob("step columns", ({ delimiter, index, column, abo
     return records.written();
   };
 });
+
+/** Round LM-C333: the table with the few places that its steps name in a column of their own, or null. */
+async function fileWithPlacesApart(file: File, delimiter: string, names: readonly string[], rows: readonly string[][]): Promise<File | null> {
+  // Read again once its date and time are joined, the table has them already.
+  if (names.some((name) => /\((?:step|place)(?: \d+)?\)$/.test(name))) return null;
+  const { activityColumn, caseColumn } = guessCsvRoles(names, rows), step = names.indexOf(activityColumn ?? ""), id = names.indexOf(caseColumn ?? "");
+  // The first rows say whether there are any, so that not every table is read to its end.
+  if (step < 0 || id < 0 || !placesInTexts(new Set(rows.map((row) => (row[step] ?? "").trim()).filter(Boolean)), names, rows, { id, step })) return null;
+  const texts = new Set(await differentTexts(file, delimiter, step)), places = placesInTexts(texts, names, rows, { id, step });
+  return places && withStepColumn(file, delimiter, names, step, { reading: { varying: new Set(), mail: false, first: [], places }, texts, kinds: new Set([...texts].map((text) => places.get(text)?.[0] ?? text)) });
+}
 
 /** Whether the columns are an event log's own, "Case ID" and "Activity", with activities that come back. */
 function namesItsSteps(names: readonly string[], rows: ReadonlyArray<readonly string[]>): boolean {
@@ -356,6 +369,7 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   let index = textsAt(rows);
   if (index < 0 && (truncated || lines.length >= SAMPLE_ROWS)) index = textsAt(await laterRows(file, delimiter, names.length));
   if (index < 0) { const naming = textsNaming(names, rows); const byPerson = naming && await fileWithoutPersons(file, delimiter, names, naming); if (byPerson) return byPerson;
+    const placed = await fileWithPlacesApart(file, delimiter, names, rows); if (placed) return placed;
     const beside = textsNamingColumn(names, rows); return beside && await fileWithoutPersons(file, delimiter, names, beside, withoutEnd); }
   if (shortBeside(names, rows, index)) return null;
   // Every text decides what changes: a value may come back on the first rows only.
@@ -388,8 +402,9 @@ async function withStepColumn(file: File, delimiter: string, names: readonly str
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
   let aboutColumn = `${names[index].trim()} (id)`;
   for (let n = 2; names.includes(aboutColumn); n++) aboutColumn = `${names[index].trim()} (id ${n})`;
-  let namedColumn = `${names[index].trim()} (name)`;
-  for (let n = 2; names.includes(namedColumn); n++) namedColumn = `${names[index].trim()} (name ${n})`;
+  const what = reading.places ? "place" : "name";
+  let namedColumn = `${names[index].trim()} (${what})`;
+  for (let n = 2; names.includes(namedColumn); n++) namedColumn = `${names[index].trim()} (${what} ${n})`;
   const changed = [...texts].find((text) => steps(text) !== text);
   if (changed === undefined) return null;
   const written = await fileRewrittenBy(file, stepColumnsJob, { delimiter, index, column, aboutColumn, namedColumn, reading });

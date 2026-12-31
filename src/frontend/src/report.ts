@@ -922,7 +922,11 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (heldBy && handsTold && !then && !team && value && (value.key !== OWNER_KEY || !ownersUnnamed()) && lostAt && amongFirst && !newlyLonger(value.label) && holding.length <= 1 && heldBy.people.length === 1 && sameName(heldBy.people[0].name, value.value) && (lostAt.direction === "before" === !heldBy.after ? lostAt.step : lostAt.neighbour) === heldBy.step) items.splice(handsAt, 1);
   // Round QF: what one machine does at all its steps, before what a part of its cases shows of it.
   const [ownFirst, ownNext] = ownStepsTold(f), ownLine = ownFirst && !newlyLonger(ownFirst.label) && ownStandOutSentence(ownFirst, Boolean(f.started), activityNames, duration);
-  if (ownLine) { tell({ view: "log", kind: ownFirst.found.mean >= FAR_LONGER * ownFirst.found.others && timeLost(ownFirst) >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, [...ownLine, ...(ownNext ? [` With ${ownNext.label} it is ${duration(ownNext.found.mean)}.`] : [])]); of(casesWithValue(ownFirst, total)); }
+  // Round LM-C333: "From “Colis arrivé à l’agence” with Lieu “Marseille” to “Colis en cours de livraison” it takes 4.9 days on average" stood right above that the
+  // cases for Marseille take longer, most of it that very wait: the same parcels by another column.
+  const ownAt = ownFirst?.found.at, ownWithCases = Boolean(ownAt?.all && !ownNext && value && amongFirst && !newlyLonger(value.label) && !goesRound && !f.oneWay && lostAt && value.median > value.othersMedian && value.key !== ownFirst.key && Math.abs(value.cases - ownFirst.row.cases) <= SAME_PART * value.cases
+    && ownAt.to === (lostAt.direction === "before" ? lostAt.step : lostAt.neighbour) && ownAt.from === (lostAt.direction === "before" ? lostAt.neighbour : lostAt.step));
+  if (ownLine && !ownWithCases) { tell({ view: "log", kind: ownFirst.found.mean >= FAR_LONGER * ownFirst.found.others && timeLost(ownFirst) >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, [...ownLine, ...(ownNext ? [` With ${ownNext.label} it is ${duration(ownNext.found.mean)}.`] : [])]); of(casesWithValue(ownFirst, total)); }
   if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: cancelled ? "slight" : opens ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}${origin(value)}`,
   ]); of(casesWithValue(value, total, stepAt(value.step))); }
@@ -990,7 +994,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const third = second ? undefined : telling.find(alsoTold);
   const first = outcome && !known(outcome) && tellsMuch(outcome) ? besidesRest(outcome) : undefined, outcomesTold = [first, second, third].filter((item) => item !== undefined);
   // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
-  const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => (item.step === comes.step || item.twin === comes.step || againElsewhere(item)?.comes === comes) && item.label === `${cause.key} ${cause.words}`));
+  // Round LM-C333: a fifth of one office's listings are "Pending" more than once, right above that a quarter of them go “Back On Market”: that is why they are.
+  const againFor = (item: OutcomeStandOut, comes: NonNullable<CombinedCause["comes"]>) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return comes.held * comes.others > comes.othersHeld * comes.cases && held * others > othersHeld * cases && againThrough(data, comes.step, [item.step, item.twin]); };
+  const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => (item.step === comes.step || item.twin === comes.step || againElsewhere(item)?.comes === comes || againFor(item, comes)) && item.label === `${cause.key} ${cause.words}`));
   // Round LM-C182: that all changes of a medium risk go to the board, unless they are urgent, is how the process is laid out, and stood before which ones are rolled back.
   // Round LM-C192: so is it that all orders of 5,000 or more whose price was changed are approved twice, which three lines told, one an approver.
   const laidOut = ({ causes, comes }: CombinedCause) => comes !== undefined && (!comes.again || causes.length > 1) && comes.held >= LAID_OUT * comes.cases && !endsThere(data, comes.step);
@@ -1176,6 +1182,8 @@ function comesInstead({ variants }: Pick<MineraExport, "variants">, step: number
   return lacking > 0 && there >= INSTEAD * lacking;
 }
 const INSTEAD = 0.8;
+/** Round LM-C333: the part of the cases that two values, or a value and a step, may differ by to be the same ones. */
+const SAME_PART = 0.05;
 /** Round LM-C316: the part of the cases with a bad result from which on it stands with how the process goes. */
 const SOME_FAIL = 0.02;
 /** Whether of the cases that do a step more than once most have been through one of these in between. */
@@ -1242,10 +1250,32 @@ function differenceFirst(lines: readonly SummaryItem["text"][], names: NonNullab
  * take far longer, and whose go another way: before the last of the news where that is far more of them, else where there is room. `more`: findings only the report has.
  */
 export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
+  const found = pickShort(f, null), again = found.shown.find(({ text: [, does] }) => typeof does === "string" && does.startsWith(" of the cases do a step more than once"));
+  // Round LM-C333: "13% of the cases do a step more than once, most often “Out for delivery”" are those that nobody was at home for, told above it.
+  return again && f.repeats && goesOnThrough(f.data, stepsNamed(found.shown.filter((item) => item !== again))) ? pickShort(f, again.text) : found;
+}
+/** The steps that lines tell the cases of a value go through or end with. */
+export const stepsNamed = (items: readonly SummaryItem[]): Set<string> =>
+  new Set(items.flatMap(({ text }) => [...text.map((run) => typeof run === "string" ? run : run.b).join("").matchAll(/of the cases (?:with|that|by) .*?(?:go through|end with) “([^”]+)”/gu)].map(([, name]) => name)));
+/** Whether the cases that do a step more than once are those that go through one of these steps. */
+function goesOnThrough({ variants, activities }: Pick<MineraExport, "variants" | "activities">, names: ReadonlySet<string>): boolean {
+  return [...names].some((name) => {
+    const step = activities.findIndex((activity) => activity.name === name);
+    let again = 0, through = 0, both = 0;
+    for (const { activities: path, count: cases } of variants) {
+      const twice = new Set(path).size < path.length, there = path.includes(step);
+      if (twice) again += cases;
+      if (there) through += cases;
+      if (twice && there) both += cases;
+    }
+    return step >= 0 && both > 0 && both >= (1 - SAME_PART) * again && both >= INSTEAD * through;
+  });
+}
+function pickShort(f: ReportFindings, without: SummaryItem["text"] | null): { shown: SummaryItem[]; more: number } {
   const beside = besideTheRest(f), written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join("");
   // Round LM-C175: "80% of them finish by their Due date, 94% of the cases the filters leave out" and right below "80% of the cases finish by their Due date; 34 are late".
   const held = (f.targets ?? []).map(({ target }) => ` ${targetDoes(target)} ${targetGoal(target)}`).filter((goal) => beside.some((item) => written(item).includes(goal)));
-  const all = summaryItems(f).filter((item) => item.at !== null && !(item.at.kind === "held" && held.some((goal) => written(item).includes(goal)))), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
+  const said = without && written({ at: null, text: without }), all = summaryItems(f).filter((item) => item.at !== null && !(said && written(item) === said) && !(item.at.kind === "held" && held.some((goal) => written(item).includes(goal)))), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
   // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
   // Round PA: three lines on what takes longer in one repository since September left no room for whose tests fail four times as often: the first of them says it, the others come after all else.
   const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news"), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at; });

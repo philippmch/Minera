@@ -14,6 +14,13 @@ import { inWords } from "./json-values";
 const ARROW = /^(.*?)\s*(?:=>|->|→|⇒|➔|➜)\s*(.*)$/;
 const NAMED_ARROW = /^\s*([^:=\n]{2,40}?)\s*:\s*(.*?)\s*(?:=>|->|→|⇒|➔|➜)\s*(.+?)\s*$/;
 const IN_WORDS = /^\s*(?:changed\s+)?(.{2,40}?)\s+(?:(?:was |has been )?(?:changed|updated|set|moved)\s+from|geändert von|wurde von)\s+["“'„]?(.*?)["”'“]?\s+(?:to|auf|zu|in)\s+["“'„]?(.+?)["”'“]?(?:\s+geändert)?\.?\s*$/i;
+/** Round LM-C333: the same of a status in other languages: "Zmiana statusu z "Nowe" na "Opłacone"" (a Polish shop's order log), "Statut modifié de Payée à Expédiée". */
+const STATUS_WORDS: readonly [status: string, change: string, from: string, to: string][] = [
+  ["status(?:u|em)?", "zmian[ay]|zmienion[yo]|zmieniono", "ze?", "na"], ["statut", "chang(?:é|ement)|modifi(?:é|cation)|passé|passage", "de", "à|en"], ["estado", "cambi(?:ado|ó|o)|modificad[oa]|actualizad[oa]", "de", "a"],
+  ["stato", "cambi(?:ato|o)|modificat[oa]|modifica", "da", "a"], ["status|toestand", "gewijzigd|wijziging|veranderd|aangepast", "van", "naar|in"], ["status|estado|situação", "alterad[oa]|alteração|mudou|mudança|atualizad[oa]", "de", "para"],
+  ["status|zustand", "geändert|gewechselt|änderung|wechsel|gesetzt", "von", "auf|zu|nach"], ["status", "ändrad|ändrats|endret|ændret|ändring", "från|fra", "till|til"],
+];
+const STATUS_IN_WORDS = STATUS_WORDS.map(([status, change, from, to]) => new RegExp(`^\\s*(?=[^"“„»]{0,60}(?:${status}))(?=[^"“„»]{0,60}(?:${change}))[^"“„»:]{4,60}?\\s(?:${from})\\s+["“„'«»]?(.+?)["”“'«»]?\\s+(?:${to})\\s+["“„'«»]?(.+?)["”“'«»]?(?:\\s+(?:geändert|gewechselt|gesetzt))?\\.?\\s*$`, "iu"));
 /** Round LM-C109: "from New to Assigned", beside what was changed ("Status changed", Autotask's and many ticket histories). */
 const FROM_TO = /^\s*(?:from\s+["“'„]?(.*?)["”'“]?\s+to|von\s+["“'„]?(.*?)["”'“]?\s+(?:auf|zu|nach)|van\s+["“'„]?(.*?)["”'“]?\s+naar|de\s+["“'„]?(.*?)["”'“]?\s+(?:a|à))\s+["“'„]?(.+?)["”'“]?\s*$/i;
 /**
@@ -49,12 +56,15 @@ export type WrittenChanges =
 const counts = (old: string, now: string) => /^\d+$/.test(now.trim()) && /\s\d+$/.test(old.trim()) && /\p{L}/u.test(old);
 /** Round LM-C132: Rally writes "changed from [Defined] to [In-Progress]". */
 const bare = (value: string) => value.trim().replace(/^\[([^[\]]*)\]$/, "$1");
-const within = (text: string) => { const match = NAMED_ARROW.exec(text) ?? IN_WORDS.exec(text); return match && !counts(match[2], match[3]) && { field: match[1].trim(), old: bare(match[2]), now: bare(match[3]) } || null; };
+const inOtherWords = (text: string): readonly string[] | null => { for (const words of STATUS_IN_WORDS) { const match = words.exec(text); if (match) return [match[0], "Status", match[1], match[2]]; } return null; };
+const within = (text: string) => { const match = NAMED_ARROW.exec(text) ?? IN_WORDS.exec(text) ?? inOtherWords(text); return match && !counts(match[2], match[3]) && { field: match[1].trim(), old: bare(match[2]), now: bare(match[3]) } || null; };
 
 /** Of the entries, the part that must be changes where each of them says that it is one; the others put somebody or a file to the case. */
 const SAID_SO = 0.4;
 /** What a state is called. */
 const STATE = /^(?:status|state|stage|statut|état|estado|stato)$/i;
+
+const SAYS_STATUS = /(?<!\p{L})(?:status\p{L}{0,2}|state|statut|estado|stato|zustand|situação)(?!\p{L})/iu;
 
 /** Round LM-C329: which way something went: a charging station's messages go "CP->CS" or "CS->CP", a bus from one stop to the next. Nothing changed. */
 const WHICH_WAY = /(?:^|[^a-z])(?:direction|richtung|sens|direccion|direzione|direcao|route|strecke|relation|leg|lane|od[ _-]?pair|from[ _-]?to)$/i;
@@ -121,6 +131,9 @@ export async function fileWithWrittenChanges(file: File, sample: string, truncat
   const moves = found.kind !== "beside" || state === undefined ? [] : rows.flatMap((row) => { const name = (row[found.field] ?? "").trim(), match = both((row[found.change] ?? "").trim(), name); return match && about(name) === state ? [match] : []; });
   const left = moves.map(([from]) => from).filter((from) => from && !moves.some(([, to]) => to === from)), begins = left.sort((a, b) => left.filter((one) => one === b).length - left.filter((one) => one === a).length)[0];
   const entry = entryNames(texts), old = free(names, "Old value", "From"), now = free(names, "New value", "To"), fieldName = free(names, "Field", "Changed field");
+  // Round LM-C333: "Order added with status "New"" is the first of the states that later entries change.
+  const stated = found.kind !== "within" ? [] : [...texts].map(within).filter((told) => told && STATE.test(told.field)), firsts = [...new Set(stated.map((told) => told!.old).filter((value) => value.length > 1))].sort((a, b) => b.length - a.length);
+  const opensAs = (text: string) => { const bareText = text.replace(/[\s"”“'«».]+$/u, ""); return SAYS_STATUS.test(text) ? firsts.find((value) => bareText.length > value.length && bareText.endsWith(value) && !/[\p{L}\d]/u.test(bareText[bareText.length - value.length - 1])) : undefined; };
   let example: [string, string] | null = null;
   const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
     const values = csvHeaderNames(record, delimiter);
@@ -145,7 +158,8 @@ export async function fileWithWrittenChanges(file: File, sample: string, truncat
     } else {
       const told = within(change);
       if (told) example ??= [change, told.now];
-      values.push(...told ? [told.field, told.old, told.now] : [entry(change), "", ""]);
+      const first = told ? undefined : opensAs(change);
+      values.push(...told ? [told.field, told.old, told.now] : first !== undefined ? [stated[0]!.field, "", first] : [entry(change), "", ""]);
     }
     return values.map((value) => cell(value, delimiter)).join(delimiter);
   }).join("\n") + "\n");

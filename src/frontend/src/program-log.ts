@@ -151,12 +151,31 @@ export function stepOf(whole: string): string {
   return step;
 }
 
+/**
+ * Round LM-C333: a line of a Celery worker, "INFO/ForkPoolWorker-3] Task mail.deliver[5ccec58f-…] succeeded in 0.88s: None". Its steps read
+ * "/MainProcess] Task mail.deliver ] received", one for each task. A step is what became of the task; which task and which worker are columns.
+ */
+const CELERY = /^([A-Z]{4,8})\/([\w.@-]+)\]\s+(?:(Received) task: |Task )?([\w.-]+)\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22})\][:\s]*(.*)$/s;
+const CELERY_ENDS: readonly (readonly [RegExp, string])[] = [[/^received\b/i, "Received"], [/^succeeded\b/, "Succeeded"], [/^retry\b/, "Retry"], [/^(?:raised unexpected|raised exception|failed)\b/, "Failed"], [/^(?:revoked|terminated|ignored|rejected)\b/, ""]];
+function celeryText(rest: string, time: string, ids: ReadonlyMap<string, string>): Entry | null {
+  const [, level, worker, received, task, id, said] = CELERY.exec(rest) ?? [];
+  if (!id) return null;
+  const known = CELERY_ENDS.find(([begins]) => begins.test(said)), took = /^succeeded in ([\d.]+)s/.exec(said)?.[1];
+  // "retry: Retry in 60s: TimeoutError('renderer did not answer')", "raised unexpected: ValueError('no address')".
+  const why = known && /\b([A-Z]\w*(?:Error|Exception|Timeout|Exceeded|Lost\w*))\b/.exec(said)?.[1];
+  // What the task's own code wrote ("mail.deliver[…]: Sending order 4711") is read as any other line.
+  const written = !received && !known ? readText(said, time, ids) : null;
+  return { time, level: level.replace(/^WARN$/, "WARNING"), source: "", step: received ?? (written ? written.step || task : known![1] || inWords(/^\w+/.exec(said)![0])), text: said.length > MOST_OF_TEXT ? `${said.slice(0, MOST_OF_TEXT)}${VARIES}` : said, fields: new Map([["task_id", id], ["task", task], ["worker", worker], ...took ? [["seconds", took] as const] : [], ...why ? [["error", why] as const] : [], ...written?.fields ?? []]) };
+}
+
 const MOST_OF_LINE = 4000, MOST_OF_TEXT = 500;
 /** Everything a line says after its time and level. `known`: what ids beginning with these letters were called elsewhere in the log. */
 function readText(line: string, time: string, known: ReadonlyMap<string, string>): Entry {
   const fields = new Map<string, string>();
   // Of a line that carries a whole document, its beginning says what happened.
   let rest = (line.length > MOST_OF_LINE && !line.trimEnd().endsWith("}") ? line.slice(0, MOST_OF_LINE) : line).trim(), level = "", source = "";
+  const celery = celeryText(rest, time, known);
+  if (celery) return celery;
   // What docker compose ("shop_1  | ") and Ruby ("I, [… #881]  INFO -- : ") put around it.
   const container = /^([\w.-]+)\s+\|\s+/.exec(rest);
   if (container) { fields.set("container", container[1]); rest = rest.slice(container[0].length); }
@@ -418,6 +437,8 @@ function caseNames(entries: readonly Entry[]): string[] {
   const scored = [...groups].flatMap(([name, values]) => {
     const of = lines.get(name)!, each = of / values.size, steps = [...values.values()].reduce((sum, own) => sum + own.size, 0) / values.size, plain = idName(name);
     // A handful of values, each on hundreds of lines, are a status or a machine; a number with a decimal point is an amount.
+    // Round LM-C333: "task" names one of four kinds of work beside the "task_id" of each.
+    if ((groups.get(`${name}_id`)?.size ?? 0) >= 3 * values.size) return [];
     if (values.size < 2 || steps < 1.5 || each < 1.5 || [...values.keys()].some((value) => /^-?\d*\.\d+$/.test(value))) return [];
     const kind = plain === "process" ? 0.3 : CASE_WORD.test(plain) || plain.split("_").some((word) => CASE_WORD.test(word)) || /^[A-Z]+$/.test(name) || /(^|_)id$|Id$|ID$/.test(name) && !WHO_OR_WHERE.test(plain) ? 1 : WHO_OR_WHERE.test(plain) ? 0.15 : 0.5;
     return [{ name, score: kind * (of / entries.length) * Math.min(1, steps / 3) * (each > 200 ? 0.3 : 1) }];

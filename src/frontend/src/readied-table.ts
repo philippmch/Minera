@@ -26,7 +26,8 @@ import {fileWithoutEnclosing} from "./enclosing-steps";
 import {jsonTableNote} from "./json-table";
 import {sampleEndColumn, sampleStartColumn} from "./step-durations";
 import {runStatesOf} from "./csv-run-states";
-import {fileWithLivedSteps, tellsWholeLives} from "./step-lifecycle";
+import {differentTexts} from "./csv-step-texts";
+import {fileWithLivedSteps, statesOfRuns, tellsWholeLives} from "./step-lifecycle";
 
 export interface TableToOpen {
   file: File;
@@ -105,7 +106,17 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
     if (dated !== file) file = keepLeftOutColumns(file, dated);
   }
   // Round LM-C78: a step's "started" and "completed" (Beginn, Ende…) are written as the start and complete the readers know.
-  const roles = byName, {caseColumn: id, activityColumn: step, lifecycleColumn: lifecycle} = roles;
+  const roles = byName, {caseColumn: id, activityColumn: step} = roles;
+  let lifecycle = roles.lifecycleColumn;
+  // Round LM-C333: unless some runs "failed", which may show only far down: these are the states of runs (below), and the column stays as how each ended.
+  if (joinSteps && id && step && lifecycle && names.includes(lifecycle) && !keepsEveryEvent(picked) && !stepsReadTogether(picked) && runStatesOf(names, rows, {id, step, time: column ?? roles.timestampColumn ?? ""})?.state === lifecycle
+    && statesOfRuns(await differentTexts(file, delimiter, names.indexOf(lifecycle)))) {
+    const without = (from: MineOptions) => Object.fromEntries(Object.entries(from).filter(([key]) => key !== "lifecycleColumn")) as MineOptions;
+    options = without(options);
+    miningOptions &&= without(miningOptions);
+    lifecycle = undefined;
+  }
+  if (!live()) return null;
   const words = id && step && lifecycle ? lifecycleWords(names, rows, {id, step, lifecycle}) : null;
   if (words) {
     file = keepLeftOutColumns(file, await fileWithStepMarks(file, delimiter, lifecycle!, words));

@@ -15,7 +15,8 @@ import { flowOf, runThrough } from "./flow-blocks";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import type { LogCases } from "./over-time";
-import type { ReportText, SummaryItem } from "./report";
+import { stepsIn } from "./lean-cases";
+import { stepsNamed, type ReportText, type SummaryItem } from "./report";
 import { inChunks, type Slices } from "./slices";
 import type { ProcessTreeNode, Trace, VariantStat } from "./types";
 import { unusualAsRule, unusualCases, unusualSoFar, type UnusualStep } from "./unusual-times";
@@ -109,12 +110,29 @@ export function* timeCaseSlices(steps: readonly UnusualStep[], traces: readonly 
   return yield* oddCases("times", unusualAsRule(unusualCases(steps), traces), traces, cases, clock, { from, to, off });
 }
 
+/**
+ * Round LM-C333: "11% of the cases do not go the usual way: 32% of those with 민원유형 “불법주정차”" stood below that 32% of the cases of the traffic office end
+ * with “반려”: the same 69 cases, by what they go through instead. Whether they are (nearly) all of those with a step told of.
+ */
+function takeStepTold(odd: readonly number[], told: readonly SummaryItem[], { traces, names }: { traces: readonly Trace[]; names: readonly string[] }): boolean {
+  const steps = [...stepsNamed(told)].map((name) => names.indexOf(name)).filter((step) => step >= 0);
+  if (!steps.length) return false;
+  const off = new Set(odd);
+  return steps.some((step) => {
+    let through = 0, both = 0;
+    for (let index = 0; index < traces.length; index++) if (Array.prototype.includes.call(stepsIn(traces[index]), step)) { through++; if (off.has(index)) both++; }
+    return both >= SAME * odd.length && both >= SAME * through;
+  });
+}
+/** The part of two groups of cases that lies in both for them to be the same ones. */
+const SAME = 0.95;
+
 const WORDS = { way: "cases that do not go the usual way", times: "cases with an unusual time between two steps" };
 /** Where on its view each of them is told. */
 const PARTS = { way: "Which cases do not go the usual way?", times: undefined };
 
 /** The line of each, beside those `told` already: what these say of the same value, or (round RB) of the same cases by another one, or of times since then, is not said again. */
-export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[]): SummaryItem[] {
+export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[], log?: { traces: readonly Trace[]; names: readonly string[] }): SummaryItem[] {
   const lines = told.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   return found.flatMap(({ kind, cases, of, often, over, step }) => {
     const which: ReportText[][] = [], since = over && over.since !== null ? over.periods[over.since].name : null;
@@ -123,7 +141,7 @@ export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[
     const amounts = often && /^[\d.,\s]+$/.test(often.value) ? [often.label, often.label.replace(/\s*\([^)]*\)$/, "")] : [], inRange = lines.some((line) => amounts.some((name) => [" of ", " in ", " under ", " over "].some((word) => line.includes(`with ${name}${word}`))));
     // Nor that one of several processes goes another way than the one most cases follow.
     const process = often && kind === "way" && told.some(({ kinds }) => kinds?.includes(often.label));
-    if (often && !inRange && !process && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
+    if (often && !inRange && !process && !(kind === "way" && log && takeStepTold(cases, told, log)) && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
       which.push([{ b: `${smallShare(often.broken, often.of)} of those with ${often.label} “${often.value}”` }, `, ${often.others.broken ? smallShare(often.others.broken, often.others.of) : "none"} of the others`]);
     if (since !== null && !(kind === "times" && lines.some((line) => line.startsWith(`Since ${since} `)))) {
       const shares = sinceShares(over!)!;

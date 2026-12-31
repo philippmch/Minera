@@ -127,6 +127,15 @@ function calledOff(names: readonly string[], rows: readonly string[][], dates: r
   const planned = dates.find((date) => date.why === "plan" && !date.notes && date.filled >= 0.95 * rows.length), told = planned && flag === undefined ? calledOffStatus(names, rows, dates, planned, dayFirst) : {};
   return planned && (flag !== undefined || told.flag !== undefined) ? { calledOff: { flag: flag ?? told.flag!, at: planned.name, ...(planned.day ? { day: planned.day } : {}), ...(told.values ? { values: told.values } : {}) } } : {};
 }
+/**
+ * Round LM-C333: a theatre's register, a clinic's day sheet or a tour's list has its day in one column and no planned time: 68 operations that
+ * were cancelled were left out as rows without a time, and with them that ENT loses one in five. They stand on their day.
+ */
+function calledOffOn(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], day: string, dayFirst: boolean): { calledOff?: CalledOff } {
+  const found = calledOff(names, rows, dates, dayFirst);
+  if (found.calledOff || dates.some((date) => date.name === day)) return found;
+  return calledOff(names, rows, [...dates, { name: day, filled: rows.length, step: false, why: "plan" }], dayFirst);
+}
 /** Round LM-C307: whether a cell says that its row was called off: "ja" under "Ausfall", or "Cancelled" under "Status". */
 export const saysCalledOff = (column: string, cell: string): boolean => CALLED_OFF.test(column.trim()) ? IS_SO.test(cell) : isGivenUp(cell);
 /**
@@ -888,7 +897,7 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const dayFirst = slashDatesDayFirst([...days, ...columns.filter(({ name }) => whole.some((date) => date.name === name))].flatMap((column) => column.values.filter(Boolean)));
   return {
     caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst,
-    dates, ...calledOff(names, rows, dates, dayFirst), ...givenUp(names, rows, dates),
+    dates, ...calledOffOn(names, rows, dates, main.name, dayFirst), ...givenUp(names, rows, dates),
   };
 }
 

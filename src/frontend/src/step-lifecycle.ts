@@ -46,6 +46,15 @@ const WAIT_COLUMN = "waiting since", OUTCOME_COLUMN = "step outcome";
 export const wholeLifecycle = (words: Iterable<string>): boolean => wholeLife(new Set([...words].map(stepMoment)));
 const wholeLife = (moments: ReadonlySet<StepMoment | null>) => !moments.has(null) && moments.has("start") && moments.has("complete") && moments.size > 2;
 
+/**
+ * Round LM-C333: whether the words are the states of runs and not a lifecycle's: among "STARTED" and "COMPLETED" a few runs "FAILED", which no
+ * lifecycle knows. Read as a lifecycle these stood as steps that never ended, and nothing said that they failed.
+ */
+export const statesOfRuns = (words: readonly string[]): boolean => {
+  const states = words.map(runState);
+  return states.every((state) => state !== null) && states.includes("complete") && states.some((state) => state !== "complete") && words.some((word) => stepMoment(word) === null);
+};
+
 export interface Moment { step: string; moment: StepMoment; /** The instant, in ms, and the text it was written as. */ at: number; time: string }
 /** One step of a case. `row` is the event that stands for it: its end, or where it never ended its first. */
 export interface LivedStep { row: number; start?: string; waiting?: string; /** Milliseconds. */ held: number; paused: boolean; outcome: "completed" | "aborted" | "withdrawn" | "skipped" | "not finished" | "not begun" }

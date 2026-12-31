@@ -58,6 +58,30 @@ export function runStatesOf(names: readonly string[], rows: readonly (readonly s
   return null;
 }
 
+/** What a table calls the things that a scheduler runs. */
+const RUN_THING = /^(?:(?:etl|batch|load|sub|child)[ _-]?)?(?:job|task|step|process|procedure|proc|package|mapping|workflow|session|script|module|component|activity|operation|program|routine|notebook|stage|phase|schritt|prozess|aufgabe|tache|etape|tarea|proceso|paso)(?:[ _-]?(?:name|desc|description|label|key|bezeichnung))?$/;
+/**
+ * Round LM-C333: what was run, where a table says of each run that it started and that it completed or failed: an audit table kept by hand
+ * ("batch_id", "job_name", "status", "log_time") opened with "STARTED" and "COMPLETED" as its only steps, and its six jobs were nowhere.
+ */
+export function ranBeside(names: readonly string[], rows: readonly (readonly string[])[], status: number, caseIndex: number): string | undefined {
+  const at = (row: readonly string[], column: number) => (row[column] ?? "").trim();
+  if (caseIndex < 0 || status < 0 || rows.length < 2 * FEWEST || !rows.every((row) => runState(at(row, status)))) return undefined;
+  return names.find((name, column) => {
+    if (column === status || column === caseIndex || !RUN_THING.test(name.trim().replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFD").replace(/\p{M}/gu, ""))) return false;
+    const runs = new Map<string, { open: number; closed: number }>(), things = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const id = at(row, caseIndex), thing = at(row, column), key = `${id}\u0000${thing}`, known = runs.get(key) ?? { open: 0, closed: 0 };
+      if (!thing) return false;
+      if (runState(at(row, status)) === "complete") known.closed++; else known.open++;
+      runs.set(key, known);
+      things.set(id, (things.get(id) ?? new Set()).add(thing));
+    }
+    const whole = [...runs.values()].filter(({ open, closed }) => closed > 0 && open >= closed).length;
+    return whole >= FEWEST && whole >= MOST_WHOLE * [...runs.values()].filter(({ closed }) => closed > 0).length && [...things.values()].filter((own) => own.size > 1).length * 2 > things.size;
+  });
+}
+
 const listed = (words: readonly string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 
 /** What is said of a table read so. `words`: the states as the table writes them. */

@@ -27,6 +27,7 @@ import {prospectBeside, shiftColumns} from "./csv-shifts-and-prospects";
 import {sampleEndColumn} from "./step-durations";
 import {BED_STEP} from "./bed-moves";
 import {inOwnLanguage} from "./own-language";
+import {ranBeside} from "./csv-run-states";
 
 const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const CLOCK = "(?:[ T,]+\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?)?";
@@ -1357,6 +1358,9 @@ export function kindBeside(names: readonly string[], rows: readonly string[][], 
     const kinds = names.map((name) => /^(\S.*?)[ _-]?type$/.exec(folded(name).trim())?.[1]), kind = kinds.findIndex((own, index) => own !== undefined && index !== status && index !== caseIndex && names.some((name) => /^(?:date|time)[ _-]?(?:time)?$/.test(folded(name).trim().startsWith(own) ? folded(name).trim().slice(own.length).replace(/^[ _-]/, "") : "")));
     return kind >= 0 && new Set(rows.map((row) => row[kind] ?? "")).size <= 40 && movesOf(rows, kind, caseIndex) > 2 * movesOf(rows, status, caseIndex) ? names[kind] : undefined;
   }
+  // Round LM-C333: "STARTED" and "COMPLETED" stand once for each of the jobs beside them.
+  const ran = ranBeside(names, rows, status, caseIndex);
+  if (ran) return ran;
   // Round PA: "success", "failed" and "upstream_failed" are how a pipeline's tasks went, and "task_id" ("extract", "load") which they were.
   if (tellsRuns(rows, status)) {
     const task = names.find((name, index) => index !== status && index !== caseIndex && TASK_ITSELF.test(folded(name).trim()) && new Set(rows.map(row => row[index] ?? "")).size <= rows.length * 0.5 && movesOf(rows, index, caseIndex) > movesOf(rows, status, caseIndex));

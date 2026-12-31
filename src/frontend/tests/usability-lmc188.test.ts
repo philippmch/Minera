@@ -48,7 +48,8 @@ describe("round LM-C188: a step that only cases of one kind run into", () => {
   it("is among the first lines, before how many cases repeat a step", () => {
     const lines = linesOf(STAGES, laptops(0.4)), repeats = lines.findIndex((line) => line.includes("do a step more than once"));
     expect(told(0.4)).toBeGreaterThanOrEqual(0);
-    expect(repeats).toBeGreaterThan(told(0.4));
+    // Round LM-C333: those that repeat a step are the very ones whose imaging failed: not said a second time.
+    expect(repeats).toBe(-1);
     expect(told(0.18)).toBeGreaterThanOrEqual(0);
   });
 

@@ -121,6 +121,8 @@ describe("round LM-C261: a trouble of two things together", () => {
       return made(index, [[0, start, "Desk"], [1, start + 5 * HOUR, "Lucia"], [2, start + 30 * HOUR, firm], ...(back ? [[3, start + 120 * HOUR, "Desk"], [2, start + 150 * HOUR, firm]] : []) as Step[], [4, start + 200 * HOUR, "Desk"]], Infinity, { District: district, Firm: firm, Pipe: old ? "old" : "new" });
     });
     const { lines } = findingsOf(["Reported", "Inspected", "Repaired", "Reported again", "Closed"], traces), at = lines.findIndex((line) => /^3\d% of the cases with Firm “Aguasur” and District “North” go through “Reported again”/.test(line));
-    expect(at).toBeGreaterThanOrEqual(0); expect(at).toBeLessThan(lines.findIndex((line) => /do a step more than once/.test(line)));
+    expect(at).toBeGreaterThanOrEqual(0);
+    // Round LM-C333: these are the very cases reported again, so the second line is not said any more.
+    expect(lines.findIndex((line) => /do a step more than once/.test(line))).toBe(-1);
   });
 });
