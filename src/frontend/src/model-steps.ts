@@ -21,7 +21,8 @@ const FORMS = new Map(Object.entries({ sent: "send", paid: "pay", made: "make", 
   gesendet: "send", gesandt: "send", versandt: "versend", geschrieben: "schreib", unterschrieben: "unterschreib", eingegangen: "eingeh", ausgegangen: "ausgeh", abgeschlossen: "abschliess", angenommen: "annehm", uebernommen: "uebernehm", vorgenommen: "vornehm", entschieden: "entscheid", beschlossen: "beschliess", getroffen: "treff", gestrichen: "streich", erhalten: "erhalt", angeboten: "anbiet", bezogen: "bezieh", eingezogen: "einzieh", ueberwiesen: "ueberweis", abgewiesen: "abweis", zurueckgewiesen: "zurueckweis", angerufen: "anruf", abgebrochen: "abbrech", besprochen: "besprech", begonnen: "beginn", geliefert: "liefer" }));
 /** Round RK: words for one and the same work, by their stems: "Erinnerung senden" is "Erinnerung verschickt". */
 const ALIKE = new Map(Object.entries({ verschick: "send", versend: "send", schick: "send", zuschick: "send", zusend: "send", abschick: "absend", dispatch: "send" }));
-const PREFIXED = /^(ab|an|auf|aus|bei|durch|ein|fest|frei|gegen|her|hin|los|mit|nach|nieder|um|unter|vor|weg|weiter|wieder|zu|zurueck|zusammen|bereit|statt|teil)ge(?=[a-z]{3})/;
+/** "geprüft" has a "ge" of its form, "eingehen" and "freigeben" one of their own. */
+const PREFIXED = /^(ab|an|auf|aus|bei|durch|ein|fest|frei|gegen|her|hin|los|mit|nach|nieder|um|unter|vor|weg|weiter|wieder|zu|zurueck|zusammen|bereit|statt|teil)ge(?![bh]en$)(?=[a-z]{3})/;
 const ENDING = /(?:ations?|ierungen|ierung|ungen|ung|ments?|ings?|ed|ieren|iert|tion|ions?|als?|en|et|te|es|er|e|t|s|n)$/;
 
 const unprefixed = (word: string) => word.replace(PREFIXED, "$1").replace(/^ge(?=[a-z]{3,}(?:t|en)$)/, "");
@@ -36,11 +37,22 @@ export function wordStem(word: string): string {
   return ALIKE.get(stem) ?? stem;
 }
 
+/** Round RN: procedures tell what is done, "Der Antrag geht ein", "Die Bank zahlt das Darlehen aus": the verb with its other half before it again. */
+const APART = /^(?:ab|an|auf|aus|bei|durch|ein|fest|frei|los|mit|nach|vor|weg|weiter|zu|zurück|zusammen|bereit)$/;
+function joinedVerb(words: string[]): string[] {
+  const last = words.length - 1;
+  if (last < 1 || !APART.test(words[last])) return words;
+  const verb = (form: RegExp) => (word: string, index: number) => index < last && form.test(word) && !SMALL.has(stepSpelling(word)) && !NOT.has(stepSpelling(word));
+  // "Die neuen Unterlagen gehen ein": several do it, and words before them may end alike.
+  const one = words.findIndex(verb(/^\p{Ll}{2,}t$/u)), at = one >= 0 ? one : words.reduce((found, word, index) => verb(/^\p{Ll}{2,}en$/u)(word, index) ? index : found, -1);
+  return at < 0 ? words : words.flatMap((word, index) => index === last ? [] : index === at ? [words[last] + word] : [word]);
+}
+
 interface Words { stems: string[]; not: boolean; numbers: string; /** Its words as one, for a name written together elsewhere. */ whole: string; }
 function wordsOf(name: string): Words {
   // "2.1 Antrag prüfen", "A07 - Check": how a drawing numbers its steps is no part of their names.
   const bare = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replace(/^\s*(?:[A-Za-z]{0,2}\d+(?:\.\d+)*[.):]?\s*[-–:.)]*\s+)(?=\p{L})/u, "");
-  const all = bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean), said = all.map((word) => stepSpelling(word)), kept = all.filter((_, index) => !SMALL.has(said[index]) && !NOT.has(said[index]));
+  const all = joinedVerb(bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean)), said = all.map((word) => stepSpelling(word)), kept = all.filter((_, index) => !SMALL.has(said[index]) && !NOT.has(said[index]));
   const stems = (kept.length ? kept : all).map(wordStem).filter(Boolean);
   return { stems, not: said.some((word) => NOT.has(word)), numbers: said.filter((word) => /^\d+$/.test(word)).join(" "), whole: kept.map((word) => unprefixed(stepSpelling(word))).join("") };
 }

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–RF (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–RN (2026-11-05 to 2026-12-31, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,49 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round RN, the hundred-ninetieth usability round: whoever has no drawing of the process writes its steps down as a list, and the scores of a check against one's own model agree with each other
+(big logs/speed/memory line, on RM, with LM-C327 merged). Frontend only.
+
+RI to RM made much of a drawing, but whoever has none could only hold the cases against the main paths. How the work should go mostly stands in a procedure, a mail or a table, one step a line. And a check that said "75% of the cases do what the model says" had a tile below it with "0.0% cases that fit, 0 of 5,200".
+
+| | before | now |
+|---|---|---|
+| No drawing of the process | only the main paths | "Write the steps down…" on Conformance: one step a line, the picture beside it as one types, which steps the log has, and all a drawing gets: check, times, choices, lanes, versions, report, "Download as BPMN" |
+| What to write | – | it starts with the main paths as text; "(if needed)", "If Amount over 25,000: …", "Otherwise: …", questions with yes and no, "In any order:", "One of:", "back to …", "(max. 5 days)", "after 3 days:", "Whole process: max. 45 days", "[Treasury]" or "Treasury: …"; German as well |
+| A procedure's numbered text, a table copied out of Excel or a wiki (step, who, deadline, condition), a Mermaid chart | – | pasted there and read; Word, Excel and PDF files say to do so |
+| A list that was checked | – | "Change the steps…" opens it again, also after a reload and from the downloaded BPMN file, which has the text in it |
+| Own model with a step taken out of the count ("Leave it out") | "75% … do what the model says" above "0.0%", fitness and cost of the solver | the same cases in both (82% and 81.9%), "Steps that fit: 39,938 of 44,552", "2 differences" at a path; the discovered models keep their scores |
+| "max. 5 days" where the step before was left out | not counted | counted from the last drawn step before it, and said: "20 of them left out “X” and are counted from the step before." |
+| "Of 5,394 cases 4,338 go to the end" where a step that may be left out follows another | wrong | "go on to “Abgelehnt” or “Unterlagen geprüft”" |
+| "Der Antrag geht ein", "Unterlagen gehen ein", "Rechnung freigeben" beside "freigegeben" | not found, or unsure | the log's steps |
+
+What changed:
+- written-process.ts (new): text in, `Sketch` out, then as every drawing of RM (`sketchesAsBpmn`). `writtenProcess` (names of the log are left whole, whatever stands in them), `pathsAsText` (the main paths as such a text), `textOf`/`withText` (the text travels in the file as `<documentation textFormat="text/x-minera-steps">`), `writtenBefore`.
+- components/WrittenSteps.tsx (new); Conformance.tsx and OwnModel.tsx: the buttons, and the tiles of an own model from `countedAlignments`, `stepsThatFit`, `differencesIn` (own-model.ts).
+- model-flow.ts: `earlier`; model-deadlines.ts: `Deadline.earlier`, `DeadlineKept.farther`. model-versions.ts: a list that is put right is no new version of the process, a list after a drawing is.
+- model-steps.ts: `joinedVerb`; the "ge" of "eingehen" and "freigeben" is the verb's own.
+
+Timed (left open by RM): 861,729 events with the Visio drawing: checked after 2.8 s, settled 0.8 s later, longest stop of the page 0.14 s; as BPMN 3.0 s and 0.26 s; 610,760 events with a second version beside the first 2.6 s. Nothing to mend. The list opens in 0.16 s on 610,760 events, and typing never stops for more than 0.12 s.
+
+Checked: the whole frontend test run with LM-C327 merged: 17,242 of 17,242, in two shards side by side (20 minutes this time, the build and the browser ran beside it). In Chrome: 5,200 invoices and 5,400 German loans, with a list, a copied table, a German procedure and a Mermaid chart; phone, dark, reload, the report as a web page. Counted apart from the app in Python: 1,107 valuations later than 7 days and one still open, 658 offers later than 3. No C++ changed. Thirty-one rules of this round switched off one at a time: a test fails for each, for five of them only after the tests were sharpened.
+
+Lessons:
+- Never put a user's text into the second argument of `replace` as a string: "over $1,000" has "$1" in it. The text of a list with an amount in dollars broke its own file; found by reading the code, not by any walk.
+- A log's own names come first: "Create -> Release" is one step of one log.
+- A number at the top of a page and a tile below it have to be counted by one function.
+
+Ideas for RO, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The former version is only checked against a log if it was opened in it; the page asks for it. It could check both by itself. Compare holds groups against one version, not against both.
+- The steps written down could be offered where the main paths are told ("In short", the report): "Is this how it should go?".
+- A list cannot say that a step may come at any time ("Customer calls"); taking it out of the count does it.
+- Drawings: a process that goes on on another page is read as one process a page; SmartArt, PlantUML, ARIS (.aml) and XPDL are not read. A diamond that is a step ("Approval") is one in the check but not in a simulation.
+- A way that ends everything (a "terminate" end) while others go on: the others are still asked for.
+- Token replay, footprints and decisions of a drawing use the log's names; "Simulate this model" still takes the drawing's own.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and "Simulate a log" were not redone.
+- Object-centric comparison: nothing is said of how kinds go together, and it has no download.
+- The smaller ones under "Ideas for RJ" below stand.
 
 Round RM, the hundred-eighty-ninth usability round: a process drawn in draw.io, Visio, PowerPoint or Mermaid is a model like a BPMN file, and a model without places gets a picture
 (big logs/speed/memory line, on RL, with LM-C326 merged). Frontend only.

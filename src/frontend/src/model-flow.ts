@@ -17,6 +17,8 @@ export interface ModelFlow {
   /** Round RK: the log's steps cases come to any place of the drawing from, and those that come next after it. */
   comes(id: string): Reach;
   goes(id: string): Reach;
+  /** Round RN: every step of the log that stands before a place of the drawing, however far, and not after it as well. */
+  earlier(id: string): ReadonlySet<string>;
   choices: readonly ModelChoice[];
 }
 
@@ -75,6 +77,9 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
     }
     return { steps, ends };
   };
+  /** All there is from a place on, one way or the other. */
+  const allFrom = (id: string, next: (id: string) => readonly string[]) => { const come = new Set<string>(), waiting = [...next(id)]; for (let at = 0; at < waiting.length; at++) if (!come.has(waiting[at])) { come.add(waiting[at]); waiting.push(...next(waiting[at])); } return come; };
+  const earlier = (id: string) => { const later = allFrom(id, (own) => byId.has(own) ? follows(own).to : []); return new Set([...allFrom(id, (own) => back.get(own) ?? [])].flatMap((own) => own === id || later.has(own) ? [] : inLog.get(own) ?? [])); };
   const notes = notesOf(file, process);
   const choices = nodes.flatMap((node): ModelChoice[] => {
     const flows = out.get(node.id) ?? [];
@@ -94,7 +99,7 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
     }
     return null;
   }
-  return { choices, before: (id) => inLog.has(id) ? reachBack(id) : null, comes: reachBack, goes: (id) => { const node = byId.get(id); return node ? reach(after(node)) : { steps: new Set(), ends: false }; } };
+  return { choices, before: (id) => inLog.has(id) ? reachBack(id) : null, comes: reachBack, earlier, goes: (id) => { const node = byId.get(id); return node ? reach(after(node)) : { steps: new Set(), ends: false }; } };
 }
 
 /** So far from a step a remark still stands beside it, in heights of a step; and so much farther the next one must be. */

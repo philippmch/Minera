@@ -6,8 +6,10 @@ import { CheckedCases, type CheckedLog } from "./CheckedCases";
 import { modelCheck, type ModelCheck } from "../model-check";
 import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
 import { DRAWING_FILES, DrawingError } from "../drawing-file";
-import { knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
+import { countedAlignments, differencesIn, knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, stepsThatFit, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
 import { keepFormer, knownOfVersion } from "../model-versions";
+import { pathsAsText, textOf, writtenBefore } from "../written-process";
+import { WrittenSteps } from "./WrittenSteps";
 import { OwnModelNames, OwnModelResult, type OwnModelView } from "./OwnModel";
 import { modelPaths } from "../model-paths";
 import { MainStepsOffer } from "./MainStepsOffer";
@@ -250,6 +252,8 @@ export function Conformance({
   /** Round RI: a model whose steps were found in the log by their names; `asked`: one of which hardly any were, before it is checked. */
   const [own, setOwn] = useState<OwnModel | null>(kept?.own ?? null), [asked, setAsked] = useState<OwnModel | null>(null);
   const logNames = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
+  /** Round RN: the process being written down as a list of steps: what the list starts with; null where it is closed. */
+  const [writing, setWriting] = useState<string | null>(null);
   const uploadSequence = useRef(0);
   const initialModelAttempt = useRef<File|null>(null);
   const saveDiagnostic = (kind: DiagnosticEntry["kind"], result: ModelEvaluation | PetriAnalysisResult, model: string) => {
@@ -275,6 +279,7 @@ export function Conformance({
     setPathsError(null);
     setOwn(null);
     setAsked(null);
+    setWriting(null);
     setMinerId(null);
     setStep("miner");
   }, [data]);
@@ -323,6 +328,7 @@ export function Conformance({
       setImportedFile(model?.name ?? file.name);
       setOwn(model);
       setAsked(null);
+      setWriting(null);
       if (model) { keepFormer(model, logNames); rememberModel(model); }
       setMinerId(IMPORTED);
       chooseMethod(method ?? "alignments");
@@ -349,7 +355,7 @@ export function Conformance({
     if (sequence !== uploadSequence.current || requestedAnalysis !== analysisIdentity.current.id) return;
     if (refused) { setImportError(refused); setImporting(false); return; }
     if (!model) return otherwise();
-    if (tooFewFound(model, logNames)) { setAsked(model); setImporting(false); setStep("miner"); return; }
+    if (tooFewFound(model, logNames)) { setAsked(model); setWriting(null); setImporting(false); setStep("miner"); return; }
     await checkOwn(model, method);
   };
   // After a filter, or with the next export of the same process, the model checked last is one click away.
@@ -357,6 +363,7 @@ export function Conformance({
 
   // Round QJ: who has no model to check against still has the way most cases take.
   const mainPaths = useMemo(() => onCheckModel ? modelPaths(data).find(({ label }) => label === "Main paths") ?? null : null, [data, onCheckModel]);
+  const usual = useMemo(() => mainPaths ? pathsAsText(mainPaths.variants, logNames, data.variants ?? undefined) : "", [mainPaths, logNames, data.variants]);
   const checkMainPaths = async (method?: string) => {
     if (!mainPaths) return;
     const sequence = ++uploadSequence.current, requestedAnalysis = analysisId;
@@ -463,12 +470,14 @@ export function Conformance({
                 />
                 {importing && !mainPaths ? "Checking…" : "Check against your own model…"}
               </label>
+              {onCheckModel && writing === null && <button type="button" className="btn-ghost" disabled={importing} title="Without a drawing: the steps as a list, with choices and times" onClick={() => { setAsked(null); setImportError(null); setWriting(writtenBefore(logNames) ?? usual); }}>Write the steps down…</button>}
               {again && !(currentImported && own?.name === again.name) && <button type="button" className="btn-ghost" disabled={importing} title="The model checked last, with the names chosen then" onClick={() => void openModel(new File([again.text], again.name), again)}>Check against {again.name}</button>}
               {currentImported && <button type="button" className="btn-ghost" disabled={importing} onClick={() => checkWithAlignments(IMPORTED)}>Back to {importedName ? `the ${importedName.toLowerCase()}` : own?.name ?? "your model"}</button>}
             </div>
-            <p className="check-model-kinds">Your own model can be a drawing from draw.io, Visio, PowerPoint or Mermaid, or a BPMN, PNML or PTML file. Its steps may be named differently from the log's.</p>
-            {(pathsError ?? importError) && <p className="miner-card-error" role="alert">{pathsError ?? importError}</p>}
+            <p className="check-model-kinds">Your own model can be a drawing from draw.io, Visio, PowerPoint or Mermaid, or a BPMN, PNML or PTML file. Its steps may be named differently from the log's. Without one, write down how the process should go, step by step.</p>
+            {(pathsError ?? (writing === null ? importError : null)) && <p className="miner-card-error" role="alert">{pathsError ?? importError}</p>}
           </section>
+          {writing !== null && <WrittenSteps start={writing} names={logNames} busy={importing} error={importError} usual={usual} onCheck={(file) => void openModel(file)} onClose={() => { setWriting(null); setImportError(null); }} />}
           {asked && <OwnModelNames own={asked} names={logNames} busy={importing} onChange={setAsked} onCheck={() => void checkOwn({ ...asked, chosen: new Set([...asked.chosen, ...asked.unsure]), unsure: new Set() })} onClose={() => setAsked(null)} />}
           <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={qualityRows} />
           <Advanced title="Other ways to check" hint="Pick a mined model, then token replay, alignments, footprints or decision mining" defaultOpen={!qualityRows && !mainPaths}>
@@ -544,7 +553,7 @@ export function Conformance({
           ) : method.artifact === "alignments" ? (
             <Alignments
               key={isImported ? `${minerId}-${importedGeneration}` : minerId}
-              own={isImported && currentImported && own ? { own, left: modelToCheck(own).left, busy: importing, error: importError, onChange: (next) => { setOwn(next); rememberModel(next); }, onCheck: (next) => void checkOwn(next), ...(own.bpmn ? { onVersion: (file: File) => void openModel(file) } : {}) } : undefined}
+              own={isImported && currentImported && own ? { own, left: modelToCheck(own).left, busy: importing, error: importError, onChange: (next) => { setOwn(next); rememberModel(next); }, onCheck: (next) => void checkOwn(next), ...(own.bpmn ? { onVersion: (file: File) => void openModel(file) } : {}), ...(textOf(own.text) !== null ? { onRewrite: () => { setWriting(textOf(own.text)); setStep("miner"); } } : {}) } : undefined}
               data={viewData}
               minerId={minerId}
               minerName={minerName}
@@ -2739,7 +2748,7 @@ export function UnalignedNotice({ unaligned, unalignedCases, alignedCases, searc
 // model-only skip is visible at a glance.
 export function AlignmentResultView({
   data,
-  alignments,
+  alignments: found,
   searchLonger,
   log,
   own,
@@ -2755,11 +2764,13 @@ export function AlignmentResultView({
   /** Another field than the log's steps was asked for. */
   fieldChosen?: boolean;
 }) {
+  // Round RN: with a model of one's own a step that does not count is told of nowhere: "75% of the cases" stood above "0.0% cases that fit".
+  const aside = own?.own.uncounted, alignments = useMemo(() => aside ? countedAlignments(found, data.activities, aside) : found, [found, data.activities, aside]);
   const fittingShare =
     alignments.trace_count > 0
       ? alignments.fitting_traces / alignments.trace_count
       : 1;
-  const deviating = mostCasesFirst(alignments.variants.filter((v) => v.cost > 0));
+  const deviating = mostCasesFirst(alignments.variants.filter((v) => own ? differencesIn(v.moves) > 0 : v.cost > 0));
   const [shownVariants, setShownVariants] = useState(FIRST_PATHS);
   // Silent (τ) moves are the model's own routing: hidden by default so the deviations stand out (round LM-B).
   const [showSilent, setShowSilent] = useState(false);
@@ -2772,19 +2783,25 @@ export function AlignmentResultView({
   const negativeScores = (alignments.fitness ?? 0) < 0 || alignments.variants.some((v) => v.fitness < 0);
 
   // Round QJ: what the cases do instead, told by the case; the scores come after it, how many fit first of them.
-  const check = useMemo(() => modelCheck(alignments, data.activities, own?.own.uncounted, own ? [...own.own.match.values()].flat() : undefined), [alignments, data.activities, own?.own.uncounted, own?.own.match]);
+  const check = useMemo(() => modelCheck(found, data.activities, own?.own.uncounted, own ? [...own.own.match.values()].flat() : undefined), [found, data.activities, own?.own.uncounted, own?.own.match]);
   const [settled, setSettled] = useState<ModelCheck | null>(null);
   const loose = typeof alignments.precision === "number" && !alignments.precision_incomplete && alignments.precision < 0.5;
 
+  const steps = own ? stepsThatFit(alignments) : null, uncountedHere = own ? data.activities.filter(({ name }) => own.own.uncounted.has(name)).map(({ name }) => `“${name}”`) : [];
   const metrics: Gauge[] = [
-    {
+    own ? {
+      label: "Cases that fit",
+      value: check.cases ? check.through / check.cases : 1,
+      hint: `${numberFormat.format(check.through)} of ${numberFormat.format(check.cases)} cases do just what the model says.${unalignedCases > 0 ? ` ${numberFormat.format(unalignedCases)} could not be aligned.` : ""}${uncountedHere.length ? ` ${uncountedHere.length > 3 ? `${numberFormat.format(uncountedHere.length)} steps do` : `${uncountedHere.join(", ")} ${uncountedHere.length > 1 ? "do" : "does"}`} not count.` : ""}`,
+    } : {
       label: "Cases that fit",
       value: fittingShare,
       hint: `${numberFormat.format(alignments.fitting_traces)} of ${numberFormat.format(
         alignments.trace_count,
       )} cases do just what the model says${unalignedCases > 0 ? ` (${numberFormat.format(unalignedCases)} could not be aligned)` : ""}.`,
     },
-    alignmentFitnessGauge(alignments.fitness, alignments.fitting_traces, alignments.trace_count, negativeScores
+    // The scores of pm4py count every step only the log has, and may lie below 0%.
+    own && steps ? { label: "Steps that fit", value: steps.share, hint: `${numberFormat.format(steps.fit)} of ${numberFormat.format(steps.of)} steps are as the model says; the others are done besides it or left out.` } : alignmentFitnessGauge(alignments.fitness, alignments.fitting_traces, alignments.trace_count, negativeScores
       ? "A score for how much the cases differ, 100% for not at all. As in pm4py, the less-memory search with standard costs leaves a case's own steps out of the scale, so that a case that differs a lot counts below 0% and pulls this down. Legacy unit costs or the State-equation A* variant, under Alignment settings, score every case from 0% to 100%."
       : "A score for how much the cases differ: 100% where none does anything the model does not say."),
     // Alignment-based precision is absent in exports from older versions.
@@ -2807,7 +2824,7 @@ export function AlignmentResultView({
           </p>
         )}
       <CheckedCases check={check} log={log} loose={loose} onSettled={own && setSettled} />
-      {own && log && <OwnModelResult {...own} log={log} data={log.data} alignments={alignments} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
+      {own && log && <OwnModelResult {...own} log={log} data={log.data} alignments={found} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
       <section className="conf-metrics">
         {metrics.map((metric) => <GaugeTile metric={metric} key={metric.label} />)}
       </section>
@@ -2817,9 +2834,7 @@ export function AlignmentResultView({
           <h2>{deviating.length > 0 ? "The paths that differ, step by step" : "Step by step"}</h2>
           <span className="panel-meta">
             {deviating.length > 0
-              ? `${numberFormat.format(deviating.length)} ${deviating.length === 1 ? "path" : "paths"} · optimal alignments · total cost ${numberFormat.format(
-                  alignments.total_cost,
-                )}`
+              ? `${numberFormat.format(deviating.length)} ${deviating.length === 1 ? "path" : "paths"} · optimal alignments${own ? "" : ` · total cost ${numberFormat.format(alignments.total_cost)}`}`
               : "optimal alignments"}
           </span>
         </div>
@@ -2852,15 +2867,15 @@ export function AlignmentResultView({
                 <li className="variant" key={index}>
                   <div className="variant-top">
                     {/* Where some score below 0%, the scores of single paths say nothing anyone can read. */}
-                    {!negativeScores && <span className={`conf-pill ${grade(variant.fitness)}`}>{percent(variant.fitness)}</span>}
+                    {!negativeScores && !own && <span className={`conf-pill ${grade(variant.fitness)}`}>{percent(variant.fitness)}</span>}
                     <span
                       className="variant-count"
                       title={alignmentDiagnosticItems(variant.diagnostics).map(([label, value]) => `${label}: ${numberFormat.format(value)}`).join("\n") || undefined}
                     >
                       {numberFormat.format(variant.count)}{" "}
                       <small>
-                        {variant.count === 1 ? "case" : "cases"} · {(share * 100).toFixed(1)}% · cost{" "}
-                        {numberFormat.format(variant.cost)}
+                        {variant.count === 1 ? "case" : "cases"} · {(share * 100).toFixed(1)}% ·{" "}
+                        {own ? `${numberFormat.format(differencesIn(variant.moves))} ${differencesIn(variant.moves) === 1 ? "difference" : "differences"}` : `cost ${numberFormat.format(variant.cost)}`}
                       </small>
                     </span>
                   </div>

@@ -3686,6 +3686,20 @@ a.btn-ghost { text-decoration: none; }
 .own-names-to select { max-width: min(340px, 100%); min-width: 0; }
 .own-names-to .own-names-guess { border-color: var(--copper); }
 .own-pool { margin: 0 0 12px; max-width: 480px; }
+/* Round RN: the process written down as a list of its steps. */
+.written-steps { margin: 0 0 26px; }
+.written-steps-both { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px 28px; margin: 0 0 12px; }
+.written-steps textarea { display: block; width: 100%; padding: 10px 12px; resize: vertical; background: var(--paper-raised); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; font: 14px/1.55 var(--font-mono); }
+.written-steps-left { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; color: var(--ink-70); }
+.written-step { padding: 2px 9px; border: 1px solid var(--line-soft); border-radius: 10px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.written-step:hover { border-color: var(--copper); }
+.written-steps-how summary { font-weight: 600; font-size: 14px; cursor: pointer; }
+.written-steps-how dl { margin: 6px 0 0; }
+.written-steps-how dl > div { padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.written-steps-how code { white-space: pre-wrap; font: 13px/1.45 var(--font-mono); }
+.written-steps-how dd { margin: 0; font-size: 13px; color: var(--ink-70); }
+.own-model > p.written-steps-problem { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--copper); font-size: 14px; }
+@media (max-width: 900px) { .written-steps-both { grid-template-columns: minmax(0, 1fr); } }
 .own-extra { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
 .own-extra h3 { margin: 0 0 6px; font-size: 1rem; }
 .own-extra-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; font-size: 14px; }

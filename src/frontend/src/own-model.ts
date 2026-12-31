@@ -179,6 +179,23 @@ export function stepCases({ match }: Pick<OwnModel, "match">, alignments: Alignm
   return all;
 }
 
+/** Round RN: the alignments as the cases are told of: a step only the log has that does not count is no difference in the scores and paths either. */
+export function countedAlignments(alignments: Alignments, activities: MineraExport["activities"], uncounted: ReadonlySet<string>): Alignments {
+  if (!uncounted.size) return alignments;
+  const aside = (move: AlignmentMove) => move.type === "log" && uncounted.has(move.activity_name ?? (move.activity === null ? "" : activities[move.activity]?.name ?? "")), without = (moves: AlignmentMove[]) => moves.some(aside) ? moves.filter((move) => !aside(move)) : moves;
+  const variants = alignments.variants.map((variant) => { const moves = without(variant.moves); return moves === variant.moves ? variant : { ...variant, moves, ...(variant.alternatives ? { alternatives: variant.alternatives.map(without) } : {}), ...(variant.optimal_alignments ? { optimal_alignments: variant.optimal_alignments.map(without) } : {}) }; });
+  return { ...alignments, variants, ...(alignments.activity_deviations ? { activity_deviations: alignments.activity_deviations.filter(({ activity, activity_name }) => !uncounted.has(activity_name ?? (activity === null ? "" : activities[activity]?.name ?? ""))) } : {}) };
+}
+const isSilent = (move: AlignmentMove) => move.silent === true || (move.activity === null && move.activity_name == null);
+/** How many steps of a path are not as the model says. */
+export const differencesIn = (moves: readonly AlignmentMove[]): number => moves.reduce((sum, move) => sum + Number(move.type !== "sync" && !isSilent(move)), 0);
+/** Of all steps the cases do or leave out, the share that is as the model says; null where there are none. */
+export function stepsThatFit({ variants }: Pick<Alignments, "variants">): { share: number; fit: number; of: number } | null {
+  let fit = 0, of = 0;
+  for (const { moves, count: times } of variants) { let own = 0, all = 0; for (const move of moves) if (!isSilent(move)) { all++; if (move.type === "sync") own++; } fit += own * times; of += all * times; }
+  return of ? { share: fit / of, fit, of } : null;
+}
+
 const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}`;
 /** The figures on the drawing: how many cases do a step, above it how many leave it out or end there. */
 export function stepFigures(own: OwnModel, told: ReadonlyMap<string, StepCases>, all: number, names: Names): Map<string, StepFigure> {

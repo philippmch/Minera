@@ -157,8 +157,11 @@ function keptWays({ want, words }: ChoiceRule, ways: Int32Array, told: readonly 
 const count = (value: number) => value.toLocaleString("en-US");
 const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}`;
 /** "“ja”, to “Zweitvotum einholen”"; an arrow without a name by where it leads. */
-export function wayWords({ name, to }: Pick<ChoiceBranch, "name" | "to">): string {
-  return name ? to && (saysYes(name) || saysNo(name)) ? `“${name}”, to “${to}”` : `“${name}”` : to ? `to “${to}”` : "to the end";
+export function wayWords({ name, to, next }: Pick<ChoiceBranch, "name" | "to"> & Partial<Pick<ChoiceBranch, "next">>): string {
+  if (name) return to && (saysYes(name) || saysNo(name)) ? `“${name}”, to “${to}”` : `“${name}”`;
+  // Round RN: past a step that may be left out, to the next that may be.
+  const steps = [...next?.steps ?? []];
+  return to ? `to “${to}”` : !steps.length ? "to the end" : steps.length > 2 ? "on to what comes next" : `on to ${steps.map((step) => `“${step}”`).join(" or ")}`;
 }
 /** What the choice is called: by its own text, or by the ways it leads. */
 export const choiceName = ({ name, from }: Pick<ModelChoice, "name" | "from">): string => name ? `“${name}”` : from.size ? `The choice after ${[...from].slice(0, 2).map((step) => `“${step}”`).join(" or ")}` : "The first choice";

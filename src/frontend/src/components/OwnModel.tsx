@@ -96,11 +96,11 @@ export function OwnModelNames({ own, names, busy, onChange, onCheck, onClose }: 
   </section>;
 }
 
-export interface OwnModelView { own: OwnModel; /** Parts of the drawing the check leaves out. */ left: readonly string[]; busy: boolean; error?: string | null; onChange: (own: OwnModel) => void; /** Checks again, with other names. */ onCheck: (own: OwnModel) => void; /** Round RL: another drawing of the same process, checked beside this one. */ onVersion?: (file: File) => void; }
+export interface OwnModelView { own: OwnModel; /** Parts of the drawing the check leaves out. */ left: readonly string[]; busy: boolean; error?: string | null; onChange: (own: OwnModel) => void; /** Checks again, with other names. */ onCheck: (own: OwnModel) => void; /** Round RL: another drawing of the same process, checked beside this one. */ onVersion?: (file: File) => void; /** Round RN: of a model written down as a list: back to the list. */ onRewrite?: () => void; }
 
 const SHOWN = 14;
 /** Below what the cases do: the drawing with their figures, which step is which, and what only the log has. */
-export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVersion, data, alignments, activities, check, log }: OwnModelView & { log?: CheckedLog; data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
+export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVersion, onRewrite, data, alignments, activities, check, log }: OwnModelView & { log?: CheckedLog; data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
   const names = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
   const [draft, setDraft] = useState(own), [of, setOf] = useState(own), [open, setOpen] = useState(false), [all, setAll] = useState(false);
   if (of !== own) { setOf(own); setDraft(own); }
@@ -126,7 +126,8 @@ export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVe
   const some = extra.some((name) => own.uncounted.has(name)), every = extra.every((name) => own.uncounted.has(name));
   return <>
     {drawing && <BpmnPanel drawing={drawing} figures={figures} onLines={showTimes ? undefined : choices?.lines} below={<>{showTimes && <p className="bpmn-most">{most} {log && <TableExport copy={false} file={`${log.fileBase} - waits in the model`} label="how long the cases wait before each step of the model" tables={() => timeTable(own, waited)} />}</p>}
-      {log && (onVersion || log.onCompareMonths && read) && <div className="query-actions own-model-more">
+      {log && (onVersion || onRewrite || log.onCompareMonths && read) && <div className="query-actions own-model-more">
+        {onRewrite && <button type="button" className="btn-ghost" disabled={busy} title="The list of steps this was made from" onClick={onRewrite}>Change the steps…</button>}
         {onVersion && <label className="btn-ghost stream-file" title="A newer or older drawing of the same process: what changed, and which of the two the cases follow">
           <input type="file" accept={`.bpmn,.xml,${DRAWING_FILES}`} aria-label="Upload another version of the model (BPMN or a drawing)" disabled={busy} onChange={(change) => { const file = change.target.files?.[0]; change.target.value = ""; if (file) onVersion(file); }} />{busy ? "Checking…" : "Compare with another version…"}</label>}
         {log.onCompareMonths && read && <button type="button" className="btn-ghost" title="How the cases started in each month keep to the model, side by side on Compare" onClick={log.onCompareMonths}>Month by month</button>}

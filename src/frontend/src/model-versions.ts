@@ -20,6 +20,7 @@ import type { SheetTable } from "./sheet-export";
 import type { Slices } from "./slices";
 import { saidWords } from "./time-said";
 import type { Trace } from "./types";
+import { textOf } from "./written-process";
 
 /** One thing the two drawings do not have alike, as each has it. */
 export interface VersionChange { kind: "step" | "name" | "lane" | "order" | "time" | "choice"; what: string; own: string; former: string; }
@@ -33,6 +34,8 @@ export const forgetFormer = (): void => { former = null; };
 export function keepFormer(next: OwnModel, names: readonly string[]): void {
   const last = rememberedModel();
   if (!next.bpmn || !last || last.text === next.text && last.process === next.process) return;
+  // Round RN: a list of steps that is still being put right is no new version of the process.
+  if (textOf(last.text) !== null && textOf(next.text) !== null) return;
   const own = drawnModel(last.name, last.text, names, last);
   former = own && !sameDrawing(own, next) && sameProcess(own, next, names) ? last : null;
 }

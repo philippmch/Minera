@@ -85,7 +85,7 @@ describe("round RL: a drawing as rules for Compare", () => {
       ["“From 400,000?” as Loan amount says", "cases that go another way at “From 400,000?” than the model says", 175, 25]]);
     // What every case keeps to is no rule to tell them apart by.
     rememberModel(young());
-    expect(wholly(comparedRuleSlices(loans.cases, counted(loans))).map(({ rule }) => ruleWords(rule))).toEqual(["“From 300,000?” as Loan amount says"]);
+    expect(wholly(comparedRuleSlices(loans.cases, counted(loans))).map(({ rule }) => ruleWords(rule))).toEqual(["“Value the house”: max. 5 days", "“From 300,000?” as Loan amount says"]);
     rememberModel(own);
     leaveModelOut(own, true);
     expect(comparedModel(loans.names)!.out).toBe(true);
@@ -103,10 +103,10 @@ describe("round RL: two versions of a drawing", () => {
     expect(versions().changes).toEqual([
       { kind: "step", what: "“Screen customer”", own: "drawn: 100 cases do it (50%)", former: "not drawn" },
       { kind: "lane", what: "“Get second vote”", own: "in the lane “Risk”", former: "in the lane “Office”" },
-      { kind: "time", what: "The time for “Value the house”", own: "max. 5 days after “Customer screened”: all 100 cases are in time", former: "max. 7 days after “Papers checked”: 20 of 200 cases late" },
+      { kind: "time", what: "The time for “Value the house”", own: "max. 5 days after “Customer screened”: 20 of 200 cases late", former: "max. 7 days after “Papers checked”: 20 of 200 cases late" },
       { kind: "choice", what: "The choice after “House valued”", own: "“From 300,000?”: 25 of 200 cases go another way", former: "“From 400,000?”: 25 of 200 cases go another way" }]);
     // The same words, counted from another step.
-    expect(wholly(versionsSlices(model(NEW.replace("max. 5 days", "max. 7 days")), old(), loans.cases, clockOf(loans), counted(loans))).changes.find(({ kind }) => kind === "time")).toMatchObject({ own: "max. 7 days after “Customer screened”: all 100 cases are in time", former: "max. 7 days after “Papers checked”: 20 of 200 cases late" });
+    expect(wholly(versionsSlices(model(NEW.replace("max. 5 days", "max. 7 days")), old(), loans.cases, clockOf(loans), counted(loans))).changes.find(({ kind }) => kind === "time")).toMatchObject({ own: "max. 7 days after “Customer screened”: 20 of 200 cases late", former: "max. 7 days after “Papers checked”: 20 of 200 cases late" });
     expect(wholly(versionsSlices(old(), old(), loans.cases, clockOf(loans), counted(loans))).changes).toEqual([]);
   });
   it("finds steps that changed places, were renamed or are gone", () => {
