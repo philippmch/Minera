@@ -44,6 +44,7 @@ import {datevText} from "../csv-datev";
 import {outlineText} from "../csv-outline";
 import {splitNamesText} from "../csv-split-names";
 import {codeGroupsText} from "../code-groups";
+import {pathPartsText} from "../path-parts";
 import {mailDomainsText} from "../mail-domains";
 import {salesLinesText} from "../sales-lines";
 import {repliesText} from "../reply-threads";
@@ -861,6 +862,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
     {rowZonesText(file) && <p className="filters-hint">{rowZonesText(file)}</p>}
     {codeGroupsText(file) && <p className="filters-hint">{codeGroupsText(file)}</p>}
+    {pathPartsText(file) && <p className="filters-hint">{pathPartsText(file)}</p>}
     {mailDomainsText(file) && <p className="filters-hint">{mailDomainsText(file)}</p>}
     {blankStepsText(file) && <p className="filters-hint">{blankStepsText(file)}</p>}
     {repliesText(file) && <p className="filters-hint">{repliesText(file)}</p>}

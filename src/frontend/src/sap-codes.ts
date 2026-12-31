@@ -373,11 +373,40 @@ CONTRACTTERMINATION Contract ended`);
 /** Round LM-C323: how many payments a loan is behind, as Fannie Mae's and Freddie Mac's files of loans write it each month ("00", "01", or "0", "1"). */
 const BEHIND: ReadonlyMap<string, string> = new Map([...Array.from({ length: 100 }, (_, months): [string, string][] => { const words = months ? `${months * 30} days behind` : "Paid up to date"; return [[String(months), words], [String(months).padStart(2, "0"), words]]; }).flat(), ["XX", "Not known"], ["RA", "Taken over by the lender"]]);
 
+/** Round LM-C326: what became of an order on an exchange, as the FIX protocol writes it: OrdStatus (tag 39) and ExecType (tag 150). */
+const ORDER_STATES = `
+0 New
+1 Partially filled
+2 Filled
+3 Done for the day
+4 Cancelled
+5 Replaced
+6 Cancel requested
+7 Stopped
+8 Rejected
+9 Suspended
+A Being checked
+B Calculated
+C Expired
+E Replace requested`;
+const ORDER_STATUS = table(ORDER_STATES), EXECUTIONS = table(`${ORDER_STATES}
+D Restated
+F Traded
+G Trade corrected
+H Trade cancelled
+I Status asked for`);
+
+/** Round LM-C326: what an alarm of a plant did, in the journal of Ignition. */
+const ALARMS = table(`
+0 Active
+1 Cleared
+2 Acknowledged`);
+
 /** The names SAP gives the column of movement types, in its tables and above its lists (MB51, MB52). */
 export const MOVEMENT_TYPE = /^bwart$|^mvt$|^bwa$|^mvmt[ ._-]?type$|movement[ _-]?type|bewegungsart/i;
 
 /** Each table with the names its column goes by; null: its codes are told by themselves. */
-const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap<string, string>; /** Codes one of which must be among the steps: a list of 1, 2 and 3 can be anybody's. */ with?: readonly string[] }[] = [
+const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap<string, string>; /** Codes one of which must be among the steps: a list of 1, 2 and 3 can be anybody's. */ with?: readonly string[]; /** A column that must stand beside it, where the name is anybody's too. */ beside?: RegExp }[] = [
   { what: "SAP transactions", column: null, words: TRANSACTIONS },
   { what: "SAP order statuses", column: null, words: STATUSES },
   { what: "air cargo's status codes", column: null, words: AIR_CARGO, with: ["RCS", "RCF", "DLV"] },
@@ -389,6 +418,9 @@ const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap
   { what: "SAP patient movements", column: /^bewty$/i, words: PATIENT_MOVEMENTS },
   { what: "activity types of Marketo", column: /^activity ?type ?id$/i, words: MARKETO, with: ["12"] },
   { what: "Sage's types of transactions", column: /^(?:tran(?:saction)?[ ._-]?)?(?:type|tp)$/i, words: SAGE_TYPES, with: ["SI", "PI"] },
+  { what: "the order statuses of the FIX protocol", column: /^(?:ord(?:er)?[ _-]?status|tag[ _-]?39|39)$/i, words: ORDER_STATUS, with: ["0", "2", "8", "A"], beside: /^(?:cl[ _-]?ord[ _-]?id|exec[ _-]?(?:id|type)|cum[ _-]?qty|leaves[ _-]?qty|11|17)$/i },
+  { what: "the execution types of the FIX protocol", column: /^(?:exec[ _-]?type|tag[ _-]?150|150)$/i, words: EXECUTIONS, with: ["0", "2", "8", "A", "F"], beside: /^(?:cl[ _-]?ord[ _-]?id|exec[ _-]?id|ord[ _-]?status|11|17|39)$/i },
+  { what: "the event types of Ignition's alarm journal", column: /^event[ _-]?type$/i, words: ALARMS, with: ["0"], beside: /^(?:event[ _-]?flags|ack[ _-]?user|display[ _-]?path)$/i },
   { what: "the months a loan is behind", column: /^(?:current[ _-]?)?(?:loan[ _-]?)?delinquency[ _-]?(?:status|sts)$/i, words: BEHIND },
 ];
 
@@ -408,10 +440,11 @@ export function wordsKnownAs(what: string): (cell: string) => string {
   const words = TABLES.find((entry) => entry.what === what)?.words;
   return (cell) => words ? codesIn(cell).map((code) => words.get(code.toUpperCase()) ?? code).join(", ") : cell;
 }
-/** Round LM-C315: the words of a column that is surely one of these: known by its name or by a code nothing else has, and nearly each value known; else null. */
-export function surelyCoded(name: string, values: readonly string[]): { what: string; words: (cell: string) => string } | null {
+/** Round LM-C315: the words of a column that is surely one of these: known by its name or by a code nothing else has, and nearly each value known; else null. `names`: the table's columns. */
+export function surelyCoded(name: string, values: readonly string[], names: readonly string[] = []): { what: string; words: (cell: string) => string } | null {
   const kinds = new Set(values.flatMap(codesIn).map((code) => code.toUpperCase()));
-  for (const { what, column, words, with: sure } of TABLES) {
+  for (const { what, column, words, with: sure, beside } of TABLES) {
+    if (beside && !names.some((other) => beside.test(other.trim()))) continue;
     if (column ? !column.test(name.trim()) : words === TRANSACTIONS || words === STATUSES) continue;
     if (sure && !sure.some((code) => kinds.has(code)) || kinds.size < 2) continue;
     if ([...kinds].filter((code) => words.has(code)).length < kinds.size * SURELY) continue;
@@ -425,7 +458,9 @@ const SURELY = 0.8;
 /** The steps' codes in words, when at least half of the steps are codes known here; `column` is the one they came from. */
 export function codedSteps(names: readonly string[], column: string | undefined): CodedSteps | null {
   const taken = new Set(names);
-  for (const { what, column: named, words, with: sure } of TABLES) {
+  for (const { what, column: named, words, with: sure, beside } of TABLES) {
+    // What stands beside the steps is not known here: a name that is anybody's says nothing.
+    if (beside) continue;
     if (sure && !sure.some((code) => taken.has(code))) continue;
     if (named && !(column !== undefined && named.test(column.trim()))) continue;
     const known = names.flatMap((name) => { const word = words.get(name.trim().toUpperCase()); return word && !taken.has(word) ? [{ names: [name], target: word, others: 0 }] : []; });

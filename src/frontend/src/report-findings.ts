@@ -22,6 +22,8 @@ import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { clockPlanSlices } from "./clock-plans";
 import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
 import { heldUpSlices, withoutHeldUp } from "./held-up";
+import { kindWaySlices } from "./kind-ways";
+import { valueOriginSlices } from "./value-origins";
 import { calledOffSlices, overdueSlices, ownDateSlices } from "./overdue";
 import { farAheadSlices } from "./far-ahead";
 import { itsDaySlices, shortBeforeSlices } from "./before-date";
@@ -271,7 +273,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
   const known = {
-    ...first, stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
+    ...first, kindWays: yield* kindWaySlices(cases), stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
   // Round PC: "In short" said its first two lines and then, for ten seconds or more, that it was looking for the others, most of which were found by then.
@@ -291,7 +293,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   for (const item of hands?.slow ?? []) { const found = yield* slowHandsCases(item, cases.table); if (found) handsCases.set(item, found); }
   for (const item of hands?.next ?? []) { const found = yield* handsNextCases(item, cases.table); if (found) handsCases.set(item, found); }
   return {
-    handsCases, ...known, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], daysGroups: yield* daysGroupSlices(cases.table, differences.found.weekTimes ?? [], differences.found.waitingLonger), ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
+    handsCases, ...known, origins: yield* valueOriginSlices(cases.table, [...differences.found.longer.filter(({ step }) => step === null), ...differences.found.waitingLonger.filter(({ onStep }) => !onStep)]), ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], daysGroups: yield* daysGroupSlices(cases.table, differences.found.weekTimes ?? [], differences.found.waitingLonger), ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
   };
 }
 

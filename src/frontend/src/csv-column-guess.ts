@@ -3,6 +3,7 @@ import {looksLikeLooseTime} from "./loose-times";
 import { sageColumns } from "./csv-sage";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
 import {isGroupColumn} from "./code-groups";
+import {isPathColumn} from "./path-parts";
 import {isDomainColumn} from "./mail-domains";
 import {conversationRoles} from "./reply-threads";
 import {tripRoles} from "./trips";
@@ -630,7 +631,7 @@ const inMoney = (name: string, rows: readonly string[][], index: number) => {
 export function guessCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): CsvRoleColumns {
   // Round OU: a loan's "STATE" was its step: 60,000 loans that went from Texas to Texas. It is read as the region it is.
   // Nor does the domain of an address (mail-domains.ts) say which case or step a row is of.
-  const domains = names.flatMap((name, index) => isDomainColumn(name, names) || isGroupColumn(name, names) ? [index] : []);
+  const domains = names.flatMap((name, index) => isDomainColumn(name, names) || isGroupColumn(name, names) || isPathColumn(name, names) ? [index] : []);
   if (domains.length) { const own = <T,>(row: readonly T[]) => row.filter((_, index) => !domains.includes(index)); return guessCsvRoles(own(names), rows.map(own), sentences); }
   const places = names.map((name, index) => stateOfCountry(name, rows, index) ? `region ${index}` : inMoney(name, rows, index) ? `amount ${index}` : name);
   if (places.every((name, index) => name === names[index]) || places.some((name, index) => name !== names[index] && names.includes(name))) return guessRoles(names, rows, sentences);

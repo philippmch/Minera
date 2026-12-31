@@ -233,6 +233,9 @@ function* stepsAround(table: FlatCases, at: ArrayLike<number>, planned: (agreed:
 /** Round LM-C314: "Exchange (target)" is held to "Exchange" or to nothing; "Planned end of loan" not to "On loan". */
 const ITS_END = /(?:^|[^a-z])(?:end|ende|until|bis|back|fin|fine)(?:[^a-z]|$)/i;
 
+/** Round LM-C326: how long others may speak ("Neighbour Consultation Expiry Date"): nothing is to be done by then, and "“Site Visit” comes after it" says nothing. */
+const HEARD_UNTIL = /(?:^|[^a-z])(?:consult(?:ation|ee)s?|comments?|publicity|site notice|press notice|advert(?:isement)?|objections?|representations?|enquête|anhörung|auslegung)(?:[^a-z].*)?(?:[^a-z])(?:expir(?:y|es|ation)|ends?|ending|until|till|closes?|closing|ende|bis|fin)(?:[^a-z]|$)/;
+
 const isAt = (one: { step: number; begun: boolean }, other: { step: number; begun: boolean }) => one.step === other.step && one.begun === other.begun;
 
 function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly ClockPlan[]): Slices<OnPlan[]> {
@@ -248,6 +251,7 @@ function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly
       }
       continue;
     }
+    if (HEARD_UNTIL.test(plainName(date.label)) && !stepsNamedLike(date.label, table.names)) continue;
     // Of a day alone nobody can say whether nine o'clock was late: the day after it is.
     const { days } = date, planned = plannedColumnName(date.label);
     if (!planned && !(days && (date.named || OVER_NAMED.test(plainName(date.label))))) continue;

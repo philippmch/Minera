@@ -25,6 +25,9 @@ const IN_PROCESS = "Settlement in process";
 
 export interface CodeWords { at: number; what: string; /** Each code of the sample with its words, to say so. */ named: [string, string][]; /** The column with the reasons of a payment's status. */ reason?: number; /** Round LM-C317: the column holds names that all begin alike, not codes. */ alike?: Beginnings }
 
+/** Columns of codes that stand beside a better one. */
+const BESIDES = /^bwart$|^exec[ _-]?type$|150$/i;
+
 /** The words of a code, with a payment's reason where that says more. */
 export function stepInWords(words: (cell: string) => string, code: string, reason = ""): string {
   const said = words(code);
@@ -45,11 +48,11 @@ export function codeWords(names: readonly string[], rows: readonly string[][]): 
   const named = suggestCsvColumns(names).activityColumn, value = (row: readonly string[], at: number) => (row[at] ?? "").trim();
   const found = names.flatMap((name, at) => {
     if (named !== undefined && named !== name) return [];
-    const values = rows.map((row) => value(row, at)).filter(Boolean), coded = values.length >= rows.length * 0.9 ? surelyCoded(name, values) : null;
+    const values = rows.map((row) => value(row, at)).filter(Boolean), coded = values.length >= rows.length * 0.9 ? surelyCoded(name, values, names) : null;
     return coded && codeNameColumn(names, rows, name) === undefined ? [{ at, coded, values }] : [];
   });
-  // A purchase order's history has the movement types too, of its goods alone: what fills every row comes before.
-  const best = found.sort((a, b) => b.values.length - a.values.length || Number(/^bwart$/i.test(names[a.at])) - Number(/^bwart$/i.test(names[b.at])))[0];
+  // A purchase order's history has the movement types too, of its goods alone: what fills every row comes before. Round LM-C326: and what an order has come to before what a message about it was.
+  const best = found.sort((a, b) => b.values.length - a.values.length || Number(BESIDES.test(names[a.at])) - Number(BESIDES.test(names[b.at])))[0];
   if (!best) return beginningsColumn(names, rows, named);
   const { at, coded } = best, reason = names.findIndex((name, index) => index !== at && REASON.test(name.trim()) && rows.some((row) => value(row, index).toUpperCase() in REASONS));
   const codes = [...new Set(best.values)].slice(0, CODES_NAMED);

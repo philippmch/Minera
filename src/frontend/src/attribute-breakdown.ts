@@ -1336,6 +1336,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 
+/** What there is of something by then, or left of it: it says how far a case has come. */
+const SO_FAR = /^(?:cum|cumulative|cumulated|running|kumuliert\p{L}*|leaves|remaining|filled) (?:qty|quantity|volume|total|sum|amount|menge|shares)$/iu;
 /** Rows read of a number and a result beside it, those with a bad result and with another one there must be, the different numbers, and the part of the bad ones that may lie among the others. */
 const RESULT_ROWS = 20_000, BAD_ROWS = 10, OTHER_ROWS = 20, RESULT_NUMBERS = 10, AMONG_THEM = 0.01;
 /**
@@ -1347,6 +1349,8 @@ const RESULT_ROWS = 20_000, BAD_ROWS = 10, OTHER_ROWS = 20, RESULT_NUMBERS = 10,
 function* saysResultSlices(entries: readonly AttributeBreakdown[], traces: readonly Trace[]): Slices<void> {
   const ofRows = (entry: AttributeBreakdown) => entry.level === "event" && !entry.restates && !entry.dates && !entry.list, numbers = entries.filter((entry) => ofRows(entry) && entry.numeric && entry.distinct >= RESULT_NUMBERS);
   const results = numbers.length ? entries.filter((entry) => ofRows(entry) && !entry.numeric && entry.values.some(({ value }) => WENT_WRONG.test(value)) && entry.values.some(({ value }) => !WENT_WRONG.test(value) && !saysNothing(value)) && verdicts(entry.values) || ofRows(entry) && !entry.numeric && entry.distinct === 2 && namedOutcome(entry.key)) : [];
+  // Round LM-C326: nor is it a reason that an order filled for the most part ("CumQty of 5,000 or more") is filled next.
+  for (const entry of entries) if (ofRows(entry) && entry.numeric && SO_FAR.test(spacedKey(entry.key))) entry.restates = "result";
   if (!results.length) return;
   const every = Math.max(1, Math.ceil(traces.reduce((sum, { events }) => sum + events.length, 0) / RESULT_ROWS));
   for (const number of numbers) for (const { key } of results) {

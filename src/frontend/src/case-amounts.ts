@@ -113,6 +113,8 @@ const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hou
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|scores?|ratings?|punktzahl|temp|temperatures?|temperatur|pressure|druck|humidity|feuchte|speed|geschwindigkeit|voltage|spannung|ph|pulse|puls|bpm|bmi|spo|phq|gad|mmse|moca|gcs|sofa|nps|csat|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|mileage|odometer|kilometerstand|laufleistung|kilométrage|kilometraje|chilometraggio|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
 const NAMES = /^(?:at|ts|type|typ|kind|class|category|block|lot|epoch|timestamp|id|ids|uid|uuid|guid|parent|no|nr|num|number|nummer|numéro|numero|code|codes|room|bed|zimmer|raum|bett|plant|werk|site|station|box|zone|ward|precinct|battalion|centres?|centers?|centros?|centri|org|organi[sz]ation|office|group|region|district|team|department|dept|element|object|branch|filiale|standort|store|warehouse|depot|lager|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|build|release|revision|latitude|longitude|lat|lon|lng|breitengrad|längengrad|laengengrad|latitud|longitud|latitudine|longitudine|breedtegraad|lengtegraad|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|seq|step|status|flag|document|dokument|beleg|belegnummer|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
 /** Round LM-C113: SAP's columns of numbers that name something: a company code "1000", a plant, a fiscal year, a vendor. */
+/** Round LM-C326: "Zipcode of Incident", wherever in the name it says so. */
+const POSTAL = /^(?:zip|zipcodes?|postcodes?|postleitzahl|plz)$/u;
 const SAP_KEY = /^(?:mandt|bukrs|werks|gjahr|vkorg|vtweg|spart|ekorg|ekgrp|kokrs|gsber|kostl|prctr|hkont|saknr|lifnr|kunnr|matnr|ebeln|ebelp|vbeln|posnr|belnr|buzei|aufnr|banfn|bnfpo|bwart|lgort|objnr|vgbel|vgpos|cpudt|cputm)$/u;
 /** Amounts that come one by one, each on its own event. */
 const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand)$/u;
@@ -205,7 +207,7 @@ const CLOCK_NAMED = /(?:^| )(?:(?:hour|day|minute|week)s? of|(?:start|end|begin|
 /** Whether a column that is no amount holds numbers a table can be asked for, and whether they add up. */
 function otherNumbers(label: string): Pick<OtherNumbers, "sums"> | null {
   const words = wordsOf(label), plain = words.join(" ");
-  if (words.some((word) => SAP_KEY.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0]) || CLOCK_NAMED.test(plain)) return null;
+  if (words.some((word) => SAP_KEY.test(word) || POSTAL.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0]) || CLOCK_NAMED.test(plain)) return null;
   if (words.some((word) => NO_SUM.test(word) && !/^(?:min|per)$/u.test(word))) return { sums: false };
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   if (LASTED.test(end) || words.length > own.length && LASTED.test(words[words.length - 1])) return { sums: true };
@@ -218,11 +220,15 @@ function countedThings(words: readonly string[]): readonly string[] | null {
   if (words.length > 1 && /^(?:num|nbr|n)$/u.test(first) && /[^su]s$/u.test(words[words.length - 1])) return words.slice(1);
   return words.length > 1 && /^counts?$/u.test(words[words.length - 1]) ? words.slice(0, -1) : null;
 }
+/** Round LM-C326: a price that does not say of what ("Price", "LastPx", "Preis"): of one piece, where another column says how many. */
+const PRICE_ALONE = /^(?:(?:last|limit|stop|order|exec|execution|fill|trade|item|sell|sale|sales|selling|buy|purchase|list|net) )?(?:price|px|preis|prix|precio|prezzo|prijs|preço)$/u;
+const PIECES = /^(?:quantity|quantities|qty|units|pieces|pcs|shares|menge|stückzahl|anzahl|quantité|cantidad|aantal|quantità|quantidade)$/u;
+const priceAlone = (label: string): boolean => PRICE_ALONE.test(wordsOf(label.replace(/[([].*$/u, "")).join(" "));
 /** 2 for money, 1 for a quantity, 0 for another number; null for one that names something or cannot be added up. */
 export function amountKind(label: string): Kind | null {
   const words = wordsOf(label);
   // Round LM-C114: "is_customer_notified" is yes or no, whatever number says it.
-  if (words.some((word) => NO_SUM.test(word) || SAP_KEY.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0])) return null;
+  if (words.some((word) => NO_SUM.test(word) || SAP_KEY.test(word) || POSTAL.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0])) return null;
   // Round LM-C207: "Number of pages", "num_items", "No. of boxes" and "Line count" say how many, whatever of; "Number of days" is how long.
   const things = countedThings(words);
   if (things) return things.some((word) => TIME.test(word)) ? null : things.some((word) => QUANTITY.test(word)) ? 1 : 0;
@@ -348,7 +354,9 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     for (let at = 0; at < events.length; at += stride) { const own = events[at].attributes; if (own) { if (sampled.length < 5000) sampled.push(own); for (const key in own) see("event", key, own[key], index); } }
   }
   yield;
-  const numbers = [...seen].filter(([, column]) => column.numbers >= 0.95 * column.filled)
+  // Round LM-C326: "Price" beside "OrderQty" is what one share costs: "Price: 562,480 in all" added up the prices of 6,000 orders.
+  const ofEach = [...seen.values()].some(({ key, kind }) => kind === 1 && wordsOf(key).some((word) => PIECES.test(word)));
+  const numbers = [...seen].filter(([, column]) => column.numbers >= 0.95 * column.filled && !(ofEach && priceAlone(column.key)))
     // A case's own amount before the same one on its events.
     .filter(([, column]) => column.level === "case" || !seen.has(`case:${column.key}`)).map(([, column]) => column);
   // Which side an amount is on, where another column says so and the amounts themselves have no sign.
