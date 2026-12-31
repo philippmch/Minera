@@ -153,7 +153,7 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     }
   }
   if (starts > 0 && completes > 0) return { kind: "lifecycle" };
-  let best: { key: string; dayFirst: boolean; score: number } | null = null;
+  const read: { key: string; dayFirst: boolean; score: number }[] = [];
   for (const [key, cells] of candidates) {
     // Round LM-C13: a date that stays the same through each case ("Created" of a ticket export) is the case's
     // date, not each step's start: taken as one, every step ran from the ticket's creation ("Close" 3.3 days).
@@ -164,12 +164,11 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     // Prefer the name that says start most plainly; a planned start ("Planned Start" beside "Actual Start") last
     // (round LM-C7: steps measured from the plan took two hours instead of thirty minutes).
     const score = readable + plainest(key) - (plannedColumnName(key) ? 2e9 : 0);
-    if (!best || score > best.score) best = { key, dayFirst, score };
+    read.push({ key, dayFirst, score });
   }
-  if (!best) return null;
   // The starts must come before the ends, or the column is something else (a "created" date of the case).
   // Round LM-C106: a column that repeats the event's own time is no start either: every step would have taken nothing.
-  const { key } = best, comesBefore = (dayFirst: boolean) => {
+  const comesBefore = (key: string, dayFirst: boolean) => {
     let checked = 0, before = 0, took = false;
     for (const trace of traces) for (const event of trace.events) {
       const raw = cellAt(event, key);
@@ -184,8 +183,14 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     return took && before >= checked * 0.9;
   };
   // Round LM-C183: where no day over twelve says which comes first (a file of one week), the order in which the starts are before the ends.
-  const dayFirst = [best.dayFirst, !best.dayFirst].find(comesBefore);
-  return dayFirst === undefined ? null : { kind: "column", key, dayFirst };
+  // Round LM-C328: and where the plainest name is no start ("Follow Up/Start Date", a day in the future), the next one is asked ("Entered Date").
+  for (const [at, { key, dayFirst: first }] of read.sort((a, b) => b.score - a.score).entries()) {
+    // A plan is only a start where nothing else was written down.
+    if (at && plannedColumnName(key)) break;
+    const dayFirst = [first, !first].find((order) => comesBefore(key, order));
+    if (dayFirst !== undefined) return { kind: "column", key, dayFirst };
+  }
+  return null;
 }
 
 /**

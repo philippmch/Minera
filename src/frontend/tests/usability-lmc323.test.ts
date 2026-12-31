@@ -1,7 +1,8 @@
 // Round LM-C323: seven exports of programs not looked at before: a yard's gate log, a nurse call system, reports of security flaws, a vet's appointments,
 // a custody suite, loans month by month and approvals in Japanese.
 import { describe, expect, it } from "vitest";
-import { brokenMostOften, namingStep } from "../src/broken-rules";
+import { brokenMostOften } from "../src/broken-rules";
+import { namingStep } from "../src/step-naming";
 import { agreedName, arrivesWith, onQuarters } from "../src/agreed-times";
 import { attributeBreakdowns } from "../src/attribute-breakdown";
 import { caseAmountSlices } from "../src/case-amounts";

@@ -52,6 +52,7 @@ import { namesMonths } from "./period-values";
 import { zeroIsUnset } from "./zero-unset";
 import { marksSlices } from "./marked-steps";
 import { namesCases } from "./restarted-numbers";
+import { namingStep, repeatsStepNames } from "./step-naming";
 import { holdsCodes, holdsWords, namesVariants, numbersPeople, sayTheSame } from "./column-doubles";
 import { casePartSlices, countsParts } from "./case-parts";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
@@ -3173,7 +3174,9 @@ export function monthsOfStart(traces: readonly Trace[], entry: AttributeBreakdow
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>, leftOff?: () => Slices<ReadonlySet<string> | null>): Slices<DurationStandOut[]> {
   // Round LM-C206: what a case was billed follows from what was done in it, which its steps tell. How long a high bill waits to be paid is told by the waits.
-  const breakdowns = withoutInTime(tellingColumns(columns), traces.length).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
+  const namesStep = namingStep(activities);
+  // Round LM-C328: a status in the steps' own words ("Returned to Stock") says again which way a case went, told of the step below.
+  const breakdowns = withoutInTime(tellingColumns(columns), traces.length).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry) && !repeatsStepNames(entry.key, entry.values, namesStep));
   const marks = yield* marksSlices(traces, breakdowns);
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));

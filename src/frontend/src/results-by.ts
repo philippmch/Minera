@@ -6,7 +6,7 @@
 import type { ComparisonText } from "./compare";
 import { beyondLuck, errorsAmong } from "./chance";
 import { cellAt, columnsOf } from "./lean-cases";
-import { OWNER_KEY } from "./owner-key";
+import { OWNER_KEY, ownersUnnamed } from "./owner-key";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -17,29 +17,53 @@ const BAD = /^(?:fail(?:ed|ure)?|nok|not ok|error(?:ed)?|faulted|retried|abandon
   GOOD = /^(?:success(?:ful)?|succeeded|passed|pass|ok|okay|valid|granted|allowed|done|completed|finished|approved|auto-?approved|accepted|authori[sz]ed|genehmigt|freigegeben|angenommen|erfolgreich|bestanden|i\.? ?o\.?|approuvée?|acceptée?|aprobad[oa]|approvat[oa]|goedgekeurd)$/iu,
   NEITHER = /^(?:skipped|cancell?ed|removed|deleted|deferred|running|queued|scheduled|new|in ?progress|pending|started|up[ _-]for[ _-](?:retry|reschedule)|restarting|not[ _-]built|neutral|created|open|opened|delegated|forwarded|reassigned|escalated|withdrawn|expired|erstellt|offen|storniert|weitergeleitet|zurückgezogen)$/iu;
 
+/**
+ * Round LM-C328: the same of calls: a survey's or a sales team's list has a row a call, and what came of it is its only step ("Complete", "Refusal", "No answer").
+ * One interviewer of five was refused three times as often as the others, and nothing said so. A call nobody answered says nothing of who made it.
+ */
+const TURNED_AWAY = /^(?:(?:soft|hard|final|respondent|household)?[ -]?refusal|refused.*|hung[ -]?up|hang[ -]?up|break[ -]?off|not interested|no interest|do not call|dnc|kein interesse|verweiger(?:t|ung)|aufgelegt|refus|pas intéressée?|rechazo|no interesad[oa]|rifiuto|non interessat[oa]|recusa|geen interesse|weigering)$/iu,
+  TALKED = /^(?:complete[ds]?(?: interview| survey)?|interview(?:ed| completed?)?|partial(?: complete| interview)?|sale|sold|converted|interested|appointment(?: made| set| booked)?|meeting (?:set|booked|scheduled)|call ?back(?: requested| scheduled| later)?|promise to pay|ptp|payment (?:made|taken)|answered|connected|reached|termin(?: vereinbart)?|interessiert|verkauft|rückruf(?: vereinbart)?|entretien réalisé|rendez-vous(?: pris)?|vente|venta|cita|vendita|appuntamento)$/iu,
+  NOBODY = /^(?:no answer|not answered|unanswered|missed(?: call)?|busy(?: signal)?|line busy|(?:left |reached )?(?:answering machine|voice ?mail|message)|left (?:a )?(?:message|voice ?mail)|wrong number|(?:number )?(?:disconnected|not in service|invalid)|invalid number|business number|fax(?:\/data)?(?: line)?|no contact|not (?:at )?home|unreachable|not reached|language barrier|deceased|no eligible respondent|nicht erreicht|keine antwort|besetzt|anrufbeantworter|mailbox|falsche nummer|pas de réponse|occupé|répondeur|faux numéro|no contesta|ocupado|buzón(?: de voz)?|non risponde|occupato|segreteria|geen gehoor|in gesprek)$/iu;
+
+/** What a log's steps are if they are nothing but results: which are bad and which good; null for any other log. */
+function resultsAmong(names: readonly string[]): { bad: boolean[]; good: boolean[]; calls: boolean } | null {
+  const steps = names.map((name) => name.trim());
+  if (steps.length < 2 || steps.length >= MOST_RESULTS) return null;
+  for (const [bads, goods, rest] of [[[BAD], [GOOD], [NEITHER]], [[TURNED_AWAY], [TALKED], [NOBODY]]]) {
+    const is = (words: readonly RegExp[]) => steps.map((name) => words.some((word) => word.test(name))), bad = is(bads), good = is(goods), neither = is(rest), calls = rest[0] === NOBODY;
+    if (bad.includes(true) && good.includes(true) && (!calls || neither.includes(true)) && steps.every((_, at) => bad[at] || good[at] || neither[at])) return { bad, good, calls };
+  }
+  return null;
+}
+
 export interface ResultsBy {
   /** "Robot “RPA-VM04”". */
   label: string;
+  /** Round LM-C328: `label` is only who made them ("“1417”"), for want of a word for them. */
+  by?: true;
   /** The bad results among them, the most frequent first. */
   names: readonly string[];
   /** Results with the value, the bad ones of them, and the same of the others. */
   held: number; bad: number; others: number; othersBad: number;
   /** The cases (places) with a bad result there. */
   cases: readonly number[];
+  /** Round LM-C328: calls that somebody answered. */
+  calls?: true;
 }
 
 /** Values of a column looked at, tries with a value at least, the part of the good ones that say something in it, and how far apart the shares are at least. */
-const MOST = 60, FEWEST = 20, SAID = 0.9, TIMES = 1.75, APART = 0.08, TOLD = 3;
+const MOST_RESULTS = 12, MOST = 60, FEWEST = 20, SAID = 0.9, TIMES = 1.75, APART = 0.08, TOLD = 3;
 const NUMBER = /^[\d.,:%\s-]+$/;
 
 /** Whether a log's steps are nothing but results: some bad and some good ones. */
-export const stepsAreResults = (names: readonly string[]): boolean => names.length > 1 && names.length < 12 && names.some((name) => BAD.test(name.trim())) && names.some((name) => GOOD.test(name.trim())) && names.every((name) => [BAD, GOOD, NEITHER].some((words) => words.test(name.trim())));
+export const stepsAreResults = (names: readonly string[]): boolean => resultsAmong(names) !== null;
 
 interface Held { all: number; bad: number; /** Cases with the value, those with a bad result there, and the last one counted. */ of: number; cases: number[]; last: number; }
 
 export function* resultsBySlices(traces: readonly Trace[], names: readonly string[]): Slices<ResultsBy[]> {
-  if (!stepsAreResults(names)) return [];
-  const bad = names.map((name) => BAD.test(name.trim())), good = names.map((name) => GOOD.test(name.trim())), often = names.map(() => 0);
+  const results = resultsAmong(names);
+  if (!results) return [];
+  const { bad, good, calls } = results, often = names.map(() => 0);
   const columns = new Map<string, { values: Map<string, Held> | null; good: number }>();
   let all = 0, allBad = 0;
   const put = (key: string, value: string | null | undefined, step: number, index: number) => {
@@ -61,9 +85,10 @@ export function* resultsBySlices(traces: readonly Trace[], names: readonly strin
     if (event.resource) put(OWNER_KEY, event.resource, step, index);
     for (const key in columnsOf(event)) if (key !== OWNER_KEY) put(key, cellAt(event, key), step, index);
   } });
-  const found: (ResultsBy & { far: number })[] = [], kinds = [...columns].filter(([, { values, good: said }]) => values && values.size > 1 && said >= SAID * (all - allBad) && ![...values.keys()].every((value) => NUMBER.test(value)));
+  const found: (ResultsBy & { far: number })[] = [], kinds = [...columns].filter(([key, { values, good: said }]) => values && values.size > 1 && said >= SAID * (all - allBad) && (key === OWNER_KEY || ![...values.keys()].every((value) => NUMBER.test(value))));
   const errors = errorsAmong(kinds.reduce((sum, [, { values }]) => sum + values!.size, 0)), badNames = names.map((name, step) => ({ name, step })).filter(({ step }) => bad[step] && often[step]).sort((a, b) => often[b.step] - often[a.step]).map(({ name }) => name);
   for (const [key, { values }] of kinds) {
+    const by = key === OWNER_KEY && ownersUnnamed();
     let best: (ResultsBy & { far: number }) | null = null;
     // A case is told once with a value: its tries are not independent of each other.
     const cases = [...values!.values()].reduce((sum, held) => sum + held.of, 0), casesBad = [...values!.values()].reduce((sum, held) => sum + held.cases.length, 0);
@@ -71,7 +96,7 @@ export function* resultsBySlices(traces: readonly Trace[], names: readonly strin
       const others = all - held.all, othersBad = allBad - held.bad, share = held.bad / held.all, rest = othersBad / others;
       if (held.of < FEWEST || cases - held.of < FEWEST || share < rest + APART || share < TIMES * rest || !beyondLuck(held.cases.length, held.of, casesBad - held.cases.length, cases - held.of, errors)) continue;
       const far = (share - rest) * Math.sqrt(held.all);
-      if (!best || far > best.far) best = { label: `${key} “${value}”`, names: badNames, held: held.all, bad: held.bad, others, othersBad, cases: held.cases, far };
+      if (!best || far > best.far) best = { label: by ? `“${value}”` : `${key} “${value}”`, ...(by ? { by } : {}), names: badNames, held: held.all, bad: held.bad, others, othersBad, cases: held.cases, ...(calls ? { calls } : {}), far };
     }
     if (best) found.push(best);
   }
@@ -83,6 +108,6 @@ export function* resultsBySlices(traces: readonly Trace[], names: readonly strin
 
 const either = (names: readonly string[]) => names.map((name) => `“${name}”`).join(" or ");
 /** "33% of the 274 results with Robot “RPA-VM04” are “Retried” or “Failed”, 4% of the 533 others." */
-export const resultsSentence = ({ label, names, held, bad, others, othersBad }: ResultsBy): ComparisonText[] =>
-  [{ b: `${shareText(bad, held)} of the ${held.toLocaleString("en-US")} ${names.every(isRefusal) ? "decisions" : "results"} with ${label}` }, ` are ${either(names)}, ${othersBad ? shareText(othersBad, others) : "none"} of the ${others.toLocaleString("en-US")} others.`];
-export const resultsWords = ({ label, names }: ResultsBy): string => `cases with ${either(names)} where it is ${label}`;
+export const resultsSentence = ({ label, names, held, bad, others, othersBad, calls, by }: ResultsBy): ComparisonText[] =>
+  [{ b: `${shareText(bad, held)} of the ${held.toLocaleString("en-US")} ${calls ? "answered calls" : names.every(isRefusal) ? "decisions" : "results"} ${by ? "by" : "with"} ${label}` }, ` are ${either(names)}, ${othersBad ? shareText(othersBad, others) : "none"} of the ${others.toLocaleString("en-US")} others.`];
+export const resultsWords = ({ label, names, by }: ResultsBy): string => `cases with ${either(names)} ${by ? "by" : "where it is"} ${label}`;

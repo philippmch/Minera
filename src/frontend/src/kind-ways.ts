@@ -18,6 +18,10 @@ export interface KindWays {
   label: string;
   /** Its values with steps that (nearly) all of their cases do and (nearly) none of the others, the most cases first. */
   kinds: readonly { value: string; cases: number; steps: readonly number[]; /** Round LM-C327: with those not over yet, as a filter keeps them. */ held?: number }[];
+  /** Round LM-C328: the values without a step of their own, most cases first: they are processes too, and can be kept as well. */
+  plain?: readonly { value: string; held: number }[];
+  /** Round LM-C328: the columns that only put these kinds together ("runs on" of a build's jobs): what their values do otherwise is that they are other processes. */
+  coarser?: readonly string[];
   /** Round LM-C327: the column as a filter asks for it. */
   key?: string;
   level?: "case" | "event";
@@ -58,16 +62,30 @@ export function* kindWaySlices({ table, running }: Pick<LogCases, "table" | "run
   if (!best || !from) return null;
   const { of, values } = from, held = new Int32Array(values.length), [id] = [...table.columns!].find(([, column]) => column === from) ?? [];
   yield* inChunks(size, (first, to) => { for (let index = first; index < to; index++) if (of[index] !== NO_VALUE) held[of[index]]++; });
-  return { ...best, kinds: best.kinds.map((kind) => ({ ...kind, held: held[values.indexOf(kind.value)] })), ...(id ? { level: id.startsWith("case:") ? "case" as const : "event" as const, key: id.slice(id.indexOf(":") + 1) } : {}) };
+  const coarser = columns.flatMap((column) => column !== from && column.values.length > 1 && follows(column.of, of, values.length) ? [column.label] : []);
+  const own = new Set(best.kinds.map(({ value }) => value));
+  const plain = values.flatMap((value, at) => held[at] >= fewest && !own.has(value) && !saysNothing(value) ? [{ value, held: held[at] }] : []).sort((a, b) => b.held - a.held);
+  return { ...best, kinds: best.kinds.map((kind) => ({ ...kind, held: held[values.indexOf(kind.value)] })), ...(plain.length ? { plain } : {}), ...(coarser.length ? { coarser } : {}), ...(id ? { level: id.startsWith("case:") ? "case" as const : "event" as const, key: id.slice(id.indexOf(":") + 1) } : {}) };
+}
+/** Whether all cases of a kind (`of`) have the same value in another column (`other`), and no case only one of the two. */
+function follows(other: ArrayLike<number>, of: ArrayLike<number>, kinds: number): boolean {
+  const held = new Int32Array(kinds).fill(-1);
+  for (let index = 0; index < of.length; index++) {
+    const kind = of[index], value = other[index];
+    if ((kind === NO_VALUE) !== (value === NO_VALUE)) return false;
+    if (kind === NO_VALUE) continue;
+    if (held[kind] < 0) held[kind] = value; else if (held[kind] !== value) return false;
+  }
+  return true;
 }
 /** Whether a column can say which process a case is of: not what came of it, nor when it was. */
 const tellsKinds = ({ label, values, tells, late, changes }: CaseColumn): boolean => tells && !late && !changes && values.length <= MOST_VALUES && !saysWhen(label) && !saysDoneYet(label, values) && 2 * values.filter(isVerdict).length < values.length;
 
 /** Whether something told of the cases with a value is only that its process has other steps: `label` the column's. */
-export const saidByWays = (ways: KindWays | null | undefined, column: string, steps: readonly (number | undefined)[]): boolean => Boolean(ways && ways.label === column && ways.kinds.some((kind) => steps.some((step) => step !== undefined && kind.steps.includes(step))));
+export const saidByWays = (ways: KindWays | null | undefined, column: string, steps: readonly (number | undefined)[]): boolean => Boolean(ways && (ways.coarser?.includes(column) && steps.some((step) => step !== undefined) || ways.label === column && ways.kinds.some((kind) => steps.some((step) => step !== undefined && kind.steps.includes(step)))));
 
-/** Kinds named at most. */
-const NAMED = 3;
+/** Kinds named at most, and buttons. */
+const NAMED = 3, BUTTONS = 6;
 /** "Each “Business Process Type” has steps of its own: “Recruiter Review” with “Job Requisition”, “Onboarding” with “Hire Employee”. Keep one of them to look at it alone." */
 export function kindWaysSentence({ label, kinds }: KindWays, names: readonly string[]): ComparisonText[] {
   const told = kinds.slice(0, NAMED), more = kinds.length - told.length;
@@ -79,7 +97,7 @@ export function kindWaysSentence({ label, kinds }: KindWays, names: readonly str
  * Round LM-C327: "Keep one of them to look at it alone" stood there without a way to do it: the column had to be looked up among the
  * attributes, and its value there. Each process named has a button of its own.
  */
-export const keepsOfKinds = ({ label, kinds, key, level }: KindWays, total: number): { name: string; cases: FoundCases }[] => key === undefined || !level ? [] : kinds.slice(0, NAMED).flatMap(({ value, cases, held = cases }) => {
+export const keepsOfKinds = ({ label, kinds, plain = [], key, level }: KindWays, total: number): { name: string; cases: FoundCases }[] => key === undefined || !level ? [] : [...kinds.map(({ value, cases, held = cases }) => ({ value, held })), ...plain].slice(0, BUTTONS).flatMap(({ value, held }) => {
   const found = casesWithValue({ key, level, label: `${label} “${value}”`, row: { label: value, value, cases: held, events: 0, median: null, mean: null } }, total);
   return found ? [{ name: value, cases: found }] : [];
 });

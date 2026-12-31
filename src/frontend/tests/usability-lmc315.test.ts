@@ -139,14 +139,15 @@ describe("round LM-C315: what comes of tries", () => {
       for (let at = 0; step === 1; at++) { const robot = (item * 7 + at * 5 + (item >> 3)) % often.length; step = ++tries[robot] % often[robot] ? 0 : at < 2 ? 1 : 2; rows.push([step, at, `VM0${robot + 1}`, { Vendor: `V${item % 4 + 1}`, Exception: step ? `${item % 9 ? "Application" : "Business"} Exception` : item % 5 ? "" : "Slow" }]); }
       return rows; }); };
   it("names the robot whose items go wrong", () => {
-    const { summary, differences } = told(STATES, queue([25, 25, 3])), line = summary.find((own) => own.includes("results with"))!;
-    expect(line).toMatch(/^3\d% of the \d+ results with Case owner “VM03” are “Retried”(?: or “Failed”)?, [45]% of the \d+ others\.$/);
+    const { summary, differences } = told(STATES, queue([25, 25, 3])), line = summary.find((own) => own.includes(" results by "))!;
+    // Round LM-C328: a log whose column of people has no word for them says who, not "Case owner".
+    expect(line).toMatch(/^3\d% of the \d+ results by “VM03” are “Retried”(?: or “Failed”)?, [45]% of the \d+ others\.$/);
     expect(differences).toContain(line);
     // The exception is only written down where something went wrong.
-    expect(summary.filter((own) => own.includes("results with"))).toHaveLength(1);
+    expect(summary.filter((own) => / results (?:with|by) /.test(own))).toHaveLength(1);
   });
   it("names none where all do alike, and only counts where all steps are results", () => {
-    expect(told(STATES, queue([9, 9, 9])).summary.filter((line) => line.includes("results with"))).toEqual([]);
+    expect(told(STATES, queue([9, 9, 9])).summary.filter((line) => / results (?:with|by) /.test(line))).toEqual([]);
     expect(stepsAreResults(["passed", "failed", "skipped"])).toBe(true);
     expect(stepsAreResults(["Received", "Passed", "Failed"])).toBe(false);
     expect(stepsAreResults(["Passed", "Skipped"])).toBe(false);

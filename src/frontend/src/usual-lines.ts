@@ -5,7 +5,8 @@
 // more of them do. A few cases read what every one of them does against the main paths' model, which the server finds in a few
 // milliseconds; what exactly they do instead is left to Conformance.
 import type { BrokenOverTime, OftenBroken } from "./broken-rules";
-import { brokenMostOften, brokenOverTimeSlices, namingStep, sinceShares, smallShare } from "./broken-rules";
+import { brokenMostOften, brokenOverTimeSlices, sinceShares, smallShare } from "./broken-rules";
+import { namingStep } from "./step-naming";
 import { sharesApart } from "./compare";
 import { MET, MISSED, OPEN, RUNNING } from "./case-target";
 import type { RuleResult } from "./case-rules";
@@ -118,7 +119,11 @@ export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[
   return found.flatMap(({ kind, cases, of, often, over, step }) => {
     const which: ReportText[][] = [], since = over && over.since !== null ? over.periods[over.since].name : null;
     const whose = often && `${often.label} “${often.value}”`;
-    if (often && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
+    // Round LM-C328: "18% of the cases with Copay in $50 – $90 end with “Returned To Stock”" is told, and the unusual way of those with "90.00" is that end.
+    const amounts = often && /^[\d.,\s]+$/.test(often.value) ? [often.label, often.label.replace(/\s*\([^)]*\)$/, "")] : [], inRange = lines.some((line) => amounts.some((name) => [" of ", " in ", " under ", " over "].some((word) => line.includes(`with ${name}${word}`))));
+    // Nor that one of several processes goes another way than the one most cases follow.
+    const process = often && kind === "way" && told.some(({ kinds }) => kinds?.includes(often.label));
+    if (often && !inRange && !process && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
       which.push([{ b: `${smallShare(often.broken, often.of)} of those with ${often.label} “${often.value}”` }, `, ${often.others.broken ? smallShare(often.others.broken, often.others.of) : "none"} of the others`]);
     if (since !== null && !(kind === "times" && lines.some((line) => line.startsWith(`Since ${since} `)))) {
       const shares = sinceShares(over!)!;

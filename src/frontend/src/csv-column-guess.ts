@@ -377,6 +377,8 @@ const STATION = /^(?:work[ _-]?|arbeits)?(?:stations?|cent(?:er|re)|cell|bench|p
 const TEAMS = 40, TEAM_ROWS = 0.7;
 /** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). Round LM-C143: a "Caseworker ID" is no case, for all its name. */
 const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|(?:case|social)?[ _-]?worker|case[ _-]?(?:manager|handler|officer|owner)|personnel|clinician|nurse|performer)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
+/** Round LM-C328: and by what they do, where no column names them: an interviewer, inspector or technician that is only "1417". The number may stand under the bare word. */
+const STAFF_NUMBER = /^(?:interviewer|inspector|examiner|assessor|technician|engineer|mechanic|analyst|reviewer|approver|cashier|clerk|picker|packer|tester|adjuster|dispatcher|therapist|surveyor|techniker|prufer|sachbearbeiter|mitarbeiter|technicien|enqueteur|enquetrice|inspecteur|tecnico|entrevistador|inspetor|ispettore)[ _-]?(?:id|no|nr|num|number|code|#)?$/;
 /** Round LM-C135: SAP's personnel number and the badge scanned at a machine, where no other column says who it was. */
 const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
 /** Round LM-C210: a public servant in Portuguese, and a computer in it and in Spanish: by its values. Round LM-C211: who waits on a table, and a computer everywhere else. */
@@ -993,7 +995,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C288: "Apporté par" of a scrapyard ("Assurance", "Particulier") is one word a car, and the "Opérateur" beside it did the steps.
     const ofTheCase = (column: ColumnProfile) => Number(people.length > 1 && BY_WHOM.test(folded(column.name).trim()) && caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)), whose = new Map(people.map(column => [column, ofTheCase(column)]));
     guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || group(a) - group(b) || reading.get(b)! - reading.get(a)! || whose.get(a)! - whose.get(b)! || a.index - b.index)[0]?.name
-      ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && (hinted(column.name, PERSON_NUMBER) || hinted(column.name, BADGE)))?.name;
+      ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && (hinted(column.name, PERSON_NUMBER) || hinted(column.name, STAFF_NUMBER) || hinted(column.name, BADGE)))?.name;
     // Round LM-C73: in a table without column names, the texts that read as people ("Anna Schulz", "a.schulz@…").
     guess.resourceColumn ??= notDates().find(column => /^Column \d+$/.test(column.name) && column.distinct > 1 && column.distinct < column.filled &&
       !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean)))?.name;
@@ -1167,6 +1169,8 @@ function stepMarksColumn(names: readonly string[], rows: readonly string[][], ac
 
 /** A step written as a code: a number, up to three capitals, or capitals with digits ("10", "E", "A04", "ME-21"). */
 export const STEP_CODE = /^(?:\d+|[A-Z]{1,3}|(?=.*\d)[A-Z0-9._-]{1,10})$/;
+/** Round LM-C328: under a name that says so ("Activity Code"), a longer word in capitals is one too: "RNEW", "SUBM" beside "Renewal review started". */
+const CODES_NAMED = /(?:^|[^a-z])(?:codes?|cd|kurzel|kz|schlussel)$/, NAMED_CODE = /^[A-Z0-9][A-Z0-9_./-]{0,11}$/;
 export const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|benennung|omschrijving|naam|libelle|(^|[^a-z])nom([^a-z]|$)|nombre|meaning/;
 
 /**
@@ -1181,7 +1185,8 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
   if (at < 0) return undefined;
   const codes = rows.map(row => (row[at] ?? "").trim());
   const filled = codes.filter(code => code !== "");
-  if (new Set(filled).size < 2 || !filled.every(code => STEP_CODE.test(code))) return undefined;
+  const named = hinted(activity!.trim(), CODES_NAMED), isCode = (text: string) => STEP_CODE.test(text) || named && NAMED_CODE.test(text);
+  if (new Set(filled).size < 2 || !filled.every(isCode)) return undefined;
   const stem = activity!.trim().toLowerCase();
   const counted = !filled.every(code => /^\d{1,3}$/.test(code)) ? undefined : names.find((name, index) => {
     const lower = name.trim().toLowerCase();
@@ -1201,7 +1206,7 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
       if ((textOf.get(code) ?? text) !== text || (codeOf.get(text) ?? code) !== code) return false;
       textOf.set(code, text); codeOf.set(text, code);
     }
-    return [...codeOf.keys()].some(text => !STEP_CODE.test(text));
+    return [...codeOf.keys()].some(text => !isCode(text));
   }) ?? counted;
 }
 

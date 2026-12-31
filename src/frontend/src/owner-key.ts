@@ -20,3 +20,6 @@ export function nameOwners(column: string | null | undefined, others: readonly s
 
 /** In a helper thread: the name the page goes by. */
 export const ownersAsNamed = (name: string | undefined): void => { OWNER_KEY = name ?? PLAIN; };
+
+/** Round LM-C328: whether the log has no word of its own for them ("InterviewerID"): of a single step nobody is the "Case owner". */
+export const ownersUnnamed = (): boolean => OWNER_KEY === PLAIN;

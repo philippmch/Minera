@@ -52,24 +52,34 @@ function apiKeys(value: Json): Json {
 }
 const fromCommandLine = (found: { items: JsonObject[]; path: string } | null) => found && most(found.items, (item) => "databaseId" in item && ("createdAt" in item || "startedAt" in item)) ? { ...found, items: found.items.map((item) => apiKeys(item) as JsonObject) } : found;
 
+/**
+ * Round LM-C328: how long a job waited for a machine, in seconds; NaN where that is not known. Every job for a Mac waited nine minutes, the others seconds, and nothing
+ * said so: the first step read was the machine's own "Set up job".
+ */
+const queuedFor = (job: JsonObject): number => (Date.parse(word(job.started_at)) - Date.parse(word(job.created_at))) / 1000;
+/** Seconds that at least one job must have waited for the waits to be a step. */
+const SOME_WAIT = 10, QUEUE = "Wait for a runner";
 /** The jobs of GitHub Actions with their steps. */
 function githubJobs(value: Json): JsonFeed | null {
   const found = fromCommandLine(under(value, "jobs"));
   if (!found || !most(found.items, (job) => ("run_id" in job || "database_id" in job) && text(job.name) && Array.isArray(job.steps))) return null;
-  const records: JsonObject[] = [];
+  const records: JsonObject[] = [], waits = found.items.some((job) => queuedFor(job) >= SOME_WAIT);
   let skipped = 0, waiting = 0;
   for (const job of oldestFirst(found.items, "started_at")) {
     const runner = word(job.runner_name), attempt = Number(job.run_attempt), before = records.length;
     const about = { job: word(job.name), workflow: word(job.workflow_name), branch: word(job.head_branch), run: word(job.run_id), "job result": inWords(word(job.conclusion)), "runs on": names(job.labels) };
+    const caseId = `${word(job.run_id)} ${word(job.name)}`.trim() + `${attempt > 1 ? ` (attempt ${attempt})` : ""}`, machine = /^GitHub Actions \d+$/.test(runner) ? "" : runner;
+    const queue = waits && queuedFor(job) >= 0 && objects(job.steps).some((step) => word(step.completed_at)) ? known({ case_id: caseId, activity: QUEUE, timestamp: word(job.started_at), start_timestamp: word(job.created_at), resource: "", result: "", ...about }) : null;
+    if (queue) records.push(queue);
     for (const step of objects(job.steps)) {
       const ended = word(step.completed_at);
       if (step.conclusion === "skipped") { skipped++; continue; }
       // GitHub's own machines are numbered anew for every job; a runner of one's own has a name.
-      if (ended) records.push(known({ case_id: `${word(job.run_id)} ${word(job.name)}`.trim() + `${attempt > 1 ? ` (attempt ${attempt})` : ""}`, activity: word(step.name), timestamp: ended, start_timestamp: word(step.started_at), resource: /^GitHub Actions \d+$/.test(runner) ? "" : runner, result: inWords(word(step.conclusion)), ...about }));
+      if (ended) records.push(known({ case_id: caseId, activity: word(step.name), timestamp: ended, start_timestamp: word(step.started_at), resource: machine, result: inWords(word(step.conclusion)), ...about }));
     }
     if (records.length === before) waiting++;
   }
-  return feed(records, found.path, `Read as jobs of GitHub Actions: a case is a job of a run (${cases(records)} of them), its steps are the job's steps with their start and end.${skipped ? ` ${capital(count(skipped, "skipped step"))} ${skipped === 1 ? "is" : "are"} left out.` : ""}${waiting ? ` ${capital(count(waiting, "job"))} without a finished step ${waiting === 1 ? "is" : "are"} not in it.` : ""}`);
+  return feed(records, found.path, `Read as jobs of GitHub Actions: a case is a job of a run (${cases(records)} of them), its steps are the job's steps with their start and end${waits ? `, after “${QUEUE}”, the time from when it was created until a machine took it` : ""}.${skipped ? ` ${capital(count(skipped, "skipped step"))} ${skipped === 1 ? "is" : "are"} left out.` : ""}${waiting ? ` ${capital(count(waiting, "job"))} without a finished step ${waiting === 1 ? "is" : "are"} not in it.` : ""}`);
 }
 
 /** The runs of GitHub Actions. */

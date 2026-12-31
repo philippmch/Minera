@@ -4,7 +4,8 @@
 // copy it. The section holds the same check, with the way most cases go drawn above it. Where a model of one's own was checked on
 // Conformance it is that one. The check asks the server for the best match of every path (1 to 4 s), so it is made once it is wanted.
 import type { ImportedModelCheck } from "./api";
-import { brokenMostOften, brokenOverTimeSlices, brokenSentences, namingStep, smallShare } from "./broken-rules";
+import { brokenMostOften, brokenOverTimeSlices, brokenSentences, smallShare } from "./broken-rules";
+import { namingStep } from "./step-naming";
 import { changePicture, drawnPicture, flowPicture, type ReportPicture } from "./report-pictures";
 import { keepCheck, keptCheck, MAIN_PATHS } from "./kept-checks";
 import type { LogClock } from "./log-clock";

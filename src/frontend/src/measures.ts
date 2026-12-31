@@ -34,8 +34,9 @@ const SO_MANY_NUMBERED = 300;
 /** "Order lead time", "Case age (days)", "Orders per customer": of the thing named, but not its number. */
 const OF_IT = /(^|[^a-z])(?:age|time|duration|days?|hours?|minutes?|seconds?|weeks?|months?|years?|per|score|points?|level|rate|ratio|total|sum|count|limit|size|alter|dauer|zeit|tage|stunden|minuten|jahre|anzahl|punkte)([^a-z]|$)/;
 
+/** Round LM-C328: also of the forty examiners behind "Proceeding Number". */
 /** Round OT: "Zugnummer", "Flight number": which one it is, however many there are; the lines of an order are numbered from 1 on. */
-const NUMBER_OF_ONE = /(?:nummer|number|numero)$/, FEWEST_NUMBERED = 50, FROM_ONE_ON = 100;
+const NUMBER_OF_ONE = /(?:nummer|number|numero)$/, FEWEST_NUMBERED = 10, FROM_ONE_ON = 100;
 
 /**
  * Round OX: "Site" 114 of a trial, a hotel's "agent" 9, "Store no.": where or through whom, however few there are and wherever they begin.
@@ -64,6 +65,8 @@ export function writtenAsCodes(name: string, texts: readonly string[]): boolean 
   return length > 1 && texts.every((text) => text.length === length && /^\d+$/.test(text)) && texts.some((text) => text[0] === "0" && Number(text) > 0);
 }
 
+/** Round LM-C328: what is counted up to 52,911,714,185 is an id, where its name is what it is of: "run", "job", "build", "request". */
+const NUMBER_LIKE_ID = /(?:^|[^a-z])(?:run|job|build|pipeline|workflow|request|session|transaction|message|event|order|ticket|record|object|batch|shipment)$/, HUGE = 1e6;
 /**
  * Round OP: whether the whole numbers of a column are those of people or things that come back in other cases: a website's
  * "user_id", a hotline's "Customer number". Only numbers different in nearly every case were taken for ids, and "cases with
@@ -72,6 +75,7 @@ export function writtenAsCodes(name: string, texts: readonly string[]): boolean 
 export function numbersOfThings(name: string, numbers: readonly number[]): boolean {
   const own = name.replace(/^\w+:/u, "");
   if (numbers.length >= FEWEST_NUMBERED && numberOfOne(own) && !measureNamed(own) && Math.min(...numbers.slice(0, SO_MANY_NUMBERED)) >= FROM_ONE_ON) return true;
+  if (numbers.length >= FEWEST_NUMBERED && NUMBER_LIKE_ID.test(folded(own).trim()) && numbers.slice(0, SO_MANY_NUMBERED).every((number) => number >= HUGE && Number.isInteger(number))) return true;
   if (numbers.length > 1 && NUMBERED_PLACE.test(folded(own).trim()) && !measureNamed(own)) return true;
   if (numbers.length > 1 && NUMBER_OF_RUN.test(folded(own).trim()) && Math.min(...numbers.slice(0, SO_MANY_NUMBERED)) >= FROM_ONE_ON) return true;
   if (numbers.length > 1 && NUMBERED_AREA.test(folded(own).trim())) return true;
