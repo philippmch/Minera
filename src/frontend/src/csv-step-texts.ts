@@ -241,6 +241,8 @@ async function fileWithoutPersons(file: File, delimiter: string, names: readonly
   // "Triggered through the API." names no person: nothing but the one value ever stands there.
   const step = (text: string, person: string) => { const left = without(text, person); return left && persons.get(left)!.size > 1 ? left : text; };
   const kinds = new Set<string>();
+  // Round LM-C359: read so before, as of a table whose dates were made its steps since.
+  if (names[index + 1] === `${names[index].trim()} (step)`) return null;
   let example: [string, string] | undefined, column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
   const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
@@ -410,6 +412,8 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
 /** The table with the steps its texts are read as in a column beside them; null where they are the texts as they are. */
 async function withStepColumn(file: File, delimiter: string, names: readonly string[], index: number, { reading, texts, kinds }: { reading: StepReading; texts: ReadonlySet<string>; kinds: ReadonlySet<string> }): Promise<File | null> {
   const { about, named, steps } = stepReader(reading);
+  // Round LM-C359: read so before, as of a table whose dates were made its steps since.
+  if (names[index + 1] === `${names[index].trim()} (step)`) return null;
   let column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
   let aboutColumn = `${names[index].trim()} (id)`;

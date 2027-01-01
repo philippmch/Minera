@@ -11,28 +11,22 @@ import { CellRows } from "./csv-cells";
 import { forEachPieceOf } from "./csv-date-time";
 import type { StillOpen } from "./still-open";
 import { tableJob } from "./table-jobs";
-import { DONE_WITH, isGivenUp, isRefusal, isVerdict, STILL_OPEN } from "./verdict-words";
+import { isBeing, saysItIsOpen, saysItIsOver } from "./verdict-words";
+export { saysItIsOpen };
 import { element, EVENT, valueOf } from "./xes-text";
 import { tracesRead } from "./xes-traces";
 
 /** How a case stands: "Status", "STATUS_CURRENT", "Ticket status", "Case State"; not of a step or of something else ("Payment status", "Marital status"). */
 const HOW_IT_STANDS = /^(?:(?:current|overall|latest|final|case|ticket|request|permit|application|claim|order|incident|issue|record|project|job|work ?order|file|aktueller?|vorgangs?|fall|antrags?|auftrags?|bearbeitungs)[ -]?)*(?:status|state|zustand|statut|estado|stato|stan)(?: (?:current|now|today|aktuell|actual|actuel|name|desc|description))?$/iu;
-const namesHowItStands = (name: string) => HOW_IT_STANDS.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
-/** That somebody is at it, or it waits for somebody, beside "Open", "Pending" and "In progress" (STILL_OPEN). */
-const AT_IT = /^(?:(?:in|under|pending|awaiting|waiting(?: for| on)?) \p{L}+(?: \p{L}+){0,2}|(?:on|auf) hold|active|laufend|aktiv|wartend|wartet auf .+|in (?:prüfung|klärung|arbeit)|en (?:revisión|trámite|instruction|attente(?: .+)?)|in (?:lavorazione|attesa)|wacht op .+)$/iu;
-/** In words like those, that it is over all the same: "in effect", "in service", "in force". */
-const IN_FORCE = /^in (?:effect|force|service|use|stock|full|kraft|betrieb)$/iu;
 const plain = (text: string) => text.trim().replace(/[\s_]+/g, " ");
-export const saysItIsOpen = (value: string): boolean => { const said = plain(value); return (STILL_OPEN.test(said) || AT_IT.test(said)) && !IN_FORCE.test(said) && !saysItIsOver(value); };
-const saysItIsOver = (value: string): boolean => { const said = plain(value); return isVerdict(said) || DONE_WITH.test(said) || isGivenUp(said) || isRefusal(said) || /^(?:final(?:i[sz])?ed|resolved|gelöst|expired)$/iu.test(said); };
-
+const namesHowItStands = (name: string) => HOW_IT_STANDS.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
 /** Different ways to stand at most; cases needed that are open and that are over; the part of the cases a column must say one thing of all along. */
 const MOST = 30, FEWEST = 3, STEADY = 0.98;
 /** The part of the open ones that may stand where most of the others are over: a status nobody keeps up says nothing. */
 const AT_THE_END = 0.1;
 const MOST_BYTES = 64 << 20;
-/** Cases of a list that are all open, at least, and a state that says nothing of something being done. */
-const FEWEST_LISTED = 10, IN_BEING = /^(?:active|aktiv|laufend|running)$/iu;
+/** Cases of a list that are all open, at least. */
+const FEWEST_LISTED = 10;
 
 /** The cases that a status calls open which stands on all rows of a case; null where the file has none, or it does not go with where the cases have come to. */
 export async function statedOpenIn(file: File, delimiter: string, { caseColumn, activityColumn, timestampColumn, resourceColumn }: CsvRoleColumns, end: number): Promise<StillOpen | null> {
@@ -40,6 +34,11 @@ export async function statedOpenIn(file: File, delimiter: string, { caseColumn, 
   const records = csvRecords(await file.slice(0, 1 << 16).text(), false, 400), names = csvHeaderNames(records[0] ?? "", delimiter), sample = records.slice(1).map((record) => csvHeaderNames(record, delimiter));
   const [id, step] = [caseColumn, activityColumn].map((name) => names.indexOf(name ?? ""));
   if (id < 0 || step < 0) return null;
+  // Round LM-C359: a list with a single date has its status for the step: each ticket is "Open", "Pending" or "Waiting on customer" since it came in.
+  if (namesHowItStands(names[step]) && new Set(sample.map((row) => row[id])).size === sample.length) {
+    const found = await openBy(file, delimiter, [id, step, step], end, true);
+    if (found) return { ...found, stated: names[step] };
+  }
   for (const [at, name] of names.entries()) {
     if ([caseColumn, activityColumn, timestampColumn, resourceColumn].includes(name) || !namesHowItStands(name) || !steadyIn(sample, id, at)) continue;
     const found = await openBy(file, delimiter, [id, step, at], end);
@@ -57,9 +56,9 @@ function steadyIn(rows: readonly (readonly string[])[], id: number, at: number):
 }
 
 interface Standing { status: string; steps: Set<string> }
-async function openBy(file: File, delimiter: string, places: readonly [id: number, step: number, status: number], end: number): Promise<StillOpen | null> {
+async function openBy(file: File, delimiter: string, places: readonly [id: number, step: number, status: number], end: number, /** Whether only a list of open cases, a row each, is asked for. */ listed = false): Promise<StillOpen | null> {
   const asked = [...new Set(places)].sort((a, b) => a - b), cells = places.map((place) => asked.indexOf(place)), cases = new Map<string, Standing>(), values = new Set<string>();
-  let changing = 0;
+  let changing = 0, twice = false;
   await forEachPieceOf(file, (text) => {
     const rows = new CellRows(text, delimiter, asked);
     rows.next();
@@ -67,18 +66,20 @@ async function openBy(file: File, delimiter: string, places: readonly [id: numbe
       const [id, step, status] = cells.map((cell) => (rows.cell(cell) ?? "").trim());
       if (!id) continue;
       const own = cases.get(id);
+      if (own && listed) { twice = true; return false; }
       if (!own) { cases.set(id, { status, steps: new Set([step]) }); if (values.size <= MOST) values.add(status); } else { own.steps.add(step); if (own.status !== status) changing++; }
     }
     return values.size <= MOST;
   });
-  return openOf(cases, values, changing, end);
+  const found = twice ? null : openOf(cases, values, changing, end);
+  return listed && !found?.listed ? null : found;
 }
 
 function openOf(cases: ReadonlyMap<string, Standing>, values: ReadonlySet<string>, changing: number, end: number): StillOpen | null {
   if (values.size > MOST || changing > (1 - STEADY) * cases.size) return null;
   const isOpen = new Set([...values].filter(saysItIsOpen)), all = [...cases], open = all.filter(([, { status }]) => isOpen.has(status)), over = all.filter(([, { status }]) => saysItIsOver(status));
   // Round LM-C357: of a list of open tickets that is all it says. Customers and contracts are "active" whatever is done.
-  if (all.length >= FEWEST_LISTED && open.length === all.length && ![...values].some((value) => IN_BEING.test(plain(value)))) return { ids: open.map(([id]) => id), until: open.map(() => null), end, listed: true };
+  if (all.length >= FEWEST_LISTED && open.length === all.length && ![...values].some((value) => isBeing(value))) return { ids: open.map(([id]) => id), until: open.map(() => null), end, listed: true };
   if (open.length < FEWEST || over.length < FEWEST) return null;
   // Where those that are over have a step the open ones lack, the status is kept up.
   const share = (of: typeof all, step: string) => of.filter(([, { steps }]) => steps.has(step)).length / of.length;

@@ -20,3 +20,20 @@ export const stepGivenUp = (name: string): boolean => { const words = name.repla
 /** Round LM-C341: that what was begun came to nothing, as an end is called: "Quote lost", "Expired", "Cancelled", "No response", "Closed". */
 const TO_NOTHING = /(^|[^\p{L}])(expired?|lapsed?|unanswered|no (?:response|reply|answer|show|decision)|closed|dropped|dormant|dead|write[ _-]?off|written off|abgelaufen|verfallen|geschlossen|keine (?:antwort|rückmeldung)|expirée?|périmée?|sans réponse|caducad[oa]|vencid[oa]|sin respuesta|cerrad[oa]|scadut[oa]|verlopen|vervallen|gesloten)([^\p{L}]|$)/iu;
 export const cameToNothing = (name: string): boolean => WENT_WRONG.test(name) || TO_NOTHING.test(name) || isRefusal(name) || stepGivenUp(name);
+
+const plain = (text: string) => text.trim().replace(/[\s_]+/g, " ");
+/** Round LM-C339: that somebody is at it, or it waits for somebody, beside "Open", "Pending" and "In progress" (STILL_OPEN). Round LM-C359: "New", "Blocked", "Ready for test", "Backlog". */
+const AT_IT = /^(?:(?:in|under|pending|awaiting|waiting(?: for| on)?) \p{L}+(?: \p{L}+){0,2}|(?:on|auf) hold|hold|new|re-?opened|triaged?|assigned|unassigned|escalated|blocked|backlog|waiting|queued|work in progress|wip|ready (?:for|to) \p{L}+(?: \p{L}+)?|selected for development|active|neu|zugewiesen|zurückgestellt|wieder geöffnet|blockiert|nuev[oa]|asignad[oa]|nouveau|assignée?|nuovo|assegnato|nieuw|toegewezen|laufend|aktiv|wartend|wartet auf .+|in (?:prüfung|klärung|arbeit)|en (?:revisión|trámite|instruction|attente(?: .+)?)|in (?:lavorazione|attesa)|wacht op .+)$/iu;
+/** In words like those, that it is over all the same: "in effect", "in service", "in force". */
+const IN_FORCE = /^in (?:effect|force|service|use|stock|full|kraft|betrieb)$/iu;
+/** Round LM-C359: of an invoice, that money is still owed. */
+const OWED = /^(?:unpaid|not paid|not yet paid|part(?:ly|ially)?[ -]paid|part[ -]payment|overdue|past due|due|reminded|reminder(?: sent)?|(?:1st|2nd|3rd|first|second|third|final|last) (?:reminder|notice)|unbezahlt|nicht bezahlt|teil(?:weise )?bezahlt|überfällig|fällig|(?:an)?gemahnt|(?:\d\. |letzte )?mahnung|mahnstufe \d|impayée?|en retard|vencid[oa]|scadut[oa])$/iu;
+/** Round LM-C359: what comes before the reason: "On Hold - Awaiting Vendor", "Pending (customer)", "Waiting: parts". */
+const WHY = /\s+[-–—/]\s+.*$|\s*[(:].*$/u;
+export const saysItIsOver = (value: string): boolean => { const said = plain(value); return !OWED.test(said) && (isVerdict(said) || DONE_WITH.test(said) || isGivenUp(said) || isRefusal(said) || /^(?:final(?:i[sz])?ed|resolved|gelöst|expired)$/iu.test(said)); };
+export function saysItIsOpen(value: string): boolean {
+  const said = plain(value), own = said.replace(WHY, "");
+  return [said, own].some((text) => STILL_OPEN.test(text) || AT_IT.test(text) || OWED.test(text)) && !IN_FORCE.test(own) && !saysItIsOver(own) && !saysItIsOver(said);
+}
+/** A state that says nothing of something being done: customers and contracts are "active". */
+export const isBeing = (value: string): boolean => /^(?:active|aktiv|laufend|running)$/iu.test(plain(value));

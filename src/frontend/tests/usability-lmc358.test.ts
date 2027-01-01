@@ -99,11 +99,11 @@ describe("round LM-C358: two lists of open orders a week apart", () => {
   });
   it("has the steps in the workbook", () => {
     const { found, both, rows } = since(tableOf(then), tableOf(now), [true, true]), tables = sinceTables(rows, both.table, { ...sinceStanding(found, NAMES, "8 Jul 2026"), day: "1 Jul 2026" });
-    expect(tables.map(({ name }) => name)).toEqual(["Since the earlier export", "Where the open cases stand", "Cases since then"]);
+    expect(tables.map(({ name }) => name)).toEqual(["Since the earlier export", "Where the open cases stand", "Ages of the open cases then", "Cases since then"]);
     expect([...tables[1].rows]).toHaveLength(found.standing.length);
   });
   it("says in the workbook where each case stands and since when", () => {
-    const { found, both, rows } = since(tableOf(then), tableOf(now), [true, true]), cases = sinceTables(rows, both.table, { ...sinceStanding(found, NAMES, "8 Jul 2026"), day: "1 Jul 2026", wall: (time) => time })[2];
+    const { found, both, rows } = since(tableOf(then), tableOf(now), [true, true]), cases = sinceTables(rows, both.table, { ...sinceStanding(found, NAMES, "8 Jul 2026"), day: "1 Jul 2026", wall: (time) => time })[3];
     expect(cases.columns.map(({ header }) => header)).toEqual(["Case", "Since the earlier export", "Last step", "On"]);
     const all = [...cases.rows], latest = new Map([...then, ...now].map(({ id, at }) => [id, at]));
     expect(all.length).toBeGreaterThan(now.length);

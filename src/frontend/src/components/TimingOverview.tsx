@@ -70,10 +70,12 @@ import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-t
 import { stepStaySlices, stepStayTable } from "../step-stays";
 import { amountText } from "../case-amounts";
 import { roughly } from "../amount-text";
+import { ageSheets, reportAgeSlices } from "../open-ages";
 import { ALL_STAND, casesInWholeSlices, keptStateSlices, standingKeptSlices, standingSlices, standingTable, standingTotal, tiedUpSlices, type StepStanding } from "../case-worth";
 import { comesNextSlices, listedInWorkbook, nextInSheet, onlyThese, turnsOf, turnsTable, workListSlices, type ComesNext } from "../work-list";
 import { useChosenAmount } from "./AmountSelect";
 import { StandingCases } from "./StandingCases";
+import { OpenAges } from "./OpenAges";
 import { PhasesButton, PhaseTimes } from "./Phases";
 import { PHASE_FIGURE, phaseSheets, phaseStaySlices, usePhases, type Phase } from "../phases";
 import { putPhases } from "../phase-conditions";
@@ -87,7 +89,7 @@ const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep
 /** Case durations and the steps where cases wait longest, shown on open. */
 const percentOf = (part: number, whole: number) => part / whole < 0.01 ? "<1%" : `${Math.round(part / whole * 100)}%`;
 
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, filters, wholeId, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onPhases, onCondition }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, filters, wholeId, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onAgeTable, onPhases, onCondition }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
@@ -114,6 +116,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   onDropSteps?: (names: readonly string[]) => void;
   /** Round LM-C236: shows a figure by month on Tables. */
   onTable?: (figure: string) => void;
+  /** Round LM-C359: shows the open cases on Tables, by these rows and columns. */
+  onAgeTable?: (rows: string, columns: string) => void;
   /** Round LM-C237: the phases were set or changed; they are kept here without it. And keeps the cases a condition is true of. */
   onPhases?: (phases: readonly Phase[], renamed: ReadonlyMap<string, string>) => void;
   onCondition?: (condition: CaseCondition) => void;
@@ -166,6 +170,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C95: where the unfinished cases are and what they are worth, and how much waits where on an average day.
   const amount = useChosenAmount(cases?.table.amounts);
   const standing = useSliced(() => !cases ? known(null) : whole ? standingKeptSlices(whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount), [cases, whole, measure, amount?.values], small && smallBeside(whole));
+  const open = useMemo(() => standing?.length ? standing.flatMap((row) => row.cases).sort((a, b) => a - b) : null, [standing]);
   // Round LM-C254: what comes next for them, and whose turn it is.
   const comesNext = useSliced<ComesNext | null>(() => cases && standing?.length ? comesNextSlices(standing, cases.table, whole) : known(null), [standing, cases, whole], small && smallBeside(whole));
   // Round LM-C252: "half the cases finish within 7.3 hours" was said of 53 invoices none of which goes on.
@@ -296,11 +301,15 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       ...(queues?.length ? [queueTable(queues, activityNames, Boolean(schedule))] : []),
       ...(weekTimes?.length ? [weekTable(weekTimes, activityNames, shown, Boolean(schedule))] : []),
       ...(cases && weekUnits(cases.table, clock).length === 2 ? [yield* weekCountTableSlices(cases.table, clock)] : []),
-      ...(standing?.length && cases ? [...standingSheets(standing, yield* comesNextSlices(standing, cases.table, whole)), ...(listedInWorkbook(standing) ? yield* workList(standing) : [])] : []),
+      ...(standing?.length && cases ? [...standingSheets(standing, yield* comesNextSlices(standing, cases.table, whole)), ...(yield* agesSheets()), ...(listedInWorkbook(standing) ? yield* workList(standing) : [])] : []),
       ...(changed.changes ? changeTables(changed.periods, changed.changes, activityNames, shown, Boolean(schedule)) : []),
     ];
   };
   const standingSheets = (rows: readonly StepStanding[], next: ComesNext): SheetTable[] => { const turns = turnsOf(rows, next, amount), label = amount?.label ?? null, working = Boolean(schedule); return [standingTable(rows, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : [])]; };
+  const agesSheets = function* (): Slices<SheetTable[]> {
+    const adds = amount && !amount.difference ? amount : null, ages = cases && open ? yield* reportAgeSlices(cases, traces, open, adds?.values ?? null) : null;
+    return ages ? ageSheets(ages, adds?.label ?? null) : [];
+  };
   // Round LM-C253: unfinished cases, a row each, for whoever sees to them.
   const workList = function* (rows: readonly StepStanding[]): Slices<SheetTable[]> {
     return cases ? [yield* workListSlices(rows, traces, cases.table, whole, { activities: activityNames, clock, startSource, working: Boolean(schedule), amount })] : [];
@@ -361,6 +370,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     </>}
     {standing && cases && <StandingCases last={last} rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
       endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} next={comesNext} />}
+    {open && cases && <OpenAges open={open} cases={cases} traces={traces} amount={amount} begunBefore={endings?.open?.start?.ids} small={small} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onTable={onAgeTable} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

@@ -99,6 +99,8 @@ import { mainSteps, type MainStepsPaths } from "./main-steps";
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
+import { SINCE_AGES_ABOUT, sinceAges } from "./since-export";
+import { AGE_PART, begunBeforeText, olderCases, olderText, type ReportAges } from "./open-ages";
 import { ALL_STAND, aheadWords, standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { filtersAfterCount } from "./condition-names";
 import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, toldShares, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
@@ -298,6 +300,8 @@ export interface ReportFindings {
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
   standing?: readonly StepStanding[];
+  /** Round LM-C359: and how old they are. */
+  openAges?: ReportAges | null;
   /** Round LM-C254: what usually comes next for them, and who does it. */
   comesNext?: ComesNext | null;
   /** Round LM-C236: how long cases are in each of the phases the steps were put into. */
@@ -803,6 +807,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (f.ownChecks) { tell({ view: "resources", kind: "held" }, ownCheckSentence(f.ownChecks, activityNames)); of(casesAt(f.ownChecks.cases, ownCheckCases(f.ownChecks), total)); }
   tellNews(news.filter(({ first }) => !first));
   if (stand) tell({ view: "timing", kind: "wait", part: "Where the unfinished cases are" }, stand);
+  // Round LM-C359: and whose are older than the others'.
+  if (stand) for (const kind of f.openAges?.older ?? []) { tell({ view: "timing", kind: "wait", part: AGE_PART }, olderText(kind)); of(casesAt(kind.which, olderCases(kind), total)); }
   const top = stand ? undefined : data.variants[0];
   // Round LM-C218: calls that are one step each: "66% end with “Answered”" is all there is to say of their paths.
   const oneStep = shownBoard !== null && shownBoard !== undefined && !along && data.variants.every(({ activities }) => activities.length < 2);
@@ -1350,7 +1356,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
 }
 /** The steps that lines tell the cases of a value go through or end with. */
 export const stepsNamed = (items: readonly SummaryItem[]): Set<string> =>
-  new Set(items.flatMap(({ text }) => [...text.map((run) => typeof run === "string" ? run : run.b).join("").matchAll(/of the cases (?:with|that|by|whose) .*?(?:go through|go on to|end with|never come to) “([^”]+)”/gu)].map(([, name]) => name)));
+  new Set(items.flatMap(({ text }) => [...text.map((run) => typeof run === "string" ? run : run.b).join("").matchAll(/of the cases (?:with|that|by|whose) .*?(?:go through|go on to|end with|stand at|never come to) “([^”]+)”/gu)].map(([, name]) => name)));
 /** Whether the cases that do a step more than once are those that go through one of these steps. */
 function goesOnThrough({ variants, activities }: Pick<MineraExport, "variants" | "activities">, names: ReadonlySet<string>): boolean {
   return [...names].some((name) => {
@@ -1522,6 +1528,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     ...slowBlocks(f),
     ...changeBlocks(f),
     ...standingBlocks(f),
+    ...ageBlocks(f),
   ]);
 
   const waits: ReportBlock[] = [], even = f.stepDurations.length || f.amount && f.tied ? null : evenTimes(f.waits);
@@ -1721,6 +1728,7 @@ function systemBlocks(f: ReportFindings): ReportBlock[] {
 
 /** Round LM-C152: what became of the cases of the earlier export, and what is new. */
 function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
+  const aged = since ? sinceAges(since) : null;
   return since?.rows.length ? [
     { kind: "subheading", text: `Since ${since.day}` },
     { kind: "text", text: [{ b: since.names[1] }, " goes on from ", { b: since.names[0] }, `, which ends on ${since.day}: ${since.head}.`] },
@@ -1730,6 +1738,11 @@ function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
       { kind: "subheading" as const, text: STANDING_PART },
       ...(since.lines!.length ? [{ kind: "list" as const, items: since.lines!.map(({ text }) => [text]) }] : []),
       { kind: "table" as const, columns: standingHeads([...(since.older ?? []).map(({ day }) => day), since.day, since.later!]).map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: since.at!.slice(0, STANDING_ROWS).map((at, row) => [at.name, ...(since.older ?? []).map((other) => count(other.at[row])), count(at.then), count(at.now), changeText(at), count(at.came), count(at.left)]) },
+    ] : []),
+    ...(aged ? [
+      { kind: "subheading" as const, text: AGE_PART },
+      { kind: "text" as const, small: true, text: [SINCE_AGES_ABOUT] },
+      { kind: "table" as const, columns: aged.heads.map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: aged.rows.map(({ name, cases, change }) => [upper(name), ...cases.map(count), change]) },
     ] : []),
     { kind: "subheading", text: "The two side by side" },
   ] : [];
@@ -1925,6 +1938,22 @@ function standingBlocks({ standing, amount, duration, data, comesNext, endings }
       { kind: "table" as const, columns: [{ header: "Usually goes on with them" }, { header: "What comes next" }, { header: "Cases", right: true }, { header: "Longer than usual", right: true }, { header: "Waiting for", right: true }],
         rows: turns.slice(0, ROWS).map((row) => [row.activity, nextWords(row.cases, comesNext!) || "–", count(row.cases.length), row.long ? count(row.long) : "–", stoodFor(row.median, duration)]) }] : []),
     ...(turns.length > ROWS ? [{ kind: "text" as const, small: true, text: [`The first ${ROWS} of ${count(turns.length)}.`] }] : []),
+  ];
+}
+
+/** Round LM-C359: how old the open cases are, a row a step they stand at and a column a range of days; what they are worth below. */
+function ageBlocks({ openAges, standing, amount }: ReportFindings): ReportBlock[] {
+  if (!openAges || !standing?.length) return [];
+  const { steps: { bands, rows, all }, older, before } = openAges, shown = rows.length > ROWS ? rows.slice(0, ROWS) : rows, cells = (row: typeof all) => [...row.bands.map((cases) => cases.length ? count(cases.length) : "–"), count(row.cases)];
+  const worth = amount && amountKind(amount.label) === 2 ? all.worth : undefined;
+  return [
+    { kind: "subheading", text: AGE_PART },
+    { kind: "text", small: true, text: ["By the days from their first step to the end of the log."] },
+    ...(older.length ? [{ kind: "list" as const, items: older.map(olderText) }] : []),
+    { kind: "table", columns: [{ header: "Step they are at" }, ...bands.map(({ label }) => ({ header: label, right: true })), { header: "All", right: true }],
+      rows: [...shown.map((row) => [row.name, ...cells(row)]), ...(rows.length > 1 ? [["All", ...cells(all)]] : []), ...(worth ? [[amount!.label, ...worth.map((own) => own ? amountText(own) : "–"), amountText(worth.reduce((sum, own) => sum + own, 0))]] : [])] },
+    ...(shown.length < rows.length ? [{ kind: "text" as const, small: true, text: [`The ${ROWS} steps with the most of them, of ${count(rows.length)}.`] }] : []),
+    ...(before ? [{ kind: "text" as const, small: true, text: [begunBeforeText(before, all.cases)] }] : []),
   ];
 }
 

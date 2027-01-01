@@ -19,7 +19,8 @@ import { comparedModel, leaveModelOut, stepsRule, useModelChanges, type Compared
 import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-steps";
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
-import { sinceTables } from "../since-export";
+import { AGE_PART } from "../open-ages";
+import { SINCE_AGES_ABOUT, sinceAges, sinceTables } from "../since-export";
 import { changeText, STANDING_PART, STANDING_ROWS, standingHeads } from "../since-standing";
 import { onlyOpen, saidStillOpen } from "../still-open";
 import { sideCaseWords, type SideCases } from "../side-cases";
@@ -195,7 +196,8 @@ function ModelNote({ model: { own, out }, unknown }: { model: ComparedModel; unk
 }
 
 /** Round LM-C152: the later export holds the cases of the earlier one again: what became of them, and what is new. */
-function SincePanel({ since: { rows, head, names, day, shown, table, at: standing, lines, later, listed, older }, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
+function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
+  const { rows, head, names, day, shown, table, at: standing, lines, later, listed, older } = since, aged = sinceAges(since);
   return (
     <section className="panel compare-since reveal" aria-label="Since the earlier export">
       <div className="panel-head"><h2>Since {day}</h2><span className="panel-meta">{head}</span></div>
@@ -209,6 +211,12 @@ function SincePanel({ since: { rows, head, names, day, shown, table, at: standin
         <div className="activity-table-scroll"><table className="activity-table" aria-label={STANDING_PART}><thead><tr>{standingHeads([...(older ?? []).map((other) => other.day), day, later]).map((head, at) => <th key={head} className={at ? "num" : undefined}>{head}</th>)}</tr></thead>
           <tbody>{standing.slice(0, STANDING_ROWS).map((at, row) => <tr key={at.step}><td className="compare-label">{at.name}</td>{older?.map((other) => <td key={other.day} className="num">{count(other.at[row])}</td>)}<td className="num">{count(at.then)}</td><td className="num">{count(at.now)}</td><td className="num">{changeText(at)}</td><td className="num">{count(at.came)}</td><td className="num">{count(at.left)}</td></tr>)}</tbody></table></div>
         {standing.length > STANDING_ROWS && <p className="filters-hint">The {STANDING_ROWS} steps most open cases stand at, of {count(standing.length)}; the download has them all.</p>}
+      </>}
+      {aged && <>
+        <h3>{AGE_PART}</h3>
+        <p className="filters-hint">{SINCE_AGES_ABOUT}</p>
+        <div className="activity-table-scroll"><table className="activity-table" aria-label={AGE_PART}><thead><tr>{aged.heads.map((head, at) => <th key={head} className={at ? "num" : undefined}>{head}</th>)}</tr></thead>
+          <tbody>{aged.rows.map(({ name, cases, change }) => <tr key={name}><td className="compare-label">{name.charAt(0).toUpperCase() + name.slice(1)}</td>{cases.map((own, at) => <td key={at} className="num">{count(own)}</td>)}<td className="num">{change}</td></tr>)}</tbody></table></div>
       </>}
     </section>
   );

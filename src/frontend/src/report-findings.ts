@@ -32,6 +32,7 @@ import { itsDaySlices, shortBeforeSlices } from "./before-date";
 import { oneWaySlices } from "./one-way";
 import { setDaySlices, withoutSetDays } from "./set-days";
 import { comparisonTables } from "./compare";
+import { ageSheets, reportAgeSlices } from "./open-ages";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
 import { farDateSlices, mainSpanSlices } from "./far-dates";
@@ -391,6 +392,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);
   const standing = yield* request.whole ? standingKeptSlices(request.whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount);
   const comesNext = standing.length ? yield* comesNextSlices(standing, cases.table, request.whole ?? null) : null;
+  const openAges = yield* reportAgeSlices(cases, traces, standing.flatMap((row) => row.cases).sort((a, b) => a - b), amount && !amount.difference ? amount.values : null, endings.open?.start?.ids);
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -418,7 +420,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const { readings, waits: readingWaits, also } = yield* readNumberSlices({ traces, breakdowns, activities: cases.table.names, logSpan: request.logSpan, measure });
   const found = {
     rules, ownApprovals, ownChecks, early, longTails, readings, readingWaits, also, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext, openAges,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
 }
@@ -466,6 +468,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
       const own = cases ?? (yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null)), amount = findings.amount ? chosenAmount(own.table.amounts) : null;
       const next = findings.comesNext ?? (yield* comesNextSlices(findings.standing, own.table, request.whole ?? null)), turns = turnsOf(findings.standing, next, amount);
       tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, findings.amount?.label ?? null, working)] : []));
+      if (findings.openAges) tables.push(...ageSheets(findings.openAges, amount && !amount.difference ? amount.label : null));
       if (listedInWorkbook(findings.standing)) {
         tables.push(yield* workListSlices(findings.standing, traces, own.table, request.whole ?? null, { activities, clock: findings.clock, startSource: source, working, amount }));
       }

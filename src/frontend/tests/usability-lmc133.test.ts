@@ -89,7 +89,8 @@ describe("the columns of more programs (round LM-C133)", () => {
     const names = ["service_request_id", "status", "service_name", "requested_datetime", "updated_datetime", "address"];
     const rows = (status: string) => text(Array.from({ length: 30 }, (_, at) => [`R${at}`, status, ["Pothole", "Graffiti"][at % 2], `${day(at)}T08:00:00Z`, `2025-04-${String(at % 28 + 1).padStart(2, "0")}T08:00:00Z`, `${at} Main St`]));
     expect(milestoneColumns(names, rows("closed"))).toMatchObject({ caseColumn: "service_request_id", dates: [{ name: "requested_datetime", step: true }, { name: "updated_datetime", step: true }] });
-    expect(milestoneColumns(names, rows("open"))?.dates.find(({ name }) => name === "updated_datetime")?.step ?? false).toBe(false);
+    // Of those still open it is when they last changed: the step is how they stand, not that they were updated (round LM-C359).
+    expect(milestoneColumns(names, rows("open"))?.dates.find(({ name }) => name === "updated_datetime")).toMatchObject({ step: true, status: "status" });
   });
 });
 

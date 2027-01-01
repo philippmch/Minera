@@ -20,10 +20,10 @@ export function useTables({ data, traces, ready, filtered, wholeId, needed, step
   const { flat, measure, groupings, running, clock, small, schedule, results, ruleResults, amountPicks } = state, phases = usePhases(state.name);
   // As Timing has it: when the log as opened ends.
   const end = state.end ?? (flat && flatSpan(flat)?.[1]) ?? NaN;
-  const sides = useSliced(() => flat && groupings && running ? sidesOf(flat, [groupings, measure, running, clock], function* () {
+  const sides = useSliced(() => flat && groupings && running ? sidesOf(flat, [groupings, measure, running, clock, end], function* () {
     const spans = yield* caseSpanSlices(flat, measure);
-    return { groupings, spans, dimensions: yield* tableDimensionSlices(groupings, spans, running, clock) };
-  }) : known(null), [flat, groupings, measure, running, clock], small);
+    return { groupings, spans, dimensions: yield* tableDimensionSlices(groupings, spans, running, clock, { table: flat, end }) };
+  }) : known(null), [flat, groupings, measure, running, clock, end], small);
   const stepSides = useSliced(() => steps && flat && groupings ? stepSidesOf(flat, [groupings, clock], () => stepSideSlices(flat, groupings, clock)) : known(null), [steps, flat, groupings, clock], small);
   const amount = flat ? chosenAmount(flat.amounts, amountPicks) : null;
   const facts: TableFacts | null = sides && flat && running && results && ruleResults ? { table: flat, spans: sides.spans, running, measure, working: schedule !== null, targets: results, rules: ruleResults, amount, phases, end } : null;

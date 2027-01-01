@@ -10,6 +10,7 @@
 import { changeTime } from "./csv-activity-join";
 import { stepNames, type MilestoneDate } from "./csv-milestones";
 import { nameWords } from "./csv-step-pairs";
+import { isBeing, saysItIsOpen } from "./verdict-words";
 
 const STATUS = /(?:^| )(?:status|state|zustand|statut|estado|stato)$/, WHEN = / (?:date|datum|dt|on|since|as of)$/;
 /** Statuses a column can have for each to be a step, the part of the rows whose status says something no date does, and of a status's own rows that stand on another date's day for it to be said by that. */
@@ -46,4 +47,31 @@ export function statusDates(names: readonly string[], rows: readonly (readonly s
     if (date.filled >= rows.length * 0.2) more++;
   }
   return more;
+}
+
+/** Rows a list of what is open has at least, the part of them that must have been changed at some time, and a column of when that was ("Updated", "Last modified"), not of who looked at it. */
+const FEWEST_OPEN = 10, NEARLY_ALL = 0.9, CHANGED = /updated|modified|changed|edited|activity|geandert|aktualisiert|gewijzigd|bijgewerkt|modifie|mise a jour|actualizad|modificad|modificat|aggiornat/;
+/**
+ * Round LM-C359: a list of the tickets that are open holds when each came in, how it stands and when that last changed, and nothing else of its way:
+ *
+ *   Number,     Opened,              State,                     Updated
+ *   INC0010838, 2026-03-24 17:06:08, On Hold - Awaiting Vendor, 2026-07-01 03:52:59
+ *
+ * It was read as a log whose cases have the one step "On Hold - Awaiting Vendor", begun when the ticket was opened and over when somebody last wrote in
+ * it, so that "78% of the cases of Network end with" it. Its steps are that it was opened, and then how it stands. Tells how many more there are.
+ */
+export function standingDates(names: readonly string[], rows: readonly (readonly string[])[], dates: readonly MilestoneDate[], dayFirst: boolean): number {
+  if (rows.length < FEWEST_OPEN || dates.some(({ status }) => status !== undefined)) return 0;
+  const words = names.map((name) => nameWords(name).join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()), cells = (at: number) => rows.map((row) => (row[at] ?? "").trim());
+  const last = dates.find((date) => date.why === "last" && date.filled >= NEARLY_ALL * rows.length && CHANGED.test(words[names.indexOf(date.name)])), begun = dates.filter((date) => date.step && !date.notes && !date.day && date.filled >= NEARLY_ALL * rows.length);
+  if (!last || !begun.length) return 0;
+  const state = words.findIndex((name, at) => { if (!STATUS.test(name)) return false; const said = cells(at), values = [...new Set(said)]; return values.length <= MOST && values.every((value) => value && saysItIsOpen(value)) && !values.some(isBeing); });
+  if (state < 0) return 0;
+  // It is last changed after it came in.
+  const times = (name: string) => cells(names.indexOf(name)).map((text) => changeTime(text, dayFirst)), then = times(last.name), came = times(begun[0].name);
+  if (then.filter((time, row) => !(time < came[row] - DAY)).length < NEARLY_ALL * rows.length) return 0;
+  last.step = true;
+  delete last.why;
+  last.status = names[state];
+  return 1;
 }

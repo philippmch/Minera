@@ -1,5 +1,6 @@
 // Round LM-C118: the step that decided it. A refused return is "Return refused" and then "Customer informed", in the same
 // cases: which cases go through the latter more often was told, and nobody could tell from it that they were refused.
+import { onlyOpen } from "./still-open";
 import type { FlatCases } from "./flat-cases";
 
 /** Of the cases with one of two such steps, the share that has both. */
@@ -53,5 +54,5 @@ export function lastThere({ offsets, steps }: Pick<FlatCases, "offsets" | "steps
 /** "“Return refused” and “Customer informed”". */
 export const twinWords = (names: readonly string[], step: number, twin: number | undefined): string => twin === undefined ? `“${names[step]}”` : `“${names[twin]}” and “${names[step]}”`;
 
-/** Round LM-C182: "end with “Rejected”", as nobody goes through it, "go through “Audit”". */
-export const comesTo = (names: readonly string[], { step, twin, last }: { step: number; twin?: number; last?: true }): string => last && twin === undefined ? `end with “${names[step]}”` : `go through ${twinWords(names, step, twin)}`;
+/** Round LM-C182: "end with “Rejected”", as nobody goes through it, "go through “Audit”". Round LM-C359: of cases that are all open it is where they stand. */
+export const comesTo = (names: readonly string[], { step, twin, last }: { step: number; twin?: number; last?: true }): string => last && twin === undefined ? `${onlyOpen() ? "stand at" : "end with"} “${names[step]}”` : `go through ${twinWords(names, step, twin)}`;

@@ -28,7 +28,7 @@ import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { madeFirst, plannedBesideDone } from "./csv-record-dates";
-import { statusDates } from "./csv-status-dates";
+import { standingDates, statusDates } from "./csv-status-dates";
 import { outcomeName, stepOutcomes } from "./csv-step-outcomes";
 import { versionColumn } from "./csv-versions";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
@@ -723,6 +723,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common += bookedOn(names, rows, dates, slashes);
   common += scheduledFirst(names, rows, dates, slashes);
   common += statusDates(names, rows, dates, slashes);
+  common += standingDates(names, rows, dates, slashes);
   common += madeFirst(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates, slashes);
   stepOutcomes(names, rows, dates);

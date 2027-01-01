@@ -27,7 +27,8 @@ import { missingInTable, missingValueSlices, type MissingValues } from "../missi
 import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { renamedMidwaySlices } from "../renamed-midway";
-import { sinceExportSlices, sinceHead, sinceRows, sinceStanding, standingInSlices, type SinceRow, type SinceStanding } from "../since-export";
+import { openAgeSlices } from "../open-ages";
+import { inBands, sinceExportSlices, sinceHead, sinceRows, sinceStanding, standingInSlices, type SinceRow, type SinceStanding } from "../since-export";
 import { sideCaseIds, type SideCases } from "../side-cases";
 import { known, sharedSlices, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { MineraExport, Trace } from "../types";
@@ -174,7 +175,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     // Round LM-C358: and of several, one a week, how many stood at each step then.
     if (picked.every) for (const group of [...logs.groups].sort((one, two) => lastTime(one) - lastTime(two)).slice(0, -2)) {
       const log = logOf(group), counts = yield* standingInSlices(log.table, yield* runningIn(log));
-      older.push({ day: dayWords(clockDay(log.clock, lastTime(group))), at: found.standing.map(({ step }) => { const name = both.table.names[step]; return [name, ...sameSteps(name, choice.same ?? [])].reduce((sum, own) => sum + (counts.get(own) ?? 0), 0); }) });
+      const ended = lastTime(group), running = yield* runningIn(log), ages = found.ages && inBands((yield* openAgeSlices(log.table, log.table.ids.flatMap((_, index) => running[index] ? [index] : []), ended)).began, found.ages.bands);
+      older.push({ ...(ages ? { ages } : {}), day: dayWords(clockDay(log.clock, lastTime(group))), at: found.standing.map(({ step }) => { const name = both.table.names[step]; return [name, ...sameSteps(name, choice.same ?? [])].reduce((sum, own) => sum + (counts.get(own) ?? 0), 0); }) });
     }
     const inOrder = found.earlier === 0 ? [a, b] : [b, a], day = dayWords(clockDay(logOf(a).clock, found.at)), partOf = (group: CaseGroup) => group.id === "this" ? filtered : others[Number(group.id.slice(6))].filtered;
     return { value: { ...sinceStanding(found, both.table.names, dayWords(clockDay(logOf(a).clock, Math.max(lastTime(a), lastTime(b))))), listed: found.bothListed ? "both" : found.listed ? "later" : null, wall: (time) => clockWall(logOf(a).clock, time).getTime(), ...(older.length ? { older } : {}), rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };

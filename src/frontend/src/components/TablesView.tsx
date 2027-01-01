@@ -238,12 +238,15 @@ function CrossPanel({ cross, ids, caseOf, steps, duration, busy, onFilterCases, 
   );
 }
 
+/** Round LM-C359: "open cases with Supplier “Siemens”" of a table of these alone. */
+const openWords = ({ among }: CrossTable, words: string) => among ? words.replace(/^(all |the )?cases\b/, "$1open cases") : words;
+
 /** The cases of a cell, in words, and to look at them alone or beside the others. */
 function CellBar({ cross, cell: [row, column], text, say, counted, ids, caseOf, steps, busy, onFilterCases, onCompareCases, onClose }: { cross: CrossTable; cell: readonly [number, number]; text: string; say: string; counted: (value: number) => string; ids: readonly string[]; caseOf?: Int32Array; steps: FlatCases; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void; onCompareCases?: (cell: PickedCell) => void; onClose: () => void }) {
   const { rows, columns, cells } = cross, figure = figureAt(cross, column), lines = [rows[row], columns[column]].filter((line) => !isAll(line)), said = [...lines.flatMap((line) => line.parts ?? [line.words]), ...(cross.only === undefined ? [] : [`“${cross.only}”`])], own = cells[row][column], all = cells[rows.length - 1][columns.length - 1].cases, then = cross.open?.side ? cells[rows.length - 1][column] : cells[rows[row].inside ?? row][columns.length - 1];
-  const words = !lines.length ? caseOf ? "all steps" : "all cases" : caseOf ? stepCaseWords(said) : said.map((line, index) => index ? line.replace(/^(?:the )?cases (?:that |with )?/, (start) => start.endsWith("with ") ? "with " : start.endsWith("that ") ? "that " : "") : line).join(", ");
+  const words = openWords(cross, !lines.length ? caseOf ? "all steps" : "all cases" : caseOf ? stepCaseWords(said) : said.map((line, index) => index ? line.replace(/^(?:the )?cases (?:that |with )?/, (start) => start.endsWith("with ") ? "with " : start.endsWith("that ") ? "that " : "") : line).join(", "));
   const inside = useMemo(() => {
-    const holds = (index: number) => lines.every((line) => line.holds(index));
+    const { among } = cross, holds = (index: number) => lines.every((line) => line.holds(index)) && (!among || among[index] === 1);
     if (!caseOf) return ids.filter((_, index) => holds(index));
     const found = new Uint8Array(ids.length), counted = cross.only === undefined || !steps ? null : stepMask(steps, cross.only);
     for (let index = 0; index < caseOf.length; index++) if (!found[caseOf[index]] && (!counted || counted[index]) && holds(index)) found[caseOf[index]] = 1;
@@ -252,7 +255,7 @@ function CellBar({ cross, cell: [row, column], text, say, counted, ids, caseOf, 
   // What the cell was picked by: a row, the one it is under, a column.
   const inner = rows[row].inside, picked = ([[cross.by[0], rows[inner ?? row]], [cross.nest?.id ?? null, inner === undefined ? undefined : rows[row]], [cross.by[1], columns[column]]] as const).flatMap(([id, line]) => id !== null && line && !isAll(line) ? [{ id, line: line.own ?? line.id, other: isOther(line) }] : []);
   const pickedStep = cross.only ?? picked.flatMap(({ id, line, other }) => other ? [] : id === "step:name" ? [line] : id === "step" ? [line.replace(/^through:/, "")] : [])[0];
-  const some = lines.length > 0 && inside.length > 0, whole = inside.length === ids.length;
+  const some = (lines.length > 0 || cross.among !== undefined) && inside.length > 0, whole = inside.length === ids.length;
   return (
     <div className="cross-bar" role="status">
       <p><strong>{words.charAt(0).toUpperCase() + words.slice(1)}</strong>: {figure.how === "cases" ? cross.open ? `${counted(own.cases)}${own.cases < then.cases ? `, ${shareText(own.cases, then.cases)} of the ${count(then.cases)} open then` : ""}` : `${counted(own.cases)}, ${shareText(own.cases, all)} of all` : `${figure.label.charAt(0).toLowerCase() + figure.label.slice(1)} ${text}, ${say}`}{caseOf && lines.length > 0 ? `, in ${count(inside.length)} case${inside.length === 1 ? "" : "s"}` : ""}.</p>

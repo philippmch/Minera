@@ -4053,3 +4053,8 @@ a.btn-ghost { text-decoration: none; }
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea { font-size: 16px !important; }
   input:is([type="checkbox"], [type="radio"]) { width: 18px; height: 18px; }
 }
+/* Round LM-C359: how old the open cases are. */
+.open-ages { margin-top: 18px; }
+.open-ages-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 8px 0 10px; font-size: 13px; }
+.open-ages-pick select { max-width: 260px; }
+.open-ages .cross-scroll .activity-table { width: auto; min-width: min(100%, 640px); }
