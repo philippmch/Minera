@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SV, the two-hundred-twenty-fourth usability round: what the next of several steps done side by side waits for is told; a step that only comes because a case is late is no longer called its reason; nobody is said to be stuck who is not
+(big logs/speed/memory line, on SU). Frontend only.
+
+Walked was a bank's mortgage applications, where the flat is valued, the title searched and the income looked at side by side (90,000 applications, 1,148,700 events of a year; round-sv/gen_mort.py). Planted among others: one appraiser six days slower since April; one state whose title reports always take twice as long; employed applicants' income checked by a payroll link since June; loans of 400,000 and more that wait days for an underwriter since August; an underwriter who declines four times as many; a rate that is held for longer after 30 days; customers who call when it takes long.
+
+| | before | now |
+|---|---|---|
+| The slow appraiser | "1.7 days of that come from more cases going through “Rate lock extended”", and a changed order of two steps | "They spend 3.9 days more between “Appraisal ordered” and “Appraisal received”." |
+| What the underwriter waits for | on no page; waits "from “Income verified” to “Title report received”", two things that have nothing to do with each other | "“Underwriting started” waits for “Income verified”, “Appraisal received” and “Title report received”, which go on side by side. “Appraisal received” is the last of them in 57% of the cases, typically 2 days after the others: if it were there as soon as they are, cases would go on 1.7 days sooner on average." On the first page, on Timing with buttons that keep the cases, in the report and its workbook |
+| The large loans | found, and dropped as explained by papers asked for less often since June | second line of the first page: "Since Aug 2026 cases with Amount of 350,000 or more typically spend 3.7 days between “Appraisal received” and “Underwriting started”, 22 hours before." |
+| First line of the whole log | "138 cases with Employment “Employed” are still at “Title search ordered”", none of which was late | not said |
+| The underwriter who declines | in the report | on the first page; in SU's returns the inspector who refuses four times as many is in the summary, where "After “Refund issued” by Accounts (100% of the cases), “Return closed” comes next more often" stood |
+| "Those that do take 4.1 days longer" of customers who ask | told of the returns | not said: they ask because it takes long |
+
+What changed:
+- step-spans.ts `stepJoinSlices`: a step that waits for the last of several done side by side. Not where these came hardly any later than each other (`NOTICED`), nor where it comes as long after one of them whichever is last (`PUT_OFF`). Its waits are counted from the step right before it. And no pair of a step with one that few cases come to after it (`LEADS_TO`): "Parcel handed in" does not wait for "Customer asked".
+- last-of-several.ts, components/LastOfSeveralSteps.tsx: which one is last, how often, how much sooner all would go on without that.
+- late-by-then.ts `lateByThen`: a step that comes because a case is late: the cases were behind already at the step before; or as many others last that long by then; or it comes on a set day after the start. It is no cause of longer cases (change-origins.ts), and nothing is said of how much longer those with it take (share-changes.ts).
+- change-origins.ts: a part of the log no longer doing a step, or doing another one in its place, explains only what did not change for the others as well.
+- held-up.ts: where nearly all cases with a step come to its other end, they are at it until that is there, whatever goes on meanwhile.
+- compare.ts `goesOnLater`, `saysItAll`: no "3 days more between “Approved” and “Rate lock extended”" where only the next step is another one and the time after “Approved” is as before; no second reason beside one that makes up all of it.
+- log-changes.ts: no changed order where one of the two steps only got faster. skipped-steps.ts: nothing "goes on to" a step that all come to in the end. hands-next.ts: nothing "comes next more often" where it does so after four in five of everybody's.
+
+Checked: "In short" and the report's sentences with SU's code and with SV's on the loans, the returns, the laboratory and the insurance log: on the last two nothing changed but one clause that the next line says as well. As fast as before (loans 10.8 and 11.5 s for 381,872 events, returns 15.1 and 15.2 s, laboratory 14.6 and 15.0 s, insurance 16.4 and 16.2 s). The whole loans log in the browser: first page, Timing, report, and Timing and the first page at a phone's width; no stop above 0.3 s.
+usability-sv.test.ts holds 22 tests: a small bank with the same things planted, and logs in which nothing may be told. Fifteen rules were switched off one by one in copies: a test fails for thirteen. None does for where the new line stands on the first page (seen on the big log), nor for `ALWAYS` in held-up.ts (a guard: most, not nearly all, come to the other end).
+The whole frontend test run on the final sources, three lanes: 17,841 tests, all pass (one test was added to usability-sv.test.ts afterwards; that file passes). An earlier run had found a missing line for the new sheet in workbook-cover.ts, and one near the change three older tests that named two rules as too wide: a step asked for exactly six days after the start is not one that comes by the clock.
+
+With the import/export line: tried in a copy on LM-C362 (b5bf08e5, claude/project-thread-nnc8ti). ST with LM-C355 to LM-C359 as written under "Round SS", each committed, LM-C360 to LM-C362 and SU without a conflict, then SV with round-sv/resolve_sv.py (4 places in 3 files: left-lying.ts of LM-C335 and last-of-several.ts stand beside each other). Type check clean, 254 tests of LM-C335, LM-C355 to LM-C362 and SQ to SV pass.
+
+Not checked: no CI run for RO to SV, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SV changes no C++: ctest and the replay were last run on SM's code, which is the same there. The workbook was not opened with its new sheet. Safari, Firefox and a real phone were not tried.
+
+Lessons:
+- Read the first page of the whole log in the browser: the false first line of 138 stuck cases was in no sample of every second or third case.
+- The small test log, written a little otherwise than the walked one, showed three more wrong sentences at once (a deadline kept to the hour, "go on to" a step everybody does, two halves of one wait).
+- A new rule on one log must be looked at on the others before the last test run: the rule for stuck cases first said that 40 parcels which had arrived were still on their way.
+- Where a finding is found and not told, print what each later rule makes of it. A good finding was dropped four modules on, for a wrong reason.
+
+Ideas for SW, biggest first: the report's tables still compare waits before steps that only come because a case is late ("from “Insurance confirmed” to “Rate lock extended”", "from “Title report received” to “Customer called”"), and lateByThen could leave them out; "44% of the cases with Appraiser “Norwood” and without “Income documents received” go through “Rate lock extended”" joins two things that only both changed; "Since Jun 2026 cases typically spend 21 hours between “Credit report received” and “Income verified”, 4.9 days before" is only in the report when a step no longer done is told beside it; the brand whose shoes alone are too small is told of the brand, not of both (SU); what a step waits for last does not say of whom (the slow appraiser's loans wait for the appraisal far more often than the others) nor since when. Older ones are under "Round SU" and "Round ST".
+
 Round SU, the two-hundred-twenty-third usability round: one odd month no longer moves the date of a change or its figures; a step that only follows from a wait is not called its reason; what never happened before is told; what changed stands before what has always been so
 (big logs/speed/memory line, on ST). Frontend only.
 
