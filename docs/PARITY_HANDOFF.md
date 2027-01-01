@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SI, the two-hundred-eleventh usability round: a step left out is told where it belongs inside the wait it makes longer, also where it does so for all kinds of cases; a cause is told with the place where it does not hold; filtered cases say what they all have in common
+(big logs/speed/memory line, on SH). Frontend only.
+
+First the whole test run that SH left open: 17,619 of 17,619 on its final code. Walked were business accounts opened at a bank (100,000 cases, 1,031,849 events, weeks long, planted causes) and the earlier large logs again.
+
+| | before | now |
+|---|---|---|
+| Accounts, large ones wait for approval where nobody reminds the approver | not found: the reminder lies between the two steps of the wait, so the cases with it have no such wait | "Cases with amount_class “High” and without “Reminder to approver” typically wait 12.9 days from “Risk rated” to “Account approved”; with only one of the two it is 4 days." |
+| A step left out that makes every kind of case wait | nothing, or only who leaves it out | "Cases without “Reminded” typically wait … from “Rated” to “Approved”; the others …" |
+| Cars, electric ones wait for the body work, but not in the workshop with its own specialist | "Cases with drive “Electric” typically wait 10 days from “Parts received” to “Body work done”, the others 4 days." | the same and: "Not so with workshop “Leeds”: there 4 days either way; elsewhere 11.9 days and 4 days." |
+| More applications withdrawn since August | that they take less time, as if the work had become quicker | how many more go through the step, and how much of the time comes of that |
+| The 7,038 large accounts kept from a line of "In short" | "no value is notably more or less common in these 7,038" | "no other value is …"; where the filter does not name it, also "All 7,038 cases have amount_class “High” (20% of the log)" |
+
+What changed:
+- undone-steps.ts, `aroundSlices`: the time from the step before a left-out step to the one after it, for the cases with it and without it.
+- combined-causes.ts: these ways are asked only together with the step they pass (`past`, `leaves`); `leftOutSlices`: a step left out that by itself makes cases wait longer.
+- where-longer.ts, `not`: where there is no value with which the difference lies, the value with which there is none while there is one everywhere else. At most half of the finding's cases, and under 15% of the difference left. An exception inside the value itself (Poland, but not its branch Warsaw) was told already, by the branches.
+- share-changes.ts, `goneWithout`: gives the whole rest of its sentence, and how much of the time saved comes of the step where that is not nearly all.
+- long-tails.ts, `STRAIGHT`: cases still open are not said to wait for a step that cases of their kind mostly reach by way of another.
+- attribute-breakdown.ts, `sharedByAll`, and AttributeBreakdownPanel.tsx.
+
+Timed on a quiet machine, in the browser: the accounts (1,031,849 events) have the first lines of "In short" after 0.6 to 0.8 s and all of them after 9.1 s before and 9.2 s now; the cars (1,194,378 events) after 10.6 s before and 10.8 s now. All 18 views of the accounts settle within 1.6 s, the longest stop of the page is 0.19 s. The whole report of every twelfth case, outside the browser: cars 5.2 s before, 4.6 s now; accounts 5.1 and 4.8 s.
+
+Checked: 53 logs of the harness, before and now, in the report and on the Event log. 51 are the same to the letter; two gain an exception that is so in the data (urgent requests are quicker but not in the district “Hill”; critical access requests but not with the group “IAM Offshore”, and administrators with one system). Of the five large logs the aircraft, food and internet line are the same, the cars gain the workshop and the accounts the reminder. A first version named small claims, settled at once by every shop, as the exception of a slow shop: the others must take about as long there as elsewhere now (`ALIKE`).
+The whole frontend test run in six shards on the final code: 17,631 of 17,631. Type check clean.
+
+With the import/export line: LM-C349 (1fbf164, claude/project-thread-v9v691). The same nine files conflict, with one more place in report.ts and one in AttributeBreakdownPanel.tsx: round-si/resolve_si.py first, then round-sf/resolve_sf.py, round-se/resolve_se.py, round-sd/resolve_sd.py, round-sb/resolve_sb.py, theirs merged into ours. Tried in a copy: type check clean, 188 tests in 11 files pass.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only. There has been no CI run for RO to SI.
+
+Lessons:
+- SH's 23 to 27 s for "In short" were measured beside other work. Time a log on a quiet machine before looking for what is slow.
+- A made-up log can be wrong as well: one that let times go backwards made a long tail nobody had planted. Check the generator before the finding.
+- One new test passed without the rule it was written for. Take the rule out once and see it fail.
+- What is the same in all cases shown is left out of every comparison, and a sentence that says "nothing differs" has to know that.
+
+Ideas for SJ, biggest first:
+- "18% of the cases with “Boarding completed” between 0:00 and 10:00 go through “De-iced”" and the months without any are one story in two lines.
+- "When “Cabin cleaned” comes more than 15 minutes after “Fuelling done”, 13% of the cases go on to “De-iced”, otherwise 4%" comes of the early hours and not of the cleaning.
+- An exception is told of durations and waits only, not of where cases go ("30% of the brokers' applications are withdrawn, but not …").
+- Failed payments and abandoned orders as one story; changes of endings and of order are dated by the start; who does the step after one left out; "of 1,000 or more" where 1,000 is the largest there is.
+- A raw column name ("expected_turnover, total") stands in the report's figures.
+
 Round SH, the two-hundred-tenth usability round: a step left out is told where it makes some cases wait longer, also one that only one kind of case has; whose cases wait far longer is told since when; a company is named and not its people; what comes back by the end of the log is a season and no change
 (big logs/speed/memory line, on SG). Frontend only.
 
