@@ -17502,6 +17502,42 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SO, the two-hundred-seventeenth usability round: a log of several processes can be looked at one process at a time from every view; Conformance counts in its gauge as in the sentence above it; a crowded timeline shows what is common at each place; rules and changes that were told wrong or not at all
+(big logs/speed/memory line, on SN). Frontend only.
+
+Walked was every view on a log of another kind than the last rounds': a hospital's stays with start and end times and steps side by side (90,000 cases, 1,328,595 events, 202 MB; round-so/gen_hosp.py), in which six things are planted. Speed is no problem: open in 12 s with the choice of columns, the longest stop of the page 0.58 s (Process models). What was wrong is what the views said of it.
+
+| | before | now |
+|---|---|---|
+| A log that holds three processes (emergencies, planned surgery, a day clinic) | only the Event log said so; Process models drew 22 steps "one or the other, again and again", Conformance and Rules were about all three at once | "3 processes by Kind of stay: All 90,000, Emergency 44,715, …" above the filters on every view; one click keeps one (0.6 to 1.6 s), the next the other, and while all are shown a line says what one alone would tell there. Each has a clear diagram, its own rules, and its findings in "In short" |
+| Conformance, a model found by Minera | "99% of the cases do what the model says" above "Cases that fit 0.0%, 0 of 90,000" | 98.8%, 88,888 of 90,000, in both |
+| The line under that sentence | "… do something else at one step or more: That says little by itself" | a full stop where no list follows |
+| Timeline, 24 steps to a pixel | one violet band: the colour drawn last | each pixel has the colour of one of the steps there, by lot, so what is common shows most; a line says so. 0.1 s |
+| Rules, "what most cases keep to" | "“Moved to ward” only after “Consent signed”: 26,995 do not, 49%" (every emergency) | "“Surgery” only after “Consent signed”: 2,471 do not, 8.1%; 18% of Team C, 3% of the others": the first step that comes too soon, in the cases of the process that has both |
+| Timing, What changed | nothing: three hours more for a bed since June are little beside the two weeks until the bill | "Since Jun 2026 cases typically spend 4.5 hours between “Diagnosis” and “Moved to ward”, 1.5 hours before.", with one process and with all |
+
+What changed:
+- process-switch.ts (new), ProcessSwitch.tsx (new), App.tsx: the processes are those "In short" names (kind-ways.ts), of the log as opened, found once a log. A click sets an `attributeConditions` line on that column and takes away whatever other filter on it there is; all else that is filtered stays. Values renamed to one are one. No row for a log of one process.
+- Conformance.tsx AlignmentResultView: the gauge counts `check.through`, no longer `fitting_traces`, which is 0 where a silent step of the model costs something. CheckedCases.tsx, FlowDiagram.tsx `throughWords`: wording.
+- dotted-raster.ts `isCrowded`, `rasterMixedSlices`; DottedChart.tsx uses them where no step is picked and the dots cover twice the plane. Smaller logs look as before.
+- turned-orders.ts `firstTooSoon`; rule-suggestions.ts `ofProcessSlices`: a turned order as a rule gets "where Kind of stay is …" if only one process has both steps.
+- value-changes.ts `TWICE`: a time is also told where it is twice as long or short and two hours apart (three times and one hour until now), however long the cases take.
+
+Checked: in the browser on the hospital's log as in the table, before and after a reload with a filter set, and at a phone's width; the purchases (861,988 events, one process) have no such row, nor do the app's order-to-cash sample and its small log with resources.
+15 of the new rules were switched off one by one in a copy: 13 made a test fail, the other two had none that told and got one.
+The whole frontend test run on the final code, in nine shards: 17,743 of 17,743 (three lanes, 16 minutes). Type check clean.
+
+With the import/export line: LM-C354 (6b9c2f4b, claude/project-thread-swg56f), theirs merged into ours: SK's recipe below works unchanged, the same 13 files, SO needs no script of its own. Tried in a copy: no conflict left, type check clean, 423 tests in 31 files of both lines pass, and the timeline, which both lines changed, was looked at in the browser on the hospital's log.
+
+Not checked: no CI run for RO to SO, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SO changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with SO. The reports of the harness logs were not compared with SN's: what `TWICE` adds to other logs was seen in the tests and on these two logs only.
+
+Lessons:
+- A log of another kind shows more than another round on the same one: none of these six faults was seen in three rounds on purchases, which are one process with waits of days.
+- Two figures on one screen that count the same thing must come from the same function.
+- A limit that is a share of how long cases take hides what matters in hours: ask how many times as long it is, too.
+
+Ideas for SP, biggest first: with all processes together the findings of one of them are still missed ("Back within 30 days" without Physio is told only when surgery is picked): "In short" could look at each process by itself and say of which it speaks; Process models could draw the processes beside each other; Compare could offer the processes as groups first; "95% of the cases with “Consent signed” between 7:00 and 18:00 go through “Moved to ward”, none of the others" (Timing, all together) is no news of the hour; SN's leads stand (a name for a group mines the whole log again, the report in one go).
+
 Round SN, the two-hundred-sixteenth usability round: in Compare the many small groups stand together in one row, and groups put together get a name that stays; "Show in the report" opens at the comparison; what a filter leaves out is at hand after a reload and in the first seconds
 (big logs/speed/memory line, on SM). Frontend only.
 
