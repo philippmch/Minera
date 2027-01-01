@@ -17502,6 +17502,43 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SM, the two-hundred-fifteenth usability round: in Compare several groups can be taken together on either side, and kept or left out of every view at once; the filters panel begins with what is used most; a filter says which values it keeps
+(big logs/speed/memory line, on SL). Frontend only.
+
+Walked were Compare and the filters on the order lines of a purchasing department (105,000 cases, 861,988 events; round-sk/gen_p2p.py), in a wide window and at the width of a phone.
+
+| | before | now |
+|---|---|---|
+| Compare three vendors with the others, or with three more | one vendor against one other, or against all the rest | "Put several together…" under each side: click them, or find them by typing and "Pick all 100 with “v12”"; 1,975 beside 103,025 cases after 0.25 s |
+| Side by side | a click on a group compares it | also a box before each: "3 together: 1,975 cases", with "Compare with the other cases", "Keep only these", "Leave them out"; the bar stays in view down the list |
+| The filter Compare sets | a list of case ids: nothing to change in the panel, no use for next month's log | the column and its values, where the groups are values; case ids only where they are not (a range, a month) or where a filter on the column would be lost |
+| What that filter is called | "only cases with Vendor any of 3 values" | "only cases with Vendor “A”, “B” or “C”"; above three their number |
+| Filters panel | 1,603 pixels high; steps, people, renames and hand-overs before what most come for | 986 pixels: time, values, how long cases take, conditions, variants; then "Steps and people" folded, open when one of them is filtered or a filter's name is clicked |
+| Event log, a filter set in the first seconds after opening a big log | what sets those cases apart from the whole log was never said | said: "Compared with all 105,000 cases of the log, …" |
+| Side by side, a group clicked far down the list | the page stayed where it was, in the middle of the comparison | the comparison from its top |
+
+What changed:
+- joined-groups.ts (new): `groupsTogether` marks the cases once, `wordsTogether` names them with what they share said once ("cases started in Jan to Mar 2025"); the id of such a group is its parts' ids with \u0001 between them, so a comparison is saved, undone and shown in the report as before. case-groups.ts `pickGroups` takes the log's size for it, `Grouping.rest.holding` marks the cases of several unlisted groups in one look at the log.
+- given-steps.ts (new): the step a group was picked by can be several ("those that end declined or withdrawn"), and none of them is told as a finding.
+- keep-groups.ts (new), App.tsx `filterValues`: the filter by values. GroupPicker.tsx (new), CompareView.tsx, GroupOverviewPanel.tsx.
+- Filters.tsx: the order and the fold, `stepFieldsSet`. filter-summary.ts `anyOf`.
+- AttributeBreakdownPanel.tsx `uncounted`: the log as opened is remembered until its values are counted, and counted beside the filter if one comes first.
+
+Checked: in the browser on the purchases, by hand: three vendors ticked, compared and kept (1,975 cases, 0.9 s; Ctrl+Z brings back both sides), "Pick all 100 with “v12”" on the other side (1,201 cases, as SL counted), the report and the Excel file of such a comparison, a dropped step's name opening its fold, a phone's width. The longest stop of the page was 0.22 s.
+12 of the new rules were switched off one by one; the unchanged copy passes, 10 made a test fail, and the other two (a single group stays itself, three values are named) had none and got one.
+The whole frontend test run on the final code, in six shards: 17,714 of 17,714. Type check clean. What SL had left open was done on this code, whose C++ is SL's: the whole native build, ctest 981 of 981, and the fixture replay, 2,673 of 2,673 responses unchanged.
+
+With the import/export line: LM-C351 (264dfcfa, claude/project-thread-tkkjzc), theirs merged into ours: SK's recipe below works unchanged, SM needs no script of its own. Tried in a copy: no conflict left, type check clean, 168 tests in 12 files of both lines pass.
+
+Not checked: no CI run for RO to SM, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). Comparing two logs, and Safari, Firefox or a real phone were not tried with groups put together. The reports of the harness logs were not compared with SL's: no rule of "In short" was changed.
+
+Lessons:
+- A hook added behind an early return passes the type check and every test that draws a view once; only the browser showed "Something went wrong". Open each view changed after the last edit, not before it.
+- In the browser start with empty storage: a log restored from the last walk is replaced by the one opened, and a panel that seems to close by itself is the walk's own doing.
+- Look at the page as it is after a click far down: where the next page begins is part of the click.
+
+Ideas for SN, biggest first: "Show in the report" in Compare leads to the top of the report, not to the comparison; side by side shows 40 groups of 400, and groups with few cases cannot be put in one row ("all small vendors"); a group put together has no name of its own ("our partners") to keep for next time; on a phone "Keep only these" and "Leave them out" lie to the right of the ticked bar; "Conditions combined" has no "any of these values" for several columns at once from Compare; SK's leads on findings stand (two exceptions at once, an approver away for a month).
+
 Round SL, the two-hundred-fourteenth usability round: in the filters every value of a column can be found, with its number of cases, and numbers are asked for by a range; in Compare any vendor or person can be picked, and side by side it is told what the groups do differently
 (big logs/speed/memory line, on SK). C++ (the server tool only) and frontend.
 
