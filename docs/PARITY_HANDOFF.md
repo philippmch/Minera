@@ -17502,6 +17502,43 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SU, the two-hundred-twenty-third usability round: one odd month no longer moves the date of a change or its figures; a step that only follows from a wait is not called its reason; what never happened before is told; what changed stands before what has always been so
+(big logs/speed/memory line, on ST). Frontend only.
+
+Walked was a log of a kind not tried before: an online shop's returns (150,000 returns, 1,120,671 events of a year; round-su/gen_ret.py). Planted among others: twice as many returns in January, when everything takes four days longer; one carrier slower since March; returns under 40 not looked at any more since June; refunds by PayPal paid twice since 12 May; one warehouse that needs five days to look at a parcel since August, whose customers ask where their money is; one carrier that loses seven times as many parcels. And ST's laboratory and SS's insurance claims.
+
+| | before | now |
+|---|---|---|
+| The carrier that is slower since March | "Since Jan 2026 cases with Carrier “Hermes” take 2.9 days longer" | "Since Mar 2026 … take 2.7 days longer: 11.8 days on average, 9.1 days before." On Timing and in the report: "These figures leave out Jan 2026, which was unusual for all cases." |
+| The warehouse | "18 hours of that come from more cases going through “Customer asked”" | not said: they ask because they wait. "Since Aug 2026 cases with Warehouse “Leipzig” typically spend 5 days between “Parcel arrived” and “Inspected”, 16 hours before." is one of the first lines, it was the fifteenth of the report |
+| Refunds paid twice | on no page as a change | "Since May 2026 4% of the cases with Payment “PayPal” do “Refund issued” more than once, under 1% before.", on the first page with a button that keeps the 772 |
+| The carrier that loses parcels | "68% of the cases with Carrier “PostNL” that come to “Customer asked” go on to “Parcel searched”, 20% of the others" | "3% of the cases with Carrier “PostNL” go through “Parcel searched”, under 1% of the others." |
+| On the first page | "72% of the times “Refund issued” is done by Carla its Outcome is “Goodwill” …; also by Eline, Bo, Gesa" | in the report only: it is the work they are there for, a system pays the rest |
+| SS's slow workshop | "3.9 days longer: 23.7 days on average, 19.8 days before" | "4.7 days longer: 23.7 days on average, 19 days before", without the month of the hailstorm |
+
+What changed:
+- odd-period.ts `oddPeriods`: one or two periods in a row far off both what came before and what comes after, which are much alike; one in five at most, never the first or the last. part-changes.ts, value-changes.ts, share-changes.ts and group-overview.ts look for a change, and tell its figures, without those of all other cases, and say which were left out (`oddText`). Their bars are drawn in full colour and say so; the workbook's "Counted" has "no, unusual for all cases". `besideOddPeriod` of ST stays for what this does not find.
+- change-origins.ts `followsWaiting`: a step that comes long after the next one usually does, where many cases without it wait as long by now, is no cause of longer cases.
+- log-parts.ts `mostlyOthers`, `hardlyBefore`: where twice as many cases come to a step since then, that those who come "take less", or do it in another order, is not told: they are other cases.
+- share-changes.ts: a step done again by hardly any case before (one in a thousand) and by one in fifty or more since then is a change, and is told beside the three that changed most; log-changes.ts has it first among the shares.
+- outcomes.ts `fartherOfAll`, report.ts `rarerOfFew`: not "of those that come to X go on to Y" where few cases ever come to X and all cases say it more clearly.
+- report.ts `inShort`: what still is so stands before a month that is over; the next two of what has changed before what has always been so; lines on one step, or on two ranges of one number, are one piece of news (`sameNews`).
+
+Checked: "In short" and the report's sentences with ST's code and with SU's on every second case of the returns, the laboratory and the insurance log: the differences are those above, and the figures without the odd month. As fast as before (27.9 to 29.1 s and 27.3 to 27.8 s for 560,297 events in the harness). The whole returns log in the browser: first page, Timing with its bars and labels, the report; no stop above 0.4 s though other work ran beside it.
+usability-su.test.ts holds a small shop with the same things planted, and logs in which nothing may be told. Thirteen rules were switched off one by one in copies. A test fails for nine. None does for the four that only set the order of the first page (a month that is over last, one line for one piece of news, two places for what changed, one line first of what takes longer): these were seen on the three big logs only, and `sameNews` by itself has a test.
+The whole frontend test run, in nine shards on three lanes: 17,816 tests, of which 4 failed. One was an older test (usability-lmc208) whose made-up finding had a number where its months belong; it has an empty list now. The others were in usability-su itself, which was being written while the run was on. Some rules were finished during that run, so the 246 test files that name report.ts, log-changes.ts, share-changes.ts or the other files of the round were run again on the last state: 3,400 tests, all pass. Type check clean.
+
+With the import/export line: tried in a copy on LM-C361 (8dbb01de, claude/project-thread-39gzfr). ST with LM-C355 to LM-C359 as written under "Round SS", each committed, LM-C360 and LM-C361 without a conflict, then SU without a conflict and without a script. Type check clean, 199 tests of LM-C355 to LM-C361 and SQ to SU pass.
+
+Not checked: no CI run for RO to SU, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SU changes no C++: ctest and the replay were last run on SM's code, which is the same there. The workbook was not opened with SU, only the code of its "Counted" column changed. Safari, Firefox and a real phone were not tried.
+
+Lessons:
+- A cause and its effect come together in time. Ask which of the two comes first within a case, and whether those without the "cause" are as slow.
+- A rule on a page's order must be looked at on three logs: one that helped the returns told the insurance's fraud check three times.
+- The least difference a comparison asks for (five points) hides what never happened before. None to 4% is news, 20% to 24% is not.
+
+Ideas for SV, biggest first: where a step is done side by side with others, the time is counted from the step it waits for, and "They spend 2.9 days more between “Parcel handed in” and “Customer asked”" stood for a wait between “Parcel arrived” and “Inspected” in the small test log; the brand whose shoes alone are too small is told of the brand ("30%, 19% before"), not of brand and kind together (50%, 22%); "After “Refund issued” by Accounts (100% of the cases), “Return closed” comes next more often" says nothing; one inspector who refuses four times as many returns stands under Resources in the report only; ST's: "When “Result validated” comes more than 1 hour after …, “Result” is “Critical” in under 1%" has cause and effect the wrong way round, Behavior's "most often between …: 36% of those with Ordered by “Dr. Brehm”", urgent samples waiting at night by their priority, "Microbiology" and "Culture started" told twice.
+
 Round ST, the two-hundred-twenty-second usability round: one odd month of everybody's no longer hides, or blames on the wrong cases, a wait or a step that changed for one part of the log; a month in which cases waited at one place is told
 (big logs/speed/memory line, on SS). Frontend only.
 
