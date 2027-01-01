@@ -220,6 +220,7 @@ import { helpersDone } from "./finding-help";
 import { comingTraces, loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
 import type { Trace } from "./types";
 import { networkTieText, type NetworkTieCases } from "./social-network-options";
+import { askColumnValues } from "./column-values";
 import { countFiltered } from "./filter-count";
 import { durationStartColumn, needsStartColumn, type DurationStartColumn, withDurationStart, likelyStartColumn } from "./start-durations";
 import { ActivityTable } from "./components/ActivityTable";
@@ -2925,6 +2926,7 @@ export default function App() {
           mining={mining}
           onApply={(filters) => applyFilters(formFiltersFollowing(filters, appliedFilters ?? {}, ownNames()))}
           onCount={countFilters}
+          onColumnValues={askColumnValues}
           onExactEdit={cancelSourceLoad}
           summary={source.totalCases !== undefined && data && appliedFilters
             ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters), parts: filterParts(appliedFilters, ownNames())} : undefined}

@@ -272,3 +272,16 @@ export function draftLines(drafts: readonly (readonly ConditionDraft[])[], sched
   });
   return { lines, places };
 }
+
+/** Round SL: the range a column's numbers are held to by a line of its own, as typed beside its values; null without one. */
+export function rangeOf(lines: readonly (readonly ConditionDraft[])[], key: string): { at: number; from: string; to: string } | null {
+  const at = lines.findIndex((line) => line.length === 1 && line[0].about === aboutColumn(key) && !line[0].not && !line[0].step && (line[0].relation === "least" || line[0].relation === "most" || line[0].relation === "between"));
+  return at < 0 ? null : { at, from: lines[at][0].relation === "most" ? "" : lines[at][0].min, to: lines[at][0].relation === "least" ? "" : lines[at][0].max };
+}
+
+/** `lines` with the column's numbers held to that range: a line of its own, changed in its place, or none without bounds. */
+export function withRange(lines: ConditionDraft[][], key: string, from: string, to: string): ConditionDraft[][] {
+  const known = rangeOf(lines, key), draft: ConditionDraft | null = from || to ? { ...newDraft(), about: aboutColumn(key), relation: from && to ? "between" : from ? "least" : "most", min: from, max: to } : null;
+  if (!known) return draft ? [...lines, [draft]] : lines;
+  return draft ? lines.map((line, at) => at === known.at ? [draft] : line) : lines.filter((_, at) => at !== known.at);
+}

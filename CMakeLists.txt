@@ -4759,6 +4759,15 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc233_tests minera_server)
     add_test(NAME minera_server_review_lmc233_tests
              COMMAND minera_server_review_lmc233_tests $<TARGET_FILE:minera_server>)
+    # Round SL: POST /api/column-values, every value of a column with how many cases have it.
+    add_executable(minera_server_review_sl_tests
+      src/backend/tests/test_server_review_sl.cpp)
+    target_include_directories(minera_server_review_sl_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_sl_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_sl_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_sl_tests minera_server)
+    add_test(NAME minera_server_review_sl_tests
+             COMMAND minera_server_review_sl_tests $<TARGET_FILE:minera_server>)
     # Round LM-C235: POST /api/own-columns, what the reader's own columns come to on the open log.
     add_executable(minera_server_review_lmc235_tests
       src/backend/tests/test_server_review_lmc235.cpp)

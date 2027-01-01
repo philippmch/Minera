@@ -920,6 +920,14 @@ cases meet each of these rows by itself:
 `"step_conditions"` is how many events stay by each row on the steps alone. It answers `"counted":false` where the count would need a copy of a log of more
 than 600,000 events (for example `max_cases` there).
 
+`POST /api/column-values` with `key` (a column, `org:resource` for who did the
+steps) answers every value of that column with how many cases of the open log
+have it, the most common first:
+`{"cases":1434,"filled":1420,"distinct":3,"values":[["Nord",800],["West",400],["Sued",220]]}`,
+of numbers also `"numbers":{"min":..,"max":..}`. `limit` asks for fewer (100,000
+at most), `rename_values_json` and `rename_resources_json` for the values under
+their new names.
+
 A column of one's own can be added to the open log (**Add a column…** on the
 Event log, in Cases by attribute and in Tables): late or not, a margin, the
 group a region belongs to, how long the approval took, who approved. Every case

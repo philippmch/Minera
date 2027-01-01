@@ -105,6 +105,7 @@
 #include "../ocel_analysis_preview.hpp"
 #include "../ocel_ids.hpp"
 #include "../ocel_settled.hpp"
+#include "../dataframe_cell.hpp"
 #include "../parallel_parts.hpp"
 #include "../shared_case.hpp"
 #include "../work_cancel.hpp"
@@ -6288,6 +6289,7 @@ bool msd_key_is_text_copy(const httplib::Request& request) {
 #include "batch_outline_route.hpp"
 #include "filter_count_route.hpp"
 #include "own_columns_route.hpp"
+#include "column_values_route.hpp"
 
 // Round ME: results an answer was written from, let go on the thread that
 // returns free memory after an answer is sent, before it does so (BPIC
@@ -23209,6 +23211,7 @@ int main(int argc, char** argv) {
   api_get(server, "/api/batch-outline", handle_batch_outline);
   api_post(server, "/api/filter-count", handle_filter_count);
   api_post(server, "/api/own-columns", handle_own_columns);
+  api_post(server, "/api/column-values", handle_column_values);
   api_post(server, "/api/ocel/discover", ocel_log_route(handle_ocel_discovery));
   api_post(server, "/api/ocel/split", ocel_log_route(handle_ocel_split));
   api_post(server, "/api/ocel/enrich", ocel_log_route(handle_ocel_enrichment));

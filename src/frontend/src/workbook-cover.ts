@@ -76,6 +76,7 @@ export const SHEET_WORDS: Readonly<Record<string, string>> = {
   "What comes next": "Where the cases of each group go on to from each step",
   "Common paths": "The most common ways through the process in each group",
   "Side by side": "Every group with its cases, how long they take and what sets it apart",
+  "Steps by group": "How many cases of each group go through a step, or repeat it, where the groups differ most",
   "Ends by group": "With which step the cases of each group end",
   "Rules by group": "How many cases of each group break each rule",
   "Ends by start": "How the cases end, by when they started",

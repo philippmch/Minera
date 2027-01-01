@@ -655,6 +655,13 @@ export function gapWords(pair: Pair<number>, duration: (seconds: number) => stri
   return Math.abs(gap) < 1 ? "the same" : `${duration(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
 }
 
+/** Round SL: the kinds without the columns the cases were kept by: "Category: MRO 100%, 0%, Packaging 0%, 22%, …" took the whole table to say which filter is set. */
+export const kindsBesides = (kinds: readonly KindShare[], keptBy: readonly string[]): KindShare[] => {
+  const split = new Map<string, boolean>();
+  for (const { id, cases } of kinds) split.set(id, (split.get(id) ?? true) && !(cases[0] && cases[1]));
+  return kinds.filter(({ id, label }) => !keptBy.some((text) => keepsRange(text, label) || conditionOn(text, label) || split.get(id) && text.includes(`${label} “`)));
+};
+
 export type ComparisonText = string | { b: string };
 
 /** Round LM-C136: a finding in two: what is otherwise, as one sentence, and what else there is to it (`why`: of that, what it comes from, for a page that only says it in short). */
@@ -838,6 +845,9 @@ export function comparisonLines(compared: Comparison, group: Pair<GroupName>, op
     parts.forEach((time, index) => {
       line.push(index === 0 ? ": " : index === parts.length - 1 ? " and " : ", ", `${gapWords(time.perCase, duration)} `, { b: timeWords(time, names) });
     });
+    // Round SL: "13 hours longer: 3.8 days more …, 1.7 days more …" does not add up without the 5.8 days less.
+    const of = (time: TimeShare) => time.perCase[0] - time.perCase[1], [besides] = parts.length ? pastSkipped(compared).filter((time) => time.notable && of(time) * gap < 0 && Math.abs(of(time)) >= Math.abs(gap)).sort((x, y) => Math.abs(of(y)) - Math.abs(of(x))) : [];
+    if (besides) line.push(", but ", `${gapWords(besides.perCase, duration)} `, { b: timeWords(besides, names) });
     line.push(".", ...sizeText(parts));
     out.push(line);
     // Round LM-C237: and in the reader's own words, which phase of the process that is.

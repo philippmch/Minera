@@ -2541,6 +2541,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .variant-actions .btn-ghost { font-size: 11px; }
 .filters-chip.unpicked { background: transparent; }
 .filters-chip.picked { background: var(--copper); border-color: var(--copper); color: var(--paper-raised); }
+.filters-chip-count { margin-left: 7px; font-size: 11px; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.filters-chip.picked .filters-chip-count { opacity: 0.8; }
 .filters-chip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .filters-chip-mode { font: inherit; font-size: 12px; padding: 3px 6px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
 .filters-chip-note { font-size: 12px; color: var(--ink-45); }
@@ -3444,7 +3446,11 @@ a.btn-ghost { text-decoration: none; }
 /* Round LM-C66: two groups of cases side by side. */
 .compare-controls { padding: 18px 0; display: grid; gap: 12px; }
 .compare-controls .timing-working-hours { margin: 0; }
-.compare-pick { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; }
+.compare-pick { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-start; }
+.compare-side { flex: 1 1 220px; min-width: 0; max-width: 420px; }
+.compare-side .filters-field { max-width: none; }
+.compare-find { display: grid; gap: 4px; margin-top: 6px; }
+.compare-find small { color: var(--ink-45); font-size: 11.5px; }
 .compare-pick .filters-field { flex: 1 1 220px; min-width: 0; max-width: 420px; }
 .compare-pick select, .compare-pick input { width: 100%; min-width: 0; box-sizing: border-box; }
 .compare-controls .query-actions { align-items: center; }

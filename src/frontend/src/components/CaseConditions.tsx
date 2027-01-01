@@ -53,7 +53,7 @@ function Picks({ names, complete, picked, label, onChange }: { names: readonly s
       <input type="text" list={list} aria-label={label} placeholder={picked.length ? "or…" : "type or pick a value"} value={typed}
         onChange={(event) => left.includes(event.target.value) && !left.some((name) => name !== event.target.value && name.startsWith(event.target.value)) ? add(event.target.value) : setTyped(event.target.value)}
         onBlur={() => add(typed.trim())} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(typed.trim()); } }} />
-      <datalist id={list}>{left.slice(0, 1000).map((name) => <option key={name} value={name} />)}</datalist>
+      <datalist id={list}>{(typed.trim() ? left.filter((name) => name.toLowerCase().includes(typed.trim().toLowerCase())) : left).slice(0, 1000).map((name) => <option key={name} value={name} />)}</datalist>
     </>}
   </>;
 }

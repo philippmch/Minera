@@ -23,6 +23,7 @@ import { computeLayout } from "./layout";
 import { pathDifference } from "./path-difference";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
 import { lateSentences, lateWithText, type LateWhy } from "./target-late";
+import { doingHead } from "./group-doings";
 import { heldCells, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { OWNER_KEY } from "./owner-key";
 import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
@@ -1968,6 +1969,12 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
       { kind: "text" as const, small: true, text: ["The share of the cases a rule is for that break it."] },
       { kind: "table" as const, columns: [{ header: label }, ...value.rules.slice(0, OVERVIEW_TIMES).map((rule) => ({ header: ruleWords(rule), right: true }))],
         rows: [...rows.map((row) => [row.name.short, ...row.rules.slice(0, OVERVIEW_TIMES).map(({ met, missed }) => met + missed ? smallShare(missed, met + missed) : "–")]), ["All cases", ...value.all.rules.slice(0, OVERVIEW_TIMES).map(({ met, missed }) => smallShare(missed, met + missed))]] },
+    ] : []),
+    ...(value.doings ? [
+      { kind: "subheading" as const, text: "What they do differently" },
+      { kind: "text" as const, small: true, text: [`The share of the cases${value.all.running ? " that are over and" : " that"} go through each step, or do it more than once: the steps the groups differ most in.`] },
+      { kind: "table" as const, columns: [{ header: label }, ...value.doings.doings.slice(0, OVERVIEW_TIMES).map((doing) => ({ header: doingHead(doing, value.names), right: true }))],
+        rows: [...rows.map((row) => ({ name: row.name.short, own: value.doings!.rows.get(row.id) })), { name: "All cases", own: value.doings.all }].map(({ name, own }) => [name, ...value.doings!.doings.slice(0, OVERVIEW_TIMES).map((_, place) => own?.over ? shareCell(own.cases[place], own.over) : "–")]) },
     ] : []),
     ...(value.ends.length && rows.some((row) => row.ends.apart.some(Boolean)) ? [
       { kind: "subheading" as const, text: "How they end" },

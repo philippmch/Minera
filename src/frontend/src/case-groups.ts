@@ -63,6 +63,8 @@ export interface Grouping {
   lacking?: true;
   /** Round OS: a column a case has several values of, most of them not among the groups: whoever looks at one of 9,000 products mostly looks at more of them. */
   fewOfMany?: true;
+  /** Round SL: the groups there are beyond those listed, the most cases first, and how many: of 400 vendors only 100 could be picked. */
+  rest?: { size: number; groups: () => readonly CaseGroup[] };
   /** Round LM-C286: a column whose values come with a step on the way: a case without one is not there yet, or never got there. */
   toCome?: true;
   /** Round LM-C199: of how they end, the step that then closes them (closing-step.ts). */
@@ -377,12 +379,17 @@ function middleOf(counts: ReadonlyMap<string, number>, cases: number): string {
 }
 
 /** Cases by a step they go through, or do more than once. */
-function stepGrouping(cases: FlatCases): Grouping | null {
+function stepGrouping(cases: FlatCases, running: Uint8Array | null = null): Grouping | null {
   const { names, offsets, steps } = cases, size = cases.ids.length;
-  const through = new Int32Array(names.length), again = new Int32Array(names.length), seen = new Int32Array(names.length).fill(-1), twice = new Int32Array(names.length).fill(-1);
-  for (let index = 0; index < size; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
-    const step = steps[at];
-    if (seen[step] !== index) { seen[step] = index; through[step]++; } else if (twice[step] !== index) { twice[step] = index; again[step]++; }
+  const through = new Int32Array(names.length), again = new Int32Array(names.length), seen = new Int32Array(names.length).fill(-1), twice = new Int32Array(names.length).fill(-1), throughOpen = new Int32Array(names.length), againOpen = new Int32Array(names.length);
+  let open = 0;
+  for (let index = 0; index < size; index++) {
+    const still = running?.[index] === RUNNING ? 1 : 0;
+    open += still;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const step = steps[at];
+      if (seen[step] !== index) { seen[step] = index; through[step]++; throughOpen[step] += still; } else if (twice[step] !== index) { twice[step] = index; again[step]++; againOpen[step] += still; }
+    }
   }
   const times = (index: number, step: number) => { let found = 0; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) found++; return found; };
   const listed = (counts: Int32Array) => names.map((_, step) => step).filter((step) => counts[step] > 0 && counts[step] < size).sort((a, b) => counts[b] - counts[a] || a - b).slice(0, LISTED);
@@ -393,7 +400,8 @@ function stepGrouping(cases: FlatCases): Grouping | null {
       name: { short: `“${names[step]}” repeated`, words: `cases doing “${names[step]}” more than once` } })),
   ];
   // Round LM-C105: to begin with, the step that parts the cases most evenly: the first of the list is one nearly all go through.
-  const apart = (group: CaseGroup) => Math.min(group.cases!, size - group.cases!);
+  // Round SL: among those that are over: "Paid" parted them most evenly, from all that still run.
+  const apart = (group: CaseGroup) => { const own = group.cases! - (group.id.startsWith("again:") ? againOpen : throughOpen)[group.given!]; return Math.min(own, size - open - own); };
   const first = groups.length ? groups.reduce((best, group) => apart(group) > apart(best) ? group : best).id : undefined;
   // The groups by the step they go through, the first ones listed.
   const placed = new Int32Array(names.length).fill(-1), met = new Int32Array(groups.length);
@@ -468,11 +476,35 @@ function groupResources(traces: readonly Trace[]): Grouping | null {
   const groups = [...counts].filter(([, cases]) => cases < traces.length).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, LISTED)
     .map(([name, cases]): CaseGroup => ({ id: name, cases, holds: (index) => traces[index].events.some((event) => event.resource === name), inEvent: (index, event) => who(index, event) === name,
       name: { short: name, words: `cases “${name}” worked on` } }));
-  const placed = new Map(groups.map((group, place) => [group.id, place])), met = new Set<number>();
-  return groups.length ? { id: "resource", label: "Who worked on them", column: false, groups, placesOf: rememberedPlaces(traces.length, (index, into) => {
+  const placed = new Map(groups.map((group, place) => [group.id, place])), met = new Set<number>(), unlisted = [...counts.values()].filter((cases) => cases < traces.length).length - groups.length;
+  return groups.length ? { id: "resource", label: "Who worked on them", column: false, groups,
+    ...(unlisted > 0 ? { rest: restGroups(traces.length, unlisted, (name) => placed.has(name) || counts.get(name) === traces.length, (index, into) => { for (const { resource } of traces[index].events) if (resource) into(resource); },
+      (name) => ({ short: name, words: `cases “${name}” worked on` }), (name) => (index, event) => who(index, event) === name) } : {}), placesOf: rememberedPlaces(traces.length, (index, into) => {
     met.clear();
     for (const { resource } of traces[index].events) { const place = resource ? placed.get(resource) : undefined; if (place !== undefined && !met.has(place)) { met.add(place); into(place); } }
   }) } : null;
+}
+
+/** Round SL: groups by the name they go by, each found by the names a case has (`namesOf`, which may say one twice); the cases of one are marked when it is first asked for. */
+function restGroups(size: number, unlisted: number, listed: (name: string) => boolean, namesOf: (index: number, into: (name: string) => void) => void, nameOf: (name: string) => GroupName, hasIt: ((name: string) => CaseGroup["inEvent"]) | null): NonNullable<Grouping["rest"]> {
+  let known: readonly CaseGroup[] | null = null;
+  return { size: unlisted, groups: () => {
+    if (known) return known;
+    const counts = new Map<string, { cases: number; last: number }>(), skip = new Map<string, boolean>();
+    for (let index = 0; index < size; index++) namesOf(index, (name) => {
+      let left = skip.get(name);
+      if (left === undefined) skip.set(name, left = listed(name));
+      if (left) return;
+      const own = counts.get(name);
+      if (!own) counts.set(name, { cases: 1, last: index });
+      else if (own.last !== index) { own.cases++; own.last = index; }
+    });
+    return known = [...counts].sort((a, b) => b[1].cases - a[1].cases || (a[0] < b[0] ? -1 : 1)).map(([name, { cases }]): CaseGroup => {
+      let those: Uint8Array | null = null;
+      const marked = () => { const found = new Uint8Array(size); for (let index = 0; index < size; index++) namesOf(index, (own) => { if (own === name) found[index] = 1; }); return found; };
+      return { id: name, cases, holds: (index) => (those ??= marked())[index] === 1, name: nameOf(name), ...(hasIt ? { inEvent: hasIt(name) } : {}) };
+    });
+  } };
 }
 
 /** Values of a column whose groups are remembered (amounts differ in most cases). */
@@ -603,7 +635,14 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
     const row = (rowOf ??= rowsOfCases(traces, entry))[index];
     return row < 0 ? [] : alone[row];
   };
-  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, ...(level === "event" && !entry.perCase && (entry.more?.values ?? 0) > rows.length ? { fewOfMany: true as const } : {}), placesOf: (index, into) => { for (const place of of(index)) into(place); } } : null;
+  // Round SL: plain values only: a list's items and a date's months are not what stands in a cell.
+  const unlisted = entry.more && !entry.list && !entry.values.some((row) => row.band || row.period || row.item || row.picked) ? entry.more.values : 0;
+  const rest = unlisted > 0 ? restGroups(traces.length, unlisted, (value) => read(value).length > 0 || entry.values.some((row) => rowTest(row)(value)), (index, into) => {
+    if (valueOf) { const value = valueOf(index); if (value) into(value); return; }
+    if (coded) { for (let at = coded.starts[index]; at < coded.starts[index + 1]; at++) if (coded.codes[at]) into(coded.texts[coded.codes[at] - 1]); return; }
+    for (const event of traces[index].events) { const value = cellAt(event, key); if (value) into(value); }
+  }, (value) => ({ short: value, words: `cases with ${key} “${value}”` }), single ? (value) => (index, event) => cellIn(traces[index], event, key) === value : null) : null;
+  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, ...(rest ? { rest } : {}), ...(level === "event" && !entry.perCase && (entry.more?.values ?? 0) > rows.length ? { fewOfMany: true as const } : {}), placesOf: (index, into) => { for (const place of of(index)) into(place); } } : null;
 }
 
 export interface GroupingsAsked {
@@ -634,7 +673,7 @@ function* findGroupings(traces: readonly Trace[], cases: FlatCases, breakdowns: 
   yield;
   found.push(...weekGroupings(cases, spans, options.clock));
   yield;
-  found.push(stepGrouping(cases), options.running ? endGrouping(cases, options.running) : null);
+  found.push(stepGrouping(cases, options.running), options.running ? endGrouping(cases, options.running) : null);
   yield;
   // Round LM-C168: where one person has each case from start to end, how the cases end is asked of them as of a column.
   const owners = breakdowns.find(({ key, level }) => key === OWNER_KEY && level === "event"), byOwner = owners && columnGrouping(traces, owners);
@@ -732,8 +771,9 @@ function pickPair(groupings: readonly Grouping[], choice: CompareChoice): { grou
   const grouping = groupings.find((item) => item.id === choice.by) ?? groupings[0];
   if (!grouping) return null;
   const chosen = grouping.id === choice.by;
-  const a = (chosen && (grouping.groups.find((group) => group.id === choice.a) ?? rangesOf(grouping, choice.a))) || grouping.groups.find((group) => group.id === grouping.first) || grouping.groups[0];
-  const b = chosen && choice.b !== OTHERS && choice.b !== a.id ? grouping.groups.find((group) => group.id === choice.b) ?? null : null;
+  const unlisted = (id: string | null) => id === null || id === EVERY || id === OTHERS ? undefined : grouping.rest?.groups().find((group) => group.id === id);
+  const a = (chosen && (grouping.groups.find((group) => group.id === choice.a) ?? rangesOf(grouping, choice.a) ?? unlisted(choice.a))) || grouping.groups.find((group) => group.id === grouping.first) || grouping.groups[0];
+  const b = chosen && choice.b !== OTHERS && choice.b !== a.id ? grouping.groups.find((group) => group.id === choice.b) ?? unlisted(choice.b) ?? null : null;
   return { grouping, a, b };
 }
 

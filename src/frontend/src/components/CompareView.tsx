@@ -1,10 +1,10 @@
 import { capital } from "../json-values";
 import { hardlyAny } from "../least-gap";
 import { handsTogether, handSteps } from "../who-did";
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { besideAtFirst, EVERY, everyGroup, LOGS, manyGroups, OTHERS, RULES, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
-import { amountLines, HELD_BESIDE, comparisonLines, comparisonTables, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { amountLines, HELD_BESIDE, comparisonLines, comparisonTables, kindsBesides, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
 import { numberRow } from "../numbers-by-value";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
@@ -50,6 +50,22 @@ function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?
   return <>{groups.filter((group) => group.id !== leaveOut).map((group) => <option key={group.id} value={group.id}>{group.name.short}{group.cases !== undefined ? ` (${counted(group.cases)})` : ""}</option>)}</>;
 }
 
+/** Groups beyond the listed ones that a list still shows; past that they are found by typing. */
+const IN_A_LIST = 1000;
+/** Round SL: a group looked for by name among all there are: of 400 vendors only the 100 with the most cases were to be had. */
+function FindGroup({ label, groups, onPick }: { label: string; groups: () => readonly CaseGroup[]; onPick: (id: string) => void }) {
+  const [typed, setTyped] = useState(""), list = useId(), text = typed.trim().toLowerCase();
+  const holding = useMemo(() => text ? groups().filter(({ name }) => name.short.toLowerCase().includes(text)) : [], [groups, text]);
+  const exact = holding.find(({ name }) => name.short.toLowerCase() === text), pick = (group: CaseGroup | undefined) => { if (group) { onPick(group.id); setTyped(""); } };
+  return <span className="compare-find">
+    <input type="text" list={list} aria-label={label} placeholder="Find by name…" value={typed}
+      onChange={(event) => { const own = event.target.value, among = groups(), found = own.trim() ? among.find(({ name }) => name.short === own) : undefined; if (found && !among.some((other) => other !== found && other.name.short.startsWith(own))) pick(found); else setTyped(own); }}
+      onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); pick(exact ?? (holding.length === 1 ? holding[0] : undefined)); } }} />
+    <datalist id={list}>{holding.slice(0, 200).map(({ id, name, cases }) => <option key={id} value={name.short}>{cases === undefined ? undefined : counted(cases)}</option>)}</datalist>
+    {text && <small role="status">{holding.length === 0 ? "none of that name" : holding.length === 1 ? "Enter picks it" : `${count(holding.length)} hold this`}</small>}
+  </span>;
+}
+
 /** Round LM-C66: two groups of cases side by side: how long they take, where the difference comes from, what each does. */
 export function CompareView({ data, filtered, part = filtered, filterWords, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether, onHold }: {
   data: MineraExport;
@@ -75,6 +91,8 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   const state = useComparison({ data, traces, ready, filtered: part, wholeId, choice: given }), choice = given.by === "filter" && given.before && !state.canFilter ? given.before : given;
   const { groupings, picked, result, overview, joined, together, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
   const amount = useChosenAmount(state.flat?.amounts);
+  // Round SL: every group there is, where the log has more of them than are listed.
+  const grouping = picked?.grouping, everyOne = useCallback(() => grouping?.rest ? [...grouping.groups, ...grouping.rest.groups()] : grouping?.groups ?? [], [grouping]);
   const modelChanges = useModelChanges(), model = useMemo(() => state.flat ? comparedModel(state.flat.names) : null, [state.flat, modelChanges]);
   // Round QV: of two exports of one process: the later one's cases held against the earlier one.
   const other = byLog && picked && !picked.every && picked.b ? [picked.a, picked.b].find(({ id }) => id !== "this") : byLog && picked?.every && picked.grouping.groups.length === 2 ? picked.grouping.groups.find(({ id }) => id !== "this") : undefined, besideName = onHold && (picked?.a.id === "this" || picked?.b?.id === "this" || picked?.every) ? other?.name.short : undefined;
@@ -107,6 +125,8 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   const keepCases = onFilterCases && ((ids: string[], text: string) => { if (!byFilter && !byLog) { const { before: _, ...before } = now; setCompareChoice({ ...before, by: "filter", before }); } onFilterCases(ids, true, text); });
   const inGroup = byFilter || byLog ? null : result?.names[0].words ?? null;
   const keepThose = result && onFilterCases && (!byLog || picked?.a.id === "this") ? { words: (cases: SideCases) => sideCaseWords(cases, inGroup), go: (cases: SideCases) => keepCases!(result.those(cases), sideCaseWords(cases, inGroup)) } : undefined;
+  const pickA = (id: string) => choose({ ...now, a: id, b: grouping!.id === RULES ? besideAtFirst(id) : id === now.b ? byLog ? picked!.a.id : OTHERS : now.b });
+  const inList = grouping?.rest ? everyOne().slice(0, IN_A_LIST) : grouping?.groups ?? [], listing = (group: CaseGroup | null | undefined) => !group || inList.includes(group) ? inList : [group, ...inList];
   const optionOf = (item: Grouping) => <option key={item.id} value={item.id}>{item.label}</option>;
   return (
     <>
@@ -121,12 +141,14 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
               {columns.length > 0 && <optgroup label="Columns of the log">{columns.map(optionOf)}</optgroup>}
             </select></label>
           {picked && <>
-            <label className="filters-field"><span className="filters-label">Compare</span>
-              <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: picked.grouping.id === RULES ? besideAtFirst(event.target.value) : event.target.value === now.b ? byLog ? picked.a.id : OTHERS : now.b })}>
-                {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : byLog ? "Every log" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups.includes(picked.a) ? picked.grouping.groups : [picked.a, ...picked.grouping.groups]} /></select></label>
-            {!picked.every && <label className="filters-field"><span className="filters-label">With</span>
+            <div className="compare-side"><label className="filters-field"><span className="filters-label">Compare</span>
+              <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => pickA(event.target.value)}>
+                {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : byLog ? "Every log" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length + (grouping?.rest?.size ?? 0))})</option>}<Options groups={listing(picked.a)} /></select></label>
+              {grouping?.rest && <FindGroup label={`Find ${grouping.column ? `a value of ${grouping.label}` : "somebody"} to compare`} groups={everyOne} onPick={pickA} />}</div>
+            {!picked.every && <div className="compare-side"><label className="filters-field"><span className="filters-label">With</span>
               <select value={theRest ? OTHERS : picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
-                {!byLog && <option value={OTHERS}>{theRest?.name.short ?? "All other cases"} ({count(traces.length - (picked.a.cases ?? 0))})</option>}{!theRest && <Options groups={picked.grouping.groups} leaveOut={picked.a.id} />}</select></label>}
+                {!byLog && <option value={OTHERS}>{theRest?.name.short ?? "All other cases"} ({count(traces.length - (picked.a.cases ?? 0))})</option>}{!theRest && <Options groups={listing(picked.b)} leaveOut={picked.a.id} />}</select></label>
+              {grouping?.rest && <FindGroup label={`Find ${grouping.column ? `a value of ${grouping.label}` : "somebody"} to compare with`} groups={everyOne} onPick={(id) => { if (id !== picked.a.id) choose({ ...now, b: id }); }} />}</div>}
             {since !== null && <label className="filters-field"><span className="filters-label">{picked?.a.from?.includes("T") ? "Time" : "Day"} that parts them</span>
               <input type={picked?.a.from?.includes("T") ? "datetime-local" : "date"} value={picked?.a.from ?? ""} onChange={(event) => { if (event.target.value) choose({ ...now, since: event.target.value }); }} /></label>}
           </>}
@@ -313,7 +335,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
           <td className="compare-label">{ruleWords(rule)}</td>{kept.map(({ met, missed }, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(missed)} of ${counted(met + missed)}`}>{smallShare(missed, met + missed)}</td>)}
           <td className="compare-shares">{kept.map(({ met, missed }, side) => <i key={side} style={{ width: `${100 * missed / (met + missed) / widest}%` }} />)}</td></tr>; }} />
       {/* Round LM-C105: two thirds of the slowest loans came from brokers, and only their steps and times were shown. */}
-      <More title="What kind of cases they are" meta="share of the cases with the value" rows={compared.kinds} apart={(item) => item.notable}
+      <More title="What kind of cases they are" meta="share of the cases with the value" rows={keptBy ? kindsBesides(compared.kinds, keptBy) : compared.kinds} apart={(item) => item.notable}
         intro="By the columns that tell cases apart, the values the two differ most in first."
         head={<tr><th>Column</th><th>Value</th>{heads}<th aria-label="Shares as bars" /></tr>}
         row={(item) => <tr key={`${item.id}\u0000${item.value}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more apart than chance would have them"}>

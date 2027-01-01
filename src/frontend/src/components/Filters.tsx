@@ -5,7 +5,7 @@ import { useWorkingHours, workingFilterSchedule } from "../working-hours";
 import { DURATION_UNITS, durationSeconds, isWorkingUnit, type DurationUnit } from "../duration-units";
 export { DURATION_UNITS, durationSeconds, isWorkingUnit, type DurationUnit } from "../duration-units";
 import { holdsDates } from "../case-conditions";
-import { conditionDraft, draftLines, type ConditionDraft, type DraftSchedule } from "../condition-drafts";
+import { columnOf, conditionDraft, draftLines, type ConditionDraft, type DraftSchedule } from "../condition-drafts";
 import { filterCountWords, type FilterCount } from "../filter-count";
 import type { Phase } from "../phases";
 import { CaseConditions, useFilterCount } from "./CaseConditions";
@@ -25,7 +25,8 @@ import { useLoadedTraces } from "../mine-traces";
 import { useSliced } from "./useSliced";
 import type { MineraExport } from "../types";
 import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, valuesAfterRenames } from "../step-names";
-import { ColumnValueFilter, filterColumns } from "./ColumnValueFilter";
+import { useColumnValues, type AskColumnValues } from "../column-values";
+import { ColumnValueFilter, filterColumns, withAllValues } from "./ColumnValueFilter";
 import { OnceStepsField } from "./OnceStepsField";
 import { onceOf } from "../once-steps";
 import type { CaseCondition } from "../case-conditions";
@@ -206,6 +207,8 @@ interface FiltersProps {
   mining: boolean;
   onApply: (options: FilterOptions & MinerOptions) => void;
   /** Round LM-C233: counts what these options would keep, before they are applied. */
+  /** Round SL: all the values of a column of the whole log, with how many cases have each. */
+  onColumnValues?: AskColumnValues;
   onCount?: (options: FilterOptions & MinerOptions, signal: AbortSignal) => Promise<{ whole: FilterCount | null; conditions: number[] } | null>;
   onExactEdit?: () => void;
   /** Lifecycle chips dropped when the bar mounts (set by the one-event-per-step notice). */
@@ -844,6 +847,7 @@ export function Filters({
   mining,
   onApply,
   onCount,
+  onColumnValues,
   onExactEdit,
   initialRemovedLifecycles,
   initialActivityWithLifecycle,
@@ -1400,10 +1404,15 @@ export function Filters({
   const selectedCaseAttribute = caseAttributes.find(
     (a) => a.key === caseAttributeKey,
   );
-  const columns = useMemo(() => {
+  const mostFrequent = useMemo(() => {
     const named = (listed: typeof attributes | typeof caseAttributes) => listed.map((column) => ({ ...column, values: valuesAfterRenames(column.values, valueRenames, column.key) }));
     return filterColumns(named(attributes), named(caseAttributes), resources);
   }, [attributes, caseAttributes, resources, valueRenames]);
+  // Round SL: all the values of the column that is open and of those the conditions ask about.
+  const [openColumn, setOpenColumn] = useState("");
+  const askedColumns = [openColumn, ...[...conditionLines, ...stepLines].flat().map(({ about }) => columnOf(about) ?? "")].filter((key) => mostFrequent.some((column) => column.key === key));
+  const allValues = useColumnValues(open ? onColumnValues : undefined, askedColumns, numericColumns, { renameResources: cleanRenames(resourceRenames), renameValues: valueRenames });
+  const columns = useMemo(() => withAllValues(mostFrequent, allValues), [mostFrequent, allValues]);
   // Round LM-C46: the picked column's values as they read after the value renames (merged lookalikes show once).
   const attributeValuesShown = selectedAttribute ? valuesAfterRenames(selectedAttribute.values, valueRenames, selectedAttribute.key) : [];
   const caseAttributeValuesShown = selectedCaseAttribute ? valuesAfterRenames(selectedCaseAttribute.values, valueRenames, selectedCaseAttribute.key) : [];
@@ -2977,7 +2986,8 @@ export function Filters({
           {timeMode === "events" && (timeFrom || timeTo) && <small className="filters-hint">A case that runs over the ends of the window loses its events outside it, and reads shorter than it was. To see cases whole, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
 
           {(columns.length > 0 || numberFieldsUsed || conditions.length > 0) && <div className="filters-subhead">Cases with certain values</div>}
-          <ColumnValueFilter look={look} columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
+          <ColumnValueFilter look={look} onLook={setOpenColumn} columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }}
+            numeric={numericColumns} lines={conditionLines} onLines={(next) => { setConditionLines(next); setUnapplied(true); }} />
           <ConditionFilterList conditions={conditions} onChange={setConditions} />
           {numberFieldsUsed && numberFields}
 

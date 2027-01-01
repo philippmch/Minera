@@ -2764,8 +2764,9 @@ function numberedCounts({ starts, steps, width, columns }: EventCodes, key: stri
  * The whole log's cases with a row's value (on its step, when read for one),
  * or null when it cannot be said exactly: a range or a period of a column
  * that changes within cases, a column not kept, or a value merged from several.
+ * Round SL: of a range what its name says, unless `asShown`: the orders of a filter ended at 2,100, and "400 or more" were those up to there of the whole log.
  */
-export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown, "key" | "level" | "datePeriod">, row: AttributeValueRow, step: number | null = null): number | null {
+export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown, "key" | "level" | "datePeriod">, row: AttributeValueRow, step: number | null = null, asShown = false): number | null {
   const id = `${entry.level}:${entry.key}`;
   if (row.picked) {
     const due = whole.due.get(id);
@@ -2789,11 +2790,12 @@ export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown
   if (!column.perCase) return null;
   let sum = 0;
   if (row.band) {
+    const { min = -Infinity, max = Infinity } = asShown ? row.band : bandLimits(row.band, row.label), below = asShown || max === Infinity ? undefined : row.band.below;
     for (const [value, cases] of column.values) {
       const text = value.trim();
       if (!NUMBER.test(text)) continue;
       const number = Number(text);
-      if (number >= row.band.min && number <= row.band.max) sum += cases;
+      if (number >= min && (below === undefined ? number <= max : number < below)) sum += cases;
     }
     return sum;
   }
@@ -2913,7 +2915,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     // Round LM-C135: so do ranges and months of which every case of the log is shown ("Amount in 15,000 – 25,000: 29% of
     // these, 0% of the others" once 10,000 or more was kept).
     if (column?.perCase && entry.values.length > 0 && (entry.values[0].band || entry.values[0].period) && entry.values.reduce((sum, row) => sum + row.cases, 0) === total
-      && entry.values.every((row) => wholeCases(whole, entry, row) === row.cases)) emptied.add(`${entry.level}:${entry.key}:`);
+      && entry.values.every((row) => wholeCases(whole, entry, row, null, true) === row.cases)) continue;
     // Round LM-C61: the cases shown are those holding one item (or holding it no longer): the filter was on this list,
     // and its other items are rarer (or more common) by that alone ("urgent" kept: fewer cases hold "backend").
     if (entry.list && column && column.perCase && listFiltered(entry, column.values, total, whole.cases, filters.some((text) => text.includes(`${entry.key} `)))) continue;
@@ -2931,6 +2933,27 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   }
   // Round LM-C78: beyond chance among as many values as were looked at.
   found = found.filter((item) => Math.abs(item.share - item.wholeShare) >= errorsAmong(looked) * errorsOf(item.wholeShare));
+  // Round SL: "Net value under 100", "100 – 150", "150 – 220" and "220 – 400" more often and "400 or more" less took all five lines: these cases are those under 400.
+  for (const entry of saysMore) {
+    if (!(entry.perCase || entry.level === "case") || !entry.values.some((row) => row.band || row.period)) continue;
+    let run: StandOut[] = [];
+    const close = () => {
+      if (run.length > 1) {
+        const sum = (of: (item: StandOut) => number) => run.reduce((all, item) => all + of(item), 0), cases = sum((item) => item.cases), wholeOnes = sum((item) => item.wholeCases);
+        const row = oneRow(entry, run.map((item) => item.row), { cases, events: sum((item) => item.row.events), median: null, mean: null });
+        const one: StandOut = { ...run[0], label: `${entry.key} ${valueWords(row)}`, value: row.label, cases, share: cases / total, wholeCases: wholeOnes, wholeShare: Math.min(1, wholeOnes / whole.cases), row };
+        // All ranges there are, as one, say nothing.
+        if (cases < total) found = [...found.filter((item) => !run.includes(item)), one];
+      }
+      run = [];
+    };
+    for (const row of entry.values) {
+      const item = row.band || row.period ? found.find((other) => other.row === row) : undefined;
+      if (!item || run.length && !(run[0].share > run[0].wholeShare === item.share > item.wholeShare && !run[0].row.band === !row.band)) close();
+      if (item) run.push(item);
+    }
+    close();
+  }
   // A value written on one step only ("Risk" approves, nothing else) is named once, with its step.
   const onStep = new Set(found.filter((item) => item.step !== null).map((item) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`));
   // Round LM-C20: two values that split the cases between them (Risk or Finance approves every order)
@@ -2939,9 +2962,13 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     && other.step === item.step && other.share > other.wholeShare && other.cases + item.cases === total && other.wholeCases + item.wholeCases === whole.cases);
   const leftOver = (item: StandOut) => item.cases === item.wholeCases && emptied.has(`${item.level}:${item.key}:${item.step ?? ""}`);
   const named = (item: StandOut) => (item.wholeCases === item.cases || item.wholeCases - item.cases === whole.cases - total) && filters.some((text) => text.includes(`${item.key} “`)) || filters.some((text) => keepsRange(text, item.key) || conditionOn(text, item.key));
-  return found
+  const told = found
     .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item) && !leftOver(item) && !named(item))
-    .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
+    .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1));
+  // Round SL: two of a column before a third of any: three branches and two ranges of the cost took the five lines there are.
+  const nth = new Map<StandOut, number>(), ofColumn = new Map<string, number>();
+  for (const item of told) { const at = ofColumn.get(`${item.key}:${item.step ?? ""}`) ?? 0; nth.set(item, at); ofColumn.set(`${item.key}:${item.step ?? ""}`, at + 1); }
+  return [...told.filter((item) => nth.get(item)! < 2), ...told.filter((item) => nth.get(item)! >= 2)]
     .slice(0, limit)
     .sort((a, b) => Number(b.share > b.wholeShare) - Number(a.share > a.wholeShare) || Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare));
 }
@@ -3330,6 +3357,14 @@ function numbersOfColumn(entry: AttributeBreakdown | undefined): InColumn[] | nu
   return rows.every((row) => !row.band && !row.period && row.median !== null && row.cases >= DURATION_CASES && Number.isFinite(Number(row.value))) ? rows.map((row) => ({ number: Number(row.value), label: row.label, median: row.median! })) : null;
 }
 
+/** Ranges of a number, or months of a date, that follow each other as one of both. */
+function oneRow(entry: AttributeBreakdown, rows: readonly AttributeValueRow[], counted: Pick<AttributeValueRow, "cases" | "events" | "median" | "mean">): AttributeValueRow {
+  const first = rows[0], last = rows[rows.length - 1], highest = entry.values.filter((row) => row.band).at(-1);
+  return first.band && last.band
+    ? { label: joinedBandLabel(first.label, last.label, last.band.below, last === highest && first !== entry.values[0]), value: `${first.band.min}..${last.band.max}`, band: { min: first.band.min, max: last.band.max, ...(first.band.from === undefined ? {} : { from: first.band.from }), ...(last.band.below === undefined ? {} : { below: last.band.below }), ...(first.band.unset ? { unset: true as const } : {}) }, ...counted }
+    : { label: `${first.label} to ${last.label}`, value: `${first.value}..${last.value}`, period: { members: rows.flatMap((own) => own.period!.members) }, ...counted };
+}
+
 /** Two ranges beside each other are told as one where their medians lie this close, by the wider of their differences from the others. */
 const ONE_RANGE = 0.25;
 /**
@@ -3344,16 +3379,13 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
   for (const entry of breakdowns) {
     if (!entry.datePeriod && !entry.values[0]?.band || !(entry.perCase || entry.level === "case")) continue;
     let run: T[] = [];
-    const highest = entry.values.filter((row) => row.band).at(-1);
     const close = () => {
       if (run.length > 1) {
         const rows = run.map(({ row }) => row), part = ascending(run.flatMap((item) => Array.from(timesOf(item))));
-        const compared = compareMedians(allOf(run[0]), part, least), first = rows[0], last = rows[rows.length - 1], sum = (of: (row: AttributeValueRow) => number) => rows.reduce((total, row) => total + of(row), 0);
+        const compared = compareMedians(allOf(run[0]), part, least), sum = (of: (row: AttributeValueRow) => number) => rows.reduce((total, row) => total + of(row), 0);
         if (compared) {
           const counted = { cases: sum((row) => row.cases), events: sum((row) => row.events), median: compared.median, mean: part.reduce((total, took) => total + took, 0) / part.length };
-          const row: AttributeValueRow = first.band && last.band
-            ? { label: joinedBandLabel(first.label, last.label, last.band.below, last === highest && first !== entry.values[0]), value: `${first.band.min}..${last.band.max}`, band: { min: first.band.min, max: last.band.max, ...(first.band.from === undefined ? {} : { from: first.band.from }), ...(last.band.below === undefined ? {} : { below: last.band.below }), ...(first.band.unset ? { unset: true as const } : {}) }, ...counted }
-            : { label: `${first.label} to ${last.label}`, value: `${first.value}..${last.value}`, period: { members: rows.flatMap((own) => own.period!.members) }, ...counted };
+          const row = oneRow(entry, rows, counted);
           rowDurations.set(row, part);
           out[out.indexOf(run[0])] = { ...run[0], ...compared, row, value: row.label, label: `${entry.key} ${row.band ? bandWords(row.label) : `in ${row.label}`}`, also: undefined };
           for (const item of run.slice(1)) out.splice(out.indexOf(item), 1);

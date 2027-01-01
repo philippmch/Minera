@@ -4,6 +4,7 @@ import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
 import { amountShare, amountText } from "../case-amounts";
 import { targetHead } from "../case-target";
+import { doingHead } from "../group-doings";
 import { heldCells, overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
 import { hardlyAny, leastGapBeside } from "../least-gap";
 import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
@@ -113,6 +114,19 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
           </tbody></table></div>
         {more}
       </section>}
+      {/* Round SL: that one group's invoices are blocked five times as often was only seen by comparing it alone. */}
+      {overview.doings && (({ doings, all: every, rows: counts }) => <section className="panel compare-table reveal" aria-label="What they do differently">
+        <div className="panel-head"><h2>What they do differently</h2><span className="panel-meta">share of the cases{overview.all.running > 0 ? " that are over" : ""}</span></div>
+        <p className="filters-hint">The steps the groups go through most differently. Marked: more or less often than the other cases, beyond what chance would have.</p>
+        <div className="activity-table-scroll"><table className="activity-table compare-every">
+          <thead><tr><th>{byStart ? "Started" : label}</th>{doings.map((doing) => <th key={`${doing.step}:${doing.again}`} className="num compare-time">{doingHead(doing, names)}</th>)}</tr></thead>
+          <tbody>{shown.map((row) => { const own = counts.get(row.id); return own && <tr key={row.id} className={row.unfinished ? "period-unfinished" : undefined}><td className="compare-label">{row.name.short}</td>{own.cases.map((cases, place) => {
+            const more = cases / own.over > (every.cases[place] - cases) / (every.over - own.over);
+            return <td key={place} className={own.apart[place] ? more ? "num compare-more" : "num compare-less" : "num"} title={`${count(cases)} of ${count(own.over)} cases`}>{own.over ? shareCell(cases, own.over) : "–"}</td>; })}</tr>; })}
+            <tr className="compare-total"><td>All cases</td>{every.cases.map((cases, place) => <td key={place} className="num" title={`${count(cases)} of ${count(every.over)} cases`}>{shareCell(cases, every.over)}</td>)}</tr>
+          </tbody></table></div>
+        {more}
+      </section>)(overview.doings)}
       {/* Round LM-C122: what comes of the cases of each group, or of each month's. */}
       {overview.ends.length > 0 && <section className="panel compare-table reveal" aria-label="How they end">
         <div className="panel-head"><h2>How they end</h2><span className="panel-meta">share of the cases that are over</span></div>
