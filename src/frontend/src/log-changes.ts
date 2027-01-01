@@ -33,11 +33,11 @@ import { numbersOf } from "./number-list";
 import { newSinceSlices } from "./new-steps";
 import { countedOfSlices, type LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
-import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
+import { onePart, partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { withSameWorkSlices } from "./same-work";
 import { notCutAtEndSlices } from "./cut-at-end";
 import { onlyAsTheyLastSlices } from "./passing-values";
-import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, kindWithEffectTold, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { successionCases, successionTold, valueSuccessionSlices, type ValueSuccession } from "./value-succession";
@@ -264,6 +264,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C281: a longer wait of all is no news where one part of the log takes longer for it and the others do not (those that go through a step of their own: `notOfPartsSlices`).
   found.times = found.times.filter(({ value, group, median }) => group || value.kind !== "time" || !held.some(({ group: part, mean, others, reasons }) => !part.id.startsWith("through:") && reasons?.some(({ from, to, gap }) => from === value.from && to === value.to && gap * (median[1] - median[0]) > 0) && Math.abs(others[1] - others[0]) <= STILL * Math.abs(mean[1] - mean[0])));
   if (found.times.length && held.length) found.times = yield* notOfPartsSlices(found.times, held, cases.table);
+  if (found.times.length && held.length) found.times = yield* notOfSameCasesSlices(found.times, held, cases.table.ids.length);
   const twice = held.filter((part) => onlyThatWait(part, found.times));
   if (twice.length > 1) found.parts = held.filter((part) => !twice.includes(part));
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
@@ -283,6 +284,23 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   }
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
+}
+
+/** Round SG: one team does all orders of Saxony: that the cases with the team take 8.7 days longer, 5.6 of them for the technician, and that those of Saxony wait as much longer for them were a log's first two lines. From the same step to another one ("the technician comes", "nobody is in") it is the same wait. */
+function* notOfSameCasesSlices(times: readonly ValueChange[], parts: readonly PartChange[], size: number): Slices<readonly ValueChange[]> {
+  const kept: ValueChange[] = [];
+  for (const change of times) {
+    const { group, value, also, at, started, median } = change, waits = value.kind === "time" ? [value, ...also] : [];
+    const near = !group ? [] : parts.filter((part) => columnOf(part.group) !== columnOf(group) && Math.abs(part.at - (started?.at ?? at)) <= 1 && part.reasons?.some(({ from, to, gap }) => gap * (median[1] - median[0]) > 0 && waits.some((wait) => wait.from === from || wait.to === to)));
+    let said = false;
+    for (const part of near) {
+      let both = 0, either = 0;
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const [own, theirs] = [group!.holds(index), part.group.holds(index)]; if (own && theirs) both++; if (own || theirs) either++; } });
+      if (onePart(both, either)) { said = true; part.alike ??= { words: group!.name.words, all: both === either }; break; }
+    }
+    if (!said) kept.push(change);
+  }
+  return kept;
 }
 
 /** The share of the cases with both steps from which on each of the two orders was there before. */
@@ -688,7 +706,12 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   // Round LM-C296: since July more of the cats are put down, and fewer adopted: one change, told by what they do now, and "What changed" has the other side.
   const ups = shareChanges(changes).filter(({ deed }) => deed.kind !== "of" && deed.kind !== "order");
   const otherSide = (share: ShareChange) => share.group !== null && ups.includes(share) && ups.slice(0, ups.indexOf(share)).some((other) => other.group?.id === share.group!.id && Math.abs(startedAt(other) - startedAt(share)) <= 1 && rises(other) !== rises(share));
-  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share), onceMore(share, all) ? { slight: true } : undefined);
+  // Round SG: what more cases do only because of a kind that came, or came more, is said with it; what else that kind does is seen in "What changed".
+  const effectOf = (kind: ShareChange) => kind.takes || kind.group || kind.deed.kind !== "of" || named.has(kind.deed) ? undefined : shareChanges(changes).filter((share) => !within.has(share) && share.group === null && share.origins?.length === 1 && share.origins[0].more && share.origins[0].shares && rises(kind) && rises(share) && share.origins[0].deed === kind.deed && Math.abs(startedAt(share) - startedAt(kind)) <= 1)
+    .sort((a, b) => b.held[1] / b.cases[1] - b.held[0] / b.cases[0] - a.held[1] / a.cases[1] + a.held[0] / a.cases[0])[0];
+  const withEffect = new Map(changes.kinds.flatMap((kind) => { const effect = within.has(kind) ? undefined : effectOf(kind), told = effect && kindWithEffectTold(kind, effect, names, duration); return told ? [[kind, told] as const] : []; }));
+  for (const { deed } of withEffect.keys()) named.add(deed);
+  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, withEffect.get(share) ?? shareChangeTold(share, names, duration), sharedBy(share), onceMore(share, all) ? { slight: true } : undefined);
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration), partOf(change.group));
   for (const spell of passedShares(changes, names, duration)) tell(false, spell.told, { places: spell.behind, words: spell.cases }, spell);
   return out;

@@ -1181,6 +1181,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (when && when !== then && !daysTold.includes(when) && !sameWait && !saidOfWhen(when) && !againForThat(when) && !otherSideOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) { tell({ view: "timing", part: WEEK_PART, ...(longestThen || when === nightly || restsEarly(when) || oftenThen(when) ? { kind: "longer" } as const : {}) }, weekSentence(when, activityNames, duration)); ofWeek(when); }
   const early = f.weekTimes?.find((item) => item !== when && item !== then && restsEarly(item));
   if (early) { tell({ view: "timing", part: WEEK_PART, kind: "longer" }, weekSentence(early, activityNames, duration)); ofWeek(early); }
+  // Round SG: nor does anybody give out dates for one region at weekends, as others do: cases wait two days for it there, and only the report said so.
+  const shut = f.weekTimes?.find((item) => item.kind === "wait" && Boolean(item.off) && ![when, then, early].includes(item) && !daysTold.includes(item));
+  if (shut) { tell({ view: "timing", part: WEEK_PART, kind: "longer" }, weekSentence(shut, activityNames, duration)); ofWeek(shut); }
   // Round LM-C300: a quarter of one branch's deposits lie for over a month, though its cases typically wait no longer than the others.
   const [lying] = tailsUntold(f, activityNames, duration, [...newly, ...items.map((item) => plainText(item.text))]);
   if (lying) { tell({ view: "timing", kind: "longer" }, longTailSentence(lying, activityNames)); of(casesAt(lying.ids, longTailCases(lying, activityNames), total)); }

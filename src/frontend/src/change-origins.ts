@@ -132,7 +132,13 @@ const sidesOf = ({ of }: CasePeriods, usable: (period: number) => boolean, since
 /** A change in what cases do, with its origins among these. */
 function* shareOrigins(change: ShareChange, values: Float64Array, counts: (index: number) => boolean, among: readonly Cause[], when: CasePeriods): Slices<ShareChange> {
   const { group } = change, own = yield* originsOf(values, sidesOf(when, (at) => change.periods[at].usable, change.at, (index) => counts(index) && (!group || group.holds(index))), among, NAMED);
-  return explained(own) ? { ...change, origins: own } : change;
+  if (!explained(own)) return change;
+  // Round SG: of one kind of case how many do it, and of the others (kindWithEffectTold).
+  const [only] = own, cause = own.length === 1 && only.deed.kind === "of" ? among.find(({ deed }) => deed === only.deed) : undefined;
+  if (!cause || group) return { ...change, origins: own };
+  const sides = sidesOf(when, (at) => change.periods[at].usable, change.at, counts), cases = [0, 0], held = [0, 0];
+  for (let index = 0; index < sides.length; index++) if (sides[index] === 1) { cases[cause.does[index]]++; held[cause.does[index]] += values[index]; }
+  return { ...change, origins: [{ ...only, shares: [held[1] / cases[1], held[0] / cases[0]] }] };
 }
 /** Dearer freight is what goes further: that orders of one range of it are others than they were is no finding beside that. */
 const isOwn = (ranges: ReadonlySet<CaseGroup>) => ({ group, origins }: { group: CaseGroup | null; origins?: readonly ChangeOrigin[] }) => !(group && ranges.has(group) && explained(origins ?? []));

@@ -17502,6 +17502,52 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SG, the two-hundred-ninth usability round: a step that was left out is found where it only matters together with something else; a kind of case that came is told in one line with what it does; one part of the log under two names is told once; that a place does no work at weekends is said in one sentence; and two findings that were none are gone
+(big logs/speed/memory line, on SF). Frontend only.
+
+Walked were a food delivery service (149,764 cases, 1,220,229 events, minutes long) and orders of an internet line (95,000 cases, 907,311 events, German, weeks long), each with seven or eight planted causes, and the large logs of SC to SF again.
+
+| | before | now |
+|---|---|---|
+| Food, large baskets that go out without the bag check | not found; "11% of the cases with items of 8 or more go through “Item missing reported”" in the report alone | "31% of the cases with basket value of 80 or more and without “Bag checked” go through “Item missing reported”; with only one of the two it is 4%." |
+| Food, an app version whose payments fail | three lines: the version makes up 54% of all, 11% go through "Payment failed" since then, 18% of those with the version do | "Since Sep 2025 cases with app version “7.2” make up 54% of all, none before. 18% of them go through “Payment failed”, 3% of the others: 11% of all since then, 3% before." |
+| Operations (SF's), a blood thinner without the call before | "16% of the cases with blood_thinner “Yes” go through “Cancelled on the day”, 7% of the others" | "38% of the cases with blood_thinner “Yes” and without “Pre-assessment call” …; with only the first of the two it is 9%, with only the second 7%." |
+| Line, fast lines without the line check | not found; 19% of those with 1,000 Mbit | "35% of the cases with Bandbreite of 1,000 or more and without “Leitung geprüft” go through “Techniker erneut bestellt”; …5% … 6%." |
+| Line, one team does all orders of one region and has got slow | two or three of the first lines, for the team and for the region | one, with "They are nearly the same as the cases with Region “Sachsen”." |
+| Line, a team without weekends | "From “Leitung geprüft” to “Termin vergeben” it typically takes 2.1 days with Region “Bayern” or “Baden” where “Leitung geprüft” is on a Saturday, 8.2 hours on other days; with the others 8.6 hours then and 7.2 hours otherwise." in the report alone | on the Event log: "With Region “Bayern” or “Baden”, “Termin vergeben” is not done at weekends, with the others it is: cases with “Leitung geprüft” on a Saturday typically wait 2.1 days for it, 8.1 hours on other days." |
+| Line, whoever has no number to bring along | "100% of the cases with Altanbieter “keiner” take more than 7 days from “Termin vergeben” to “Portierung angefragt”, none of the others": they never go there | gone |
+| Line, 8 cases "still at “Portierung bestätigt”" | told, though one in four of the region's wait as long anyway | gone |
+
+What changed:
+- undone-steps.ts (new) and combined-causes.ts, `undone`: whether a step was left out on the way to the one that usually follows is one of the things looked at in twos, for the four steps left out most (or done by a quarter of the cases at least). Not a step done after the next one, nor one that another step takes the place of. Only what the cases go through later is asked, no waits. What skipped-steps.ts says of the same step alone goes (`withoutPairedSkips`).
+- combined-causes.ts, `fewNumbers`: a column of two to four different numbers that is told by ranges (50, 100, 250, 1,000) had no tenths, and so was looked at beside nothing else at all.
+- share-changes.ts, `kindWithEffectTold`, log-changes.ts, `effectOf`: where a changed share comes from one kind of case that came, or came more, and these take no longer than others, the kind's line says it. change-origins.ts keeps the two shares (`shares`). "What changed" in Timing and the report still has each by itself.
+- part-changes.ts, `alike`, log-changes.ts, `notOfSameCasesSlices`: parts of two columns with nine in ten of their cases in common are one.
+- week-times.ts, `offDays`: the days of the week a step is done on with the others (4% of the times each, at least) and not with these (1% at most, or a third as often on the day beside such a one), where the wait begins on one of them or the day before.
+- long-tails.ts, `never`: whether those of a value go to the step at all is asked of the value, not of all cases together.
+- held-up.ts, `slow`: as many of them must be there longer than of the value's own last 60 waits were as long. Of 120 made-up logs where a quarter always waits a month, 15 told of cases "still at" before, none now.
+
+Timed: whole report of every sixth case, outside the browser: food 10.7 and 11.1 s before, 10.6 and 11.1 s now; operations 9.2 and 9.8 s before, 9.7 and 10.2 s now.
+
+Checked: 53 logs of the harness, public ones among them, before and now: the reports and the Event logs are the same to the letter on all 53. Of the eight large logs of SC to SF (18,000 cases, or every sixth case of them) three read better: the operations (above), SE's prescriptions ("With cold_chain “Yes”, “Shipped” is not done on Fridays and Saturdays, with the others it is: …") and SC's court, where "45 cases with chamber “4” are still at “Defence received”" went, as the longer wait since Q1 is a line of its own; the others are the same. Both new logs were read in the browser on a desktop against what was planted, the line orders on a phone as well. The whole frontend test run in six shards: 17,600 of 17,602. The two failures were LM-C159's test of the older sentence on a depot that rests at weekends (reworded; it also showed that the Saturday was left out where a little is done on its first hours) and LM-C115's of a wait dropped beside the part with the same name (a mistake of the round, corrected). After that 3,006 tests in the 214 files near the change pass; the whole suite was not run again. The rules switched off one at a time: 14 of 16 are seen by a test; not seen are the limit of a number beside a step left out, and that the others must do the step on those days.
+
+With the import/export line: the newest is still LM-C347 (a5763663, claude/project-thread-zv541v). The same nine files conflict and the same four scripts settle them: round-sf/resolve_sf.py, round-se/resolve_se.py, round-sd/resolve_sd.py, round-sb/resolve_sb.py, in that order, theirs merged into ours. Tried in a copy: type check clean, 255 tests in 13 files pass (the newest of both lines).
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only. There has been no CI run for RO to SG.
+
+Lessons:
+- Where a planted cause is not found, print what was looked at before changing what is told: the column of four numbers had never been looked at, and that had nothing to do with the step.
+- A question asked of all cases ("do they go there?") must be asked of each value a sentence is about.
+- What one column says another often says too, with a few cases more or less. Compare the cases, not the names.
+
+Ideas for SH, biggest first:
+- The line on fast orders without the line check is told "of 1,000 or more" where 1,000 is the largest there is: "of 1,000" would do.
+- A step left out and who does the next one, or when: not looked at, as it would be three things.
+- A step left out that makes cases wait longer, and not go elsewhere, beside another thing.
+- "34% of the cases with “Payment failed” after “Order placed” go on to “Order abandoned”, none of those without it" stands apart from the version whose payments fail: one story in two lines.
+- "Those that do take 22.2 days longer … since then" beside a change dated by the step before still goes by the start; changes of endings and of order are still dated by the start.
+- The ideas for SF below stand.
+
 Round SF, the two-hundred-eighth usability round: a change is dated by when the cases came to where it is decided, not by when they began; that all cases take far less or more stands first of what changed; cases that wait as long as has become usual are not held up; the days a place does a step on are told with the wait they make; and who leaves the usual way is told by what they do
 (big logs/speed/memory line, on SE). Frontend only.
 

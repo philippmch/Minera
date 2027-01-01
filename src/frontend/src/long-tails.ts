@@ -107,13 +107,13 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
       for (let at = start + 1; at < offsets[index + 1]; at++) if (at < until) between[steps[at]]++; else if (at > until) after[steps[at]]++;
     } });
     const beside = (step: number) => after[step] > 0 && after[step] >= BESIDE * between[step];
-    let left = 0, arrived = 0;
+    // 1: came there; 0: went on to something else; -1: neither.
+    const went = new Int8Array(size).fill(-1);
     yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
       const [start, until] = span(index);
-      if (until >= 0) arrived++;
-      if (until >= 0 || start >= 0 && start < offsets[index + 1] - 1) left++;
+      if (until >= 0 || start >= 0 && start < offsets[index + 1] - 1) went[index] = Number(until >= 0);
     } });
-    const waits = arrived >= GOES_THERE * left;
+    const comesThere = (left: number, arrived: number) => arrived >= GOES_THERE * left, waits = comesThere(went.reduce((sum, one) => sum + Number(one >= 0), 0), went.reduce((sum, one) => sum + Number(one > 0), 0));
     yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
       const [start, until] = span(index);
       if (start < 0 || until < 0 && !(waits && running[index] === RUNNING)) continue;
@@ -127,8 +127,11 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
     const band = Uint8Array.from(took, (value) => { let place = 0; const waited = Math.abs(value); while (place < times.length && waited > times[place].seconds) place++; return place; });
     for (const { entry, of, rows } of placed) {
       yield;
-      const done = new Float64Array((rows + 1) * bands), open = new Float64Array((rows + 1) * bands);
-      for (let index = 0; index < size; index++) if (of[index] >= 0 && !Number.isNaN(took[index])) (took[index] < 0 || Object.is(took[index], -0) ? open : done)[of[index] * bands + band[index]]++;
+      const done = new Float64Array((rows + 1) * bands), open = new Float64Array((rows + 1) * bands), left = new Int32Array(rows + 1), arrived = new Int32Array(rows + 1);
+      for (let index = 0; index < size; index++) if (of[index] >= 0 && went[index] >= 0) { left[of[index]]++; arrived[of[index]] += went[index]; }
+      // Round SG: "100% of the cases with Altanbieter “keiner” take more than 7 days ... to “Portierung angefragt”, none of the others": they have no number to bring along and never go there. Nor do those of them that are not over yet wait for it.
+      const never = Array.from(left, (count, row) => !comesThere(count, arrived[row])), counts = (index: number) => !Number.isNaN(took[index]) && (took[index] > 0 || Object.is(took[index], 0) || !never[of[index]]);
+      for (let index = 0; index < size; index++) if (of[index] >= 0 && counts(index)) (took[index] < 0 || Object.is(took[index], -0) ? open : done)[of[index] * bands + band[index]]++;
       for (let row = 0; row < rows; row++) {
         let best: { cut: number; cases: number; held: number; others: number; othersHeld: number; beyond: number } | null = null;
         // From the longest time down: those that took longer than it.
@@ -147,14 +150,14 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
         if (!best) continue;
         const own: number[] = [], rest: number[] = [];
         for (let index = 0; index < size; index++) if (of[index] >= 0 && took[index] >= 0) (of[index] === row ? own : rest).push(took[index]);
-        const { cut, ...counts } = best, slower = own.length && rest.length ? Math.max(1, quantile(ascending(own), 0.5) / quantile(ascending(rest), 0.5)) : 1;
+        const { cut, ...shares } = best, slower = own.length && rest.length ? Math.max(1, quantile(ascending(own), 0.5) / quantile(ascending(rest), 0.5)) : 1;
         // Where half of the others wait no time at all, nothing says how much slower these are.
         if (!Number.isFinite(slower) || best.held / best.cases < BEYOND_SLOWER * rest.filter((value) => value * slower > times[cut].seconds).length / rest.length) continue;
         const late = new Uint8Array(size), holds = Int8Array.from(of, (at) => at < 0 ? -1 : Number(at === row));
-        for (let index = 0; index < size; index++) { if (Number.isNaN(took[index])) holds[index] = -1; else if (band[index] > cut) late[index] = 1; }
+        for (let index = 0; index < size; index++) { if (of[index] < 0 || !counts(index)) holds[index] = -1; else if (band[index] > cut) late[index] = 1; }
         if (onlyOtherMonths(late, holds, months) || saidByAnother(entry, late, holds)) continue;
         const value = { key: entry.key, level: entry.level, row: entry.values[row] };
-        found.push({ ...value, label: labelOf({ column: { entry }, row }), from, to, cut: times[cut], ...counts, ids: Int32Array.from(late.keys()).filter((index) => late[index] === 1 && holds[index] === 1) });
+        found.push({ ...value, label: labelOf({ column: { entry }, row }), from, to, cut: times[cut], ...shares, ids: Int32Array.from(late.keys()).filter((index) => late[index] === 1 && holds[index] === 1) });
       }
     }
   }

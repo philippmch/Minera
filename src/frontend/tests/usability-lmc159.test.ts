@@ -40,7 +40,8 @@ describe("hours and weekdays of one value of a column", () => {
   it("names the depot whose customs rest at weekends, beside the others", () => {
     const [item, ...more] = findings(rests);
     expect(more).toEqual([]);
-    expect(said(rests)[0]).toMatch(/^From “Arrived” to “Cleared” it typically takes 1\.\d days with depot “Memphis” where “Arrived” is at the weekend, 3\.\d hours on other days; with the others 3 hours then and 3\.\d hours otherwise\.$/);
+    // Round SG: the reason, in place of "From “Arrived” to “Cleared” it typically takes ... with depot “Memphis” where “Arrived” is at the weekend ...; with the others 3 hours then and 3.5 hours otherwise".
+    expect(said(rests)[0]).toMatch(/^With depot “Memphis”, “Cleared” is hardly ever done at weekends, with the others it is: cases with “Arrived” at the weekend typically wait 1\.\d days for it, 3\.\d hours on other days\.$/);
     expect(weekCasesWords(item, NAMES)).toBe("cases with “Arrived” at the weekend, then “Cleared” with depot “Memphis”");
     const { traces } = log(rests), kept = Array.from(item.ids, (index) => traces[index]);
     expect(kept.length).toBe(item.cases[0]);

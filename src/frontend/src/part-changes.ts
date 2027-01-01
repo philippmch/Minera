@@ -24,6 +24,8 @@ import type { CaseTime } from "./value-changes";
 
 export interface PartChange {
   group: CaseGroup;
+  /** Round SG: another part of the log that is (nearly) the same cases, in words: the one region a team works for. `all`: the very same. */
+  alike?: { words: string; all: boolean };
   /** Round LM-C114: the ranges it is of, where it is told of several beside each other. */
   joined?: readonly CaseGroup[];
   /** The first period of the slower (or quicker) ones. */
@@ -105,7 +107,8 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     }
     if (best?.change.ofStep) best = (yield* inColumn(best.part, best.change)) ?? best;
     if (!best) break;
-    const { change, part } = best;
+    const { change, part } = best, twin = part.column ? likely.find((item) => item.part.by !== part.by && item.part.column && onePart(...inBoth(item.part.cases, part.cases)))?.part : undefined;
+    if (twin) { const [both, either] = inBoth(twin.cases, part.cases); change.alike = { words: twin.group.name.words, all: both === either }; }
     found.push(change);
     // What the others have in common with it is no news: the next is looked for among the cases left.
     for (const index of part.cases) told[index] = 1;
@@ -176,6 +179,16 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
   }
 }
 
+/** Round SG: how much of the cases of either must be the same ones, for two parts of the log to be one. */
+const ONE_PART = 0.9;
+export const onePart = (both: number, either: number): boolean => both >= ONE_PART * either;
+/** How many cases are in both of two lists of places in their order, and in either. */
+function inBoth(one: Int32Array, other: Int32Array): [both: number, either: number] {
+  let both = 0;
+  for (let a = 0, b = 0; a < one.length && b < other.length;) if (one[a] === other[b]) { both++; a++; b++; } else if (one[a] < other[b]) a++; else b++;
+  return [both, one.length + other.length - both];
+}
+
 /** Round LM-C104: a finding with the times between steps that make up most of it: "2 days more between “Send order” and “Goods receipt”". */
 export function* partReasonSlices({ table }: Pick<LogCases, "table">, part: LogPart, change: PartChange, { of }: CasePeriods, measure: SpanMeasure): Slices<PartChange> {
   const reasons = yield* timeGapSlices(table, part.cases, (index) => { const at = of[index]; return at < 0 || !change.periods[at].usable ? -1 : at < change.at ? 0 : 1; }, change.cases, change.mean[1] - change.mean[0], measure);
@@ -214,11 +227,12 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeTold({ group, since, mean, half, others, reasons, origins, hands, ended }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
+export function partChangeTold({ group, alike, since, mean, half, others, reasons, origins, hands, ended }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration), causes = originTimes(origins, gap, names, duration, shares), without = goneWithout(origins, gap, names, shares);
   const where = reasons && names.length && !origins?.[0]?.gone ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
+  const same = alike ? ` They are ${alike.all ? "" : "nearly "}the same as the ${alike.words}.` : "";
   if (without) return { head: [`${sinceWords(since)} `, { b: `${without[0]} ${group.name.words}` }, ` ${without[1]}, so they take ${duration(-gap)} less: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(who) };
   return { head: [`${sinceWords(since)} `, { b: group.name.words }, ended ? " that get to the end take " : " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.${half === undefined ? "" : halfWords(half, duration)}`],
-    rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(mainlyFrom(causes, where, origins, reasons, gap, (at) => reasons![at]) || who) };
+    rest: texts(same, where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(same, mainlyFrom(causes, where, origins, reasons, gap, (at) => reasons![at]) || who) };
 }

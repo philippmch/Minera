@@ -80,7 +80,7 @@ interface WithWhom { by?: { name: string; others: readonly [number, number] }; w
 
 /** A wait (`from`, `to`), how long a step (`work`) or cases take (`case`), or a step cases go through: inside the window and outside of it. */
 export type WeekFinding = { window: WeekWindow; /** Cases, or times waited, inside and outside. */ cases: readonly [number, number]; /** The cases inside, by their places in the log. */ ids: Int32Array; /** Counted in the log's own working hours, this many a day: over a night or a weekend everything takes longer. */ dayHours?: number } & (
-  | { kind: "wait"; from: number; to: number; median: readonly [number, number]; mean: readonly [number, number] } & WithWhom
+  | { kind: "wait"; from: number; to: number; median: readonly [number, number]; mean: readonly [number, number]; /** Round SG: with these values of a column the step waited for is not done on these days of the week (0 Monday), with the others it is; `never`: not once. */ off?: { days: readonly number[]; never: boolean } } & WithWhom
   | { kind: "work"; step: number; median: readonly [number, number]; mean: readonly [number, number] } & WithWhom
   | { kind: "case"; median: readonly [number, number]; mean: readonly [number, number] }
   /** Round LM-C156: a step done on a few days of the week only, though what comes before it is done on any: how long is typically waited for it, and the part of all the cases' time that goes by so. */
@@ -100,6 +100,8 @@ const MONTHLY = 0.5;
 const MOST_KINDS = 12, TAKE_MORE = 1.1;
 /** Round LM-C272: the parts of the day a value's times are looked at in, how many times as long they must be in one, and the values asked about for it. */
 const DAY_PARTS = 8, FAR_LONGER = 2, MOST_AT_HOURS = 6;
+/** Round SG: the part of the times a step is done on a day of the week with the others, at least, and with the values told of, at most, for it not to be done then with them. */
+const DONE_THEN = 0.04, NOT_THEN = 0.01, FAR_LESS = 0.35;
 /** The longest windows looked at, and the shortest one of hours. */
 const NEARLY_ALL_DAY = 0.7, HOURS = [2, 12] as const, DAYS = [1, 3] as const, MONTH_DAYS = [1, 10] as const;
 /** How many places each has. */
@@ -650,11 +652,12 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     const typical = ({ seconds, asked: { places } }: Candidate, within: boolean) => median(seconds!.filter((_, place) => inside(window, places[place]) === within)), longest = (within: boolean) => [typical(one, within), typical(other, within)].sort((a, b) => a - b);
     return [true, false].every((within) => { const [low, high] = longest(within); return high <= AS_LONG_THEN * low || high - low <= SAME_MINUTE; });
   };
-  const further = new Map<Candidate, string[]>(), shown = kept.map(byTheRarer).filter((item, at, all) => {
+  const further = new Map<Candidate, string[]>(), whose = new Map<Candidate, number[]>(), shown = kept.map(byTheRarer).filter((item, at, all) => {
     const lead = all.slice(0, at).find((one) => alikeThen(one, item));
     if (!lead) return true;
     const [mine, theirs] = [others.get(lead)!, others.get(item)!];
     further.set(lead, [...further.get(lead) ?? [], withValue((item.what as { who: number }).who)!.value]);
+    whose.set(lead, [...whose.get(lead) ?? [], (item.what as { who: number }).who]);
     others.set(lead, [Math.min(mine[0], theirs[0]), Math.min(mine[1], theirs[1])]);
     joinedTo(lead, item);
     return false;
@@ -668,8 +671,19 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     const told = what.kind === "work" ? { kind: what.kind, step: what.step } : what.kind === "wait" ? { kind: what.kind, from: what.from, to: what.to } : what;
     if (rest && what.kind === "wait" && what.who >= before && what.who < marksFrom) return { ...base, ...told, sent: { name: spelled(what.who - before), others: rest }, median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] } as WeekFinding;
     const { by, where } = rest && what.kind !== "case" ? whoOrWhere(what.who) : {}, apart = by ? { by: { ...by, others: rest! } } : where ? { where: { ...where, value: valuesTold([where.value, ...further.get(item) ?? []]), others: rest! } } : {};
-    return { ...base, ...told, ...apart, median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] };
+    const off = where && !where.there && what.kind === "wait" && window.unit === "day" ? offDays(what.to, [what.who, ...whose.get(item) ?? []], window) : null;
+    return { ...base, ...told, ...apart, ...(off ? { off } : {}), median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] };
   })];
+
+  /** Round SG: the days of the week a step is not done on with some values of a column though it is with the others, where what is waited then begins on one of them or right before. */
+  function offDays(step: number, who: readonly number[], window: WeekWindow): { days: readonly number[]; never: boolean } | null {
+    const own = new Float64Array(7), rest = new Float64Array(7), sum = (counts: Float64Array) => counts.reduce((all, count) => all + count, 0);
+    for (let index = 0; index < size; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && !Number.isNaN(ends[at])) (who.some((one) => belongs(one, at, index)) ? own : rest)[day[at]]++;
+    const [mine, theirs] = [sum(own), sum(rest)], usual = (at: number) => rest[at] >= Math.max(FEWEST, DONE_THEN * theirs), closed = (at: number) => usual(at) && own[at] <= NOT_THEN * mine;
+    // What is begun on the Friday evening is done on the Saturday morning: the day beside one without any is one of them where it is done far less then.
+    const days = Array.from({ length: 7 }, (_, at) => at).filter((at) => closed(at) || usual(at) && own[at] * theirs <= FAR_LESS * rest[at] * mine && (closed((at + 1) % 7) || closed((at + 6) % 7)));
+    return !days.length || days.length > DAYS[1] || !Array.from({ length: window.length }, (_, at) => (window.from + at) % 7).some((at) => days.includes(at) || days.includes((at + 1) % 7)) ? null : { days, never: days.every((at) => !own[at]) };
+  }
 
   /** Another finding's times beside those of the first. */
   function joinedTo(lead: Candidate, { seconds, asked, best }: Candidate): void {
@@ -1229,6 +1243,8 @@ export function weekSentence(item: WeekFinding, names: readonly string[], shown:
     const { median: [long, short] } = item, apart = item.by ?? item.where ?? item.sent, [others, usual] = apart?.others.map(duration) ?? [], whose = whoseWords(item), by = whose && [" with ", { b: whose }];
     const beside = !apart || Number.isNaN(apart.others[0]) ? "" : `; with the others ${others === usual ? `${others} either way` : Math.abs(apart.others[0] - apart.others[1]) < 0.1 * apart.others[1] ? `about ${usual} either way` : `${others} then and ${usual} otherwise`}`;
     if (item.kind === "wait" && item.sent) return [`From “${names[item.from]}” to “${names[item.to]}” it typically takes `, { b: duration(long) }, " where ", { b: item.sent.name }, ` does “${names[item.from]}” `, { b: when }, `, ${duration(short)} ${rest}${beside}.`];
+    // Round SG: "From “Leitung geprüft” to “Termin vergeben” it typically takes 2.1 days with Region “Bayern” or “Baden” where “Leitung geprüft” is on a Saturday, 8.2 hours on other days; with the others 8.6 hours then and 7.2 hours otherwise" is that nobody is there.
+    if (item.kind === "wait" && item.off) return ["With ", { b: whose }, `, “${names[item.to]}” is `, { b: `${item.off.never ? "not" : "hardly ever"} done ${item.off.days.join() === "5,6" ? "at weekends" : `on ${daysInWords(item.off.days)}`}` }, `, with the others it is: cases with “${names[item.from]}” ${when} typically wait `, { b: duration(long) }, ` for it, ${duration(short)} ${rest}.`];
     if (item.kind === "wait") return [`From “${names[item.from]}” to “${names[item.to]}” it typically takes `, { b: duration(long) }, ...(by || []), ` where “${names[item.from]}” is `, { b: when }, `, ${duration(short)} ${rest}${beside}.`];
     return [`“${names[item.step]}” typically takes `, { b: duration(long) }, ...(by || []), " ", { b: when }, `, ${duration(short)} ${rest}${beside}.`];
   }

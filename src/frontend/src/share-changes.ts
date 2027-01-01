@@ -31,7 +31,7 @@ import { inChunks, type Slices } from "./slices";
 export type CaseDeed = { kind: "ends"; step: number; /** Nearly every case that comes to the step ends there: "end with", not "go no further than". */ last?: boolean } | { kind: "order"; step: number; then: number } | { kind: "alone"; words: string; holds: (index: number) => boolean } | { kind: "through"; step: number } | { kind: "again"; step: number; /** Round LM-C138: so many times or more, where most do it more than once anyway (three reviews); not given: more than once. */ times?: number } | { kind: "next"; /** Round LM-C138: of the cases that come to `after`, those that go right on to `step` (onward-changes.ts). */ step: number; after: number; /** Round LM-C208: others come to it later on, so that it is said that these go there at once. */ straight?: true } | { kind: "target"; target: CaseTarget } | { kind: "of"; group: CaseGroup };
 
 /** Round LM-C105: what part of a change comes from more (or fewer) cases doing something else since then, in the change's own measure. */
-export interface ChangeOrigin { deed: CaseDeed; /** Round LM-C129: the step whose place the deed's took. */ replaces?: number; more: boolean; part: number; /** Of the whole change; over 1 where something else went the other way. */ of: number; /** Round LM-C137: a step none of them goes through any more: the times to and from it say nothing more. */ gone?: true; }
+export interface ChangeOrigin { deed: CaseDeed; /** Round LM-C129: the step whose place the deed's took. */ replaces?: number; more: boolean; part: number; /** Of the whole change; over 1 where something else went the other way. */ of: number; /** Round LM-C137: a step none of them goes through any more: the times to and from it say nothing more. */ gone?: true; /** Round SG: of a share that comes from one kind of case alone: how many of these do it since then, and of the others. */ shares?: readonly [those: number, others: number]; }
 
 export interface ShareChange {
   deed: CaseDeed;
@@ -943,6 +943,19 @@ const MOST_SAVED = 0.6;
 /** " Most of that comes from more cases with Channel “Broker”.", of a change that is no average. */
 export const originShares = (origins: readonly ChangeOrigin[], names: readonly string[]): string =>
   ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`;
+
+/**
+ * Round SG: "Since Sep cases with app_version “7.2” make up 54% of all, none before. 18% of them go through “Payment failed”, 3% of the others: 11% of all
+ * cases since then, 3% before." These were three lines of six: what came, what more cases do, and which of them do it. `comes`: that they are more, `does`: what they do.
+ */
+export function kindWithEffectTold(comes: ShareChange, does: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told | null {
+  const told = shareChangeTold(comes, names, duration), [those, others] = does.origins?.[0]?.shares ?? [], words = doesWords(does, names);
+  if (those === undefined || others === undefined || words === null) return null;
+  const said = (share: number) => { const text = shareText(share, 1); return text === "0%" ? "none" : text === "100%" ? "all" : text; }, effect: ComparisonText[] = [" ", { b: `${said(those).replace(/^./, (letter) => letter.toUpperCase())} of them ${words}` }, `, ${said(others)} of the others: ${shareText(does.held[1], does.cases[1])} of all since then, ${said(does.held[0] / does.cases[0])} before.`];
+  return { head: told.head, rest: [...effect, ...told.rest], why: [...effect, ...told.why] };
+}
+const doesWords = ({ deed, limit, replaces, instead, began }: ShareChange, names: readonly string[]): string | null =>
+  limit || replaces || instead || began ? null : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : null;
 
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));

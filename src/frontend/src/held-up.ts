@@ -117,6 +117,8 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
         const own = Math.max(most(before), lately.length < FEWEST_WAITS ? 0 : most(ascending(Float64Array.from(lately, (visit) => took[visit]))));
         if (own > long) { long = own; held = longer(long); if (held.length < FEWEST) continue; [all, stuck] = share(sinceOf(held), end - long); }
         const since = sinceOf(held), until = end - long;
+        // Round SG: of its waits right before then, how many were as long: with a quarter of them a few more by chance are nothing new.
+        const slow = lately.length < FEWEST_WAITS ? 0 : lately.filter((visit) => took[visit] > long).length;
         let others = 0, othersHeld = 0, earlier = 0, left = 0;
         for (const visit of mine) if (when[visit] < since) { earlier++; if (took[visit] < 0) left++; }
         // Where they never went on from there, that is where they end; and so many more of them must be there than of those before.
@@ -127,7 +129,7 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
         if (stuck < HELD * all || stuck * others < MORE_OFTEN * othersHeld * all) continue;
         const waited = ascending(Float64Array.from(held, (visit) => measure(when[visit], end)));
         found.push({ step, label, value: values[value], ids: Int32Array.from(held, (visit) => cases[visit]), typical: waited[Math.ceil(0.5 * waited.length) - 1], usual: measure(end - usual, end), held: stuck, of: all, others, othersHeld,
-          weight: held.length * (stuck / all - othersHeld / others), errors: (errors) => beyondLuck(stuck, all, othersHeld, others, errors) && beyondLuck(stuck, all, left, earlier, errors) });
+          weight: held.length * (stuck / all - othersHeld / others), errors: (errors) => beyondLuck(stuck, all, othersHeld, others, errors) && beyondLuck(stuck, all, left, earlier, errors) && (!slow || beyondLuck(stuck, all, slow, lately.length, errors)) });
       }
     }
   }

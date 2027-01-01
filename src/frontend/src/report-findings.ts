@@ -48,7 +48,7 @@ import { readingSlices } from "./readings";
 import { earlySlices, ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
-import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
+import { causeTable, withoutPairedSkips, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
 import { newStepsBesides, newStepSlices, newStepTable } from "./new-steps";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "./standstills";
@@ -344,7 +344,7 @@ const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies 
 const differencesOf = ({ few, standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, own, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
   ...(few && { few }), ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
   ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes: withoutCancelled(outcomes, said ?? []) }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(pairsWithoutCancelled(combined, said ?? []), outcomes), week) }),
-  ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: skipped }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
+  ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: withoutPairedSkips(skipped, combined ?? []) }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
 });
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
