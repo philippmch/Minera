@@ -10,6 +10,7 @@ import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { firstSections, inShortSoFar, inShortSoon, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId, type SummaryItem } from "../report";
+import { partAsked } from "../report-part";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
 import { printReport } from "../report-print";
 import { crossSheets, tableTitle } from "../cross-table";
@@ -41,7 +42,7 @@ const LEFT_OUT_KEY = "minera.reportLeftOut";
 const leftOut = new Set<ReportSectionId>((readStored(LEFT_OUT_KEY) ?? "").split(",").filter((id): id is ReportSectionId => REPORT_SECTIONS.some((section) => section.id === id)));
 
 /** The report in a tree of its own, so it looks as its file does whatever the app's theme and styles. */
-function Paper({ report }: { report: Report }) {
+function Paper({ report, at: asked = null, onAt }: { report: Report; /** Round SN: the title of the part to go to, once it is there. */ at?: string | null; onAt?: () => void }) {
   const host = useRef<HTMLDivElement | null>(null);
   const headings = () => [...host.current!.shadowRoot!.querySelectorAll("h2")];
   const body = useMemo(() => reportBody(report), [report]);
@@ -53,11 +54,19 @@ function Paper({ report }: { report: Report }) {
     const same = read && headings().find((heading) => heading.textContent === read.textContent);
     if (same) window.scrollBy(0, same.getBoundingClientRect().top - at);
   }, [body]);
+  useLayoutEffect(() => {
+    const heading = asked === null ? undefined : headings().find((one) => one.textContent === asked);
+    if (!heading) return;
+    // Below the bar that stays at the top of the page, which is higher on a phone.
+    heading.style.scrollMarginTop = window.innerWidth <= 900 ? "94px" : "46px";
+    heading.scrollIntoView?.({ block: "start" });
+    onAt?.();
+  }, [asked, body]); // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="report-paper" ref={host} />;
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, rowsOverdue, checks = null }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, rowsOverdue, checks = null, at = null, onAt }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -83,6 +92,9 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   onShowTables?: () => void;
   /** Round LM-C298: rows without a time whose day has passed (overdue-rows.ts). */
   rowsOverdue?: OverdueRows | null;
+  /** Round SN: the part of the report it was opened for, the first of these that is there; `onAt` once it is in sight. */
+  at?: readonly ReportSectionId[] | null;
+  onAt?: () => void;
   /** Round QK: asks the server which cases leave the usual way; none for an analysis without its log. */
   checks?: CheckRequests | null;
 }) {
@@ -135,6 +147,15 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     return JSON.stringify(now.map(({ text }) => text)) === JSON.stringify(linesBefore.current.map(({ text }) => text)) ? linesBefore.current : linesBefore.current = now;
   }, [first, each, beside, report, filters.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first, lines)) : null, [first, lines, report, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Round SN: whoever asks for a part of the report gets it, also where it was left out before; who scrolls or types meanwhile stays where they are.
+  const goal = partAsked(at, sections);
+  useEffect(() => { if (at && sections) if (!goal) onAt?.(); else if (isOff(goal)) toggle(goal.id); }, [at, sections]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!at || !onAt) return;
+    const moved = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    for (const kind of moved) window.addEventListener(kind, onAt, { passive: true });
+    return () => { for (const kind of moved) window.removeEventListener(kind, onAt); };
+  }, [at, onAt]);
   const titleField = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
   const [templates, setTemplates] = useReportTemplates();
@@ -204,9 +225,9 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
       </section>
       {findings?.far && <FarDatesNote far={findings.far} clock={findings.clock} dateOnly={findings.dateOnly} events={data.event_count} onKeep={onKeepPeriod} busy={busy} />}
       {!ready ? <TraceLoadNote load={load} cases={data.trace_count} />
-        : !report && <p className="empty-note" role="status">{begun ? "Writing the rest of the report…" : "Writing the report…"}</p>}
+        : !report && <p className="empty-note" role="status">{at ? `Writing the report… It opens at ${at.includes("tables") ? "your tables" : "your comparison"} as soon as that is there.` : begun ? "Writing the rest of the report…" : "Writing the report…"}</p>}
       {report && many && <TooManySteps data={data} />}
-      {(report ?? begun) && <Paper report={(report ?? begun)!} />}
+      {(report ?? begun) && <Paper report={(report ?? begun)!} at={goal && !isOff(goal) ? goal.title : null} onAt={onAt} />}
     </>
   );
 }

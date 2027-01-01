@@ -1941,7 +1941,7 @@ const OVERVIEW_ROWS = 20, OVERVIEW_TIMES = 4;
 /** Every group side by side: how long its cases take, and the times the groups differ most at. */
 function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverview; label: string }): ReportBlock[] {
   const { duration } = f, time = (seconds: number) => Number.isNaN(seconds) ? "–" : hardlyAny(seconds, value.all.mean) ? "0" : duration(seconds);
-  const rows = value.rows.slice(0, OVERVIEW_ROWS), times = value.times.slice(0, OVERVIEW_TIMES), left = value.rows.length + value.more - rows.length;
+  const last = value.smaller ? value.rows.slice(-1) : [], rows = [...value.rows.slice(0, value.smaller ? Math.min(OVERVIEW_ROWS, value.rows.length - 1) : OVERVIEW_ROWS), ...last], times = value.times.slice(0, OVERVIEW_TIMES), left = value.rows.length + value.more - rows.length;
   const worth = (own: AmountFigures | undefined) => value.amount ? [own?.cases ? amountText(own.total) : "–"] : [];
   const drawn = label === "When they started" ? periodsPicture(value, duration) : null, { board } = value, ended = board ? endsPicture(board) : null, unfinished = value.rows.some((row) => row.unfinished && !row.early), early = value.rows.some((row) => row.early && !row.halfway), halfway = value.rows.some((row) => row.halfway);
   return [
@@ -1956,6 +1956,8 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     ...(halfway ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods marked “under way before” had begun before the log does: it lacks their first steps, so they read shorter than they were; nothing is said of these periods above."] }] : []),
     ...(value.far?.ended ? [{ kind: "text" as const, small: true, text: ["How long they take is of the cases that get to the end: one that leaves off early was not quick."] }] : []),
     ...(value.beside ? [{ kind: "text" as const, small: true, text: [value.beside] }] : []),
+    // Round SN: which of many groups these are is said where they are read, not after the last table.
+    ...(value.smaller && left > 0 ? [{ kind: "text" as const, small: true, text: [`${count(rows.length - 1)} of the ${count(value.rows.length - 1)} with the most cases; the other ${count(value.smaller)} are together in the last row before all cases.`] }] : []),
     { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, ...(value.beside ? [{ header: HELD_BESIDE, right: true }] : []), { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
       rows: [...rows.map((row) => [row.name.short, ...heldCells(row).map(count), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
         ["All cases", ...heldCells(value.all).map(count), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
@@ -1995,7 +1997,7 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
       { kind: "table" as const, columns: [{ header: label }, ...times.map((item) => ({ header: upper(timeWords(item, value.names)), right: true }))],
         rows: rows.map((row) => [row.name.short, ...times.map((_, index) => time(row.perCase[index]))]) },
     ] : []),
-    ...(left > 0 ? [{ kind: "text" as const, small: true, text: [`${count(left)} more groups are left out.`] }] : []),
+    ...(left > 0 && !value.smaller ? [{ kind: "text" as const, small: true, text: [`${count(left)} more groups are left out.`] }] : []),
   ];
 }
 

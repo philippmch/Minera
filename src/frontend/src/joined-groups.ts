@@ -2,6 +2,8 @@
 // declined or cancelled against those approved. Only one value could be held against one other, or against all the rest.
 import type { CaseGroup, Grouping } from "./case-groups";
 import type { GroupName } from "./compare";
+import { filterKey } from "./keep-groups";
+import { nameOfValues } from "./named-groups";
 
 /** Between the ids of groups put together: no column holds it. */
 const BETWEEN = "\u0001";
@@ -25,7 +27,10 @@ export function wordsTogether(every: readonly string[], left = 0, to = false): s
   return [...first.slice(0, begin), to ? `${own[0]} to ${own.at(-1)}` : listed(own, left, "or"), ...first.slice(first.length - end)].join(" ");
 }
 
-function nameTogether(parts: readonly CaseGroup[], inOrder: readonly CaseGroup[]): GroupName {
+function nameTogether(grouping: Grouping, parts: readonly CaseGroup[], inOrder: readonly CaseGroup[]): GroupName {
+  // Round SN: by the name they were given.
+  const key = filterKey(grouping.id), values = key === null ? null : valuesOf(parts), given = values && nameOfValues(key, values);
+  if (given) return { short: given.name, words: grouping.column ? `cases with ${given.column} “${given.name}”` : `cases “${given.name}” worked on` };
   const at = inOrder.indexOf(parts[0]);
   // Months that follow each other are a span of time.
   if (parts.length >= NAMED && parts[0].from !== undefined && parts.every((part, place) => inOrder[at + place] === part))
@@ -38,20 +43,22 @@ function nameTogether(parts: readonly CaseGroup[], inOrder: readonly CaseGroup[]
 export function groupsTogether(grouping: Grouping, parts: readonly CaseGroup[], inOrder: readonly CaseGroup[], size: number): CaseGroup {
   const placeOf = new Map(inOrder.map((group, place) => [group, place])), own = [...new Set(parts)].sort((a, b) => (placeOf.get(a) ?? Infinity) - (placeOf.get(b) ?? Infinity) || 0);
   if (own.length === 1) return own[0];
-  const among = new Set(own), unlisted = own.filter((part) => !grouping.groups.includes(part)), { placesOf } = grouping;
+  const among = new Set(own), smaller = own.find((part) => part.smaller), unlisted = own.filter((part) => part !== smaller && !grouping.groups.includes(part)), { placesOf } = grouping;
   const those = unlisted.length ? grouping.rest!.holding(new Set(unlisted.map(({ id }) => id))) : new Uint8Array(size);
   let cases = 0;
   for (let index = 0; index < size; index++) {
+    if (smaller?.holds(index)) those[index] = 1;
     if (!those[index]) if (placesOf) placesOf(index, (place) => { if (among.has(grouping.groups[place])) those[index] = 1; }); else if (own.some((part) => part.holds(index))) those[index] = 1;
     cases += those[index];
   }
   const givens = [...new Set(own.flatMap(({ given, alike }) => [...given === undefined ? [] : [given], ...alike ?? []]))];
-  return { id: togetherId(own.map(({ id }) => id)), name: nameTogether(own, inOrder), cases, holds: (index) => those[index] === 1, parts: own, ...(givens.length ? { givens } : {}),
+  return { id: togetherId(own.map(({ id }) => id)), name: nameTogether(grouping, own, inOrder), cases, holds: (index) => those[index] === 1, parts: own, ...(givens.length ? { givens } : {}),
     ...(own.every(({ inEvent }) => inEvent) ? { inEvent: (index: number, event: number) => own.some((part) => part.inEvent!(index, event)) } : {}) };
 }
 
 /** What a filter on the column keeps the group's cases by: its values, or null where it is told apart by anything else (a range, a month, cases without one). */
-export function valuesTogether(group: CaseGroup): string[] | null {
-  const own = (group.parts ?? [group]).map(({ values }) => values);
+export const valuesTogether = (group: CaseGroup): string[] | null => valuesOf(group.parts ?? [group]);
+function valuesOf(parts: readonly CaseGroup[]): string[] | null {
+  const own = parts.flatMap((part) => part.parts ?? [part]).map(({ values }) => values);
   return own.every((values) => values !== undefined) ? [...new Set(own.flatMap((values) => values!))] : null;
 }

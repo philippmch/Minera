@@ -27,10 +27,13 @@ import type { MineraExport } from "../types";
 import { useWorkingHours } from "../working-hours";
 import { groupsTogether, idsTogether, togetherId, valuesTogether } from "../joined-groups";
 import { filterKey } from "../keep-groups";
+import { groupsColumn, IN_NONE, nameOfValues, openGroups } from "../named-groups";
+import { smallerGroup } from "../smaller-groups";
 import { GroupOverviewPanel } from "./GroupOverviewPanel";
 import { GroupPicker } from "./GroupPicker";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { NameGroup } from "./NameGroup";
 import { LOG_FILE_ACCEPT } from "./ui";
 import { useComparison, type SinceState } from "./useComparison";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
@@ -42,6 +45,10 @@ import { withUnits } from "../unit-words";
 import { kindsToKeep } from "../value-by-log";
 
 const count = (value: number) => value.toLocaleString("en-US");
+/** Words a button goes without on a phone; read out all the same. */
+const Wide = ({ children }: { children: ReactNode }) => <span className="wide-words">{children}</span>;
+/** Values that can be given a name together. */
+const NAMED_AT_MOST = 2000;
 const counted = (value: number) => `${count(value)} case${value === 1 ? "" : "s"}`;
 /** Steps only the other log has that can be matched. */
 const SAME_STEPS = 12;
@@ -72,7 +79,7 @@ function FindGroup({ label, groups, onPick }: { label: string; groups: () => rea
 }
 
 /** Round LM-C66: two groups of cases side by side: how long they take, where the difference comes from, what each does. */
-export function CompareView({ data, filtered, part = filtered, filterWords, wholeId, busy = false, onFilterCases, onFilterValues, onShowReport, onOpenOther, onTogether, onHold }: {
+export function CompareView({ data, filtered, part = filtered, filterWords, wholeId, busy = false, onFilterCases, onFilterValues, onNameGroup, onShowReport, onOpenOther, onTogether, onHold }: {
   data: MineraExport;
   /** The cases shown are a filtered part of the log. */
   filtered: boolean;
@@ -85,6 +92,8 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   /** Round SM: keeps or leaves out the cases with these values of a column; false where its filters cannot say so, and the cases go by id. */
   onFilterValues?: (key: string, values: readonly string[], keep: boolean) => boolean;
+  /** Round SN: calls the cases with these values of a column by a name of the reader's own, on every view. */
+  onNameGroup?: (key: string, values: readonly string[], name: string) => void;
   onShowReport?: () => void;
   /** Round LM-C67: opens another log in place of this one and comes back here with the two compared. */
   onOpenOther?: (file: File) => void;
@@ -144,7 +153,12 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   const joinable = picked && !byLog && grouping && manyGroups(grouping) ? grouping : null, ofSide = (group: CaseGroup | null | undefined) => group ? (group.parts ?? [group]).map(({ id }) => id) : [];
   const gatherer = (side: "a" | "b", group: CaseGroup | null | undefined) => joinable && <button type="button" className="link-button compare-gather-open" aria-expanded={gathering === side} onClick={() => setGathering(gathering === side ? null : side)}>{group?.parts ? `Change which ${count(group.parts.length)}…` : "Put several together…"}</button>;
   const gathered = gathering && joinable ? gathering === "a" ? picked!.every ? null : picked!.a : picked!.b : null, notThere = new Set(gathering === "a" ? ofSide(picked?.b) : gathering === "b" ? ofSide(picked?.a) : []);
-  const tickedParts = joinable && picked!.every && ticks.by === joinable.id ? everyOne().filter(({ id }) => ticks.ids.has(id)) : [], tickedGroup = tickedParts.length ? groupsTogether(joinable!, tickedParts, everyGroup(joinable!), traces.length) : null;
+  // Round SN: the groups beyond those side by side, as one; and those with a name of the reader's own.
+  const smaller = joinable && smallerGroup(joinable, traces.length), key = grouping ? filterKey(grouping.id) : null, groupNamesHere = openGroups(key);
+  const naming = (group: CaseGroup | null | undefined) => { const values = group && key !== null && onNameGroup ? valuesTogether(group) : null; if (!values || values.length > NAMED_AT_MOST) return null;
+    const had = nameOfValues(key, values);
+    return <NameGroup key={group!.id} them={`${count(values.length)} ${grouping!.column ? `of ${grouping!.label}` : values.length === 1 ? "person" : "people"}`} column={had?.column ?? groupNamesHere[0]?.column ?? groupsColumn(key!)} name={had?.name} busy={busy} onName={(name) => { setGathering(null); onNameGroup!(key!, values, name); }} />; };
+  const tickedParts = joinable && picked!.every && ticks.by === joinable.id ? [...everyOne(), ...smaller ? [smaller] : []].filter(({ id }) => ticks.ids.has(id)) : [], tickedGroup = tickedParts.length ? groupsTogether(joinable!, tickedParts, everyGroup(joinable!), traces.length) : null;
   const tick = (id: string) => { const ids = new Set(tickedParts.map(({ id: own }) => own)); if (!ids.delete(id)) ids.add(id); setTicks({ by: joinable!.id, ids }); };
   /** Round SM: by the values of the column where the group is some of them, which the panel shows and the next log knows; else by id. */
   const keepGroup = (group: CaseGroup, keep: boolean, ids: () => string[]) => {
@@ -152,7 +166,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
     setCompareChoice({ ...before, by: "filter", before });
     if (!(values && onFilterValues?.(key, values, keep))) onFilterCases!(ids(), keep, text);
   };
-  const inList = grouping?.rest ? everyOne().slice(0, IN_A_LIST) : grouping?.groups ?? [], listing = (group: CaseGroup | null | undefined) => !group || inList.includes(group) ? inList : [group, ...inList];
+  const inList = grouping?.rest ? everyOne().slice(0, IN_A_LIST) : grouping?.groups ?? [], listing = (group: CaseGroup | null | undefined) => [...!group || group === smaller || inList.includes(group) ? [] : [group], ...inList, ...smaller ? [smaller] : []];
   const optionOf = (item: Grouping) => <option key={item.id} value={item.id}>{item.label}</option>;
   return (
     <>
@@ -181,8 +195,9 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
               <input type={picked?.a.from?.includes("T") ? "datetime-local" : "date"} value={picked?.a.from ?? ""} onChange={(event) => { if (event.target.value) choose({ ...now, since: event.target.value }); }} /></label>}
           </>}
         </div>
-        {gathering && joinable && <GroupPicker key={`${gathering}:${joinable.id}`} label={joinable.label} side={gathering === "b" ? "With" : "Compare"} groups={everyOne().filter(({ id }) => !notThere.has(id))} chosen={ofSide(gathered)} onDone={() => setGathering(null)}
+        {gathering && joinable && <GroupPicker key={`${gathering}:${joinable.id}`} label={joinable.label} side={gathering === "b" ? "With" : "Compare"} groups={everyOne().filter(({ id }) => !notThere.has(id))} chosen={ofSide(gathered)} onDone={() => setGathering(null)} named={groupNamesHere} naming={gathered && naming(gathered)}
           onChange={(ids) => { if (gathering === "b") choose({ ...now, b: ids.length ? togetherId(ids) : OTHERS }); else if (ids.length) pickA(togetherId(ids)); }} />}
+        {groupNamesHere.length > 0 && <p className="filters-hint compare-named">Your groups of {grouping!.column ? `“${grouping!.label}”` : "people"}: {groupNamesHere.map(({ name, values }) => `${name} (${count(values.length)})`).join(", ")}; all else is “{IN_NONE}”. {groupings?.some(({ id }) => id === `case:${groupNamesHere[0].column}`) && <button type="button" className="link-button" onClick={() => setCompareChoice({ by: `case:${groupNamesHere[0].column}`, a: groupNamesHere.length > 1 ? EVERY : groupNamesHere[0].name, b: OTHERS, since: choice.since })}>{groupNamesHere.length > 1 ? "See them side by side" : "Compare it with all others"}</button>}</p>}
         {backTo && manyGroups(backTo) && <button type="button" className="link-button compare-back" onClick={() => setCompareChoice({ ...now, by: backTo.id, a: EVERY, b: OTHERS })}>Back to all of “{backTo.label}” side by side</button>}
         {part && !canFilter && <p className="filters-hint">The filters leave out no whole case, or the log was opened with them already set. To compare the cases shown with those left out, clear the filters and set them again.</p>}
         {part && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
@@ -214,11 +229,12 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
       {state.since && <SincePanel since={state.since} busy={busy} onFilterCases={onFilterCases} />}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} byEnd={picked?.grouping.id === "end"} changes={state.stepChanges}
           duration={duration} working={state.schedule !== null} actions={keepKinds} onPick={(id) => pickFrom({ a: id })} onPickOf={(by, id) => pickFrom({ by, a: id })} onPart={(day) => pickFrom({ by: "start", a: "since", b: "before", since: day })}
-          ticked={joinable ? { ids: ticks.by === joinable.id ? ticks.ids : NO_IDS, onTick: tick, bar: tickedGroup && <p className="compare-ticked" role="status"><span>{tickedParts.length === 1 ? `“${tickedGroup.name.short}”` : `${count(tickedParts.length)} together`}: {counted(tickedGroup.cases ?? 0)}</span>
-            <button type="button" className="btn-ghost" disabled={tickedGroup.cases === traces.length} onClick={() => { setTicks(NO_TICKS); pickFrom({ a: tickedGroup.id }); }}>Compare with the other cases</button>
-            {onFilterCases && <><button type="button" className="btn-ghost" disabled={busy || tickedGroup.cases === traces.length} title={`Filter the log to ${tickedGroup.name.words}, on every view`} onClick={() => keepGroup(tickedGroup, true, () => tickedIds(tickedGroup))}>Keep only {tickedParts.length === 1 ? "it" : "these"}</button>
-              <button type="button" className="btn-ghost" disabled={busy || tickedGroup.cases === traces.length} title={`Filter the log to all but ${tickedGroup.name.words}, on every view`} onClick={() => keepGroup(tickedGroup, false, () => tickedIds(tickedGroup))}>Leave {tickedParts.length === 1 ? "it" : "them"} out</button></>}
-            <button type="button" className="link-button" onClick={() => setTicks(NO_TICKS)}>Clear</button></p> } : undefined} />
+          ticked={joinable ? { ids: ticks.by === joinable.id ? ticks.ids : NO_IDS, onTick: tick, bar: tickedGroup && <div className="compare-ticked"><span role="status">{tickedParts.length === 1 ? `“${tickedGroup.name.short}”` : `${count(tickedParts.length)} together`}: {counted(tickedGroup.cases ?? 0)}</span>
+            <button type="button" className="btn-ghost" disabled={tickedGroup.cases === traces.length} onClick={() => { setTicks(NO_TICKS); pickFrom({ a: tickedGroup.id }); }}>Compare<Wide> with the other cases</Wide></button>
+            {onFilterCases && <><button type="button" className="btn-ghost" disabled={busy || tickedGroup.cases === traces.length} title={`Filter the log to ${tickedGroup.name.words}, on every view`} onClick={() => keepGroup(tickedGroup, true, () => tickedIds(tickedGroup))}>Keep<Wide> only {tickedParts.length === 1 ? "it" : "these"}</Wide></button>
+              <button type="button" className="btn-ghost" disabled={busy || tickedGroup.cases === traces.length} title={`Filter the log to all but ${tickedGroup.name.words}, on every view`} onClick={() => keepGroup(tickedGroup, false, () => tickedIds(tickedGroup))}>Leave<Wide> {tickedParts.length === 1 ? "it" : "them"}</Wide> out</button></>}
+            {naming(tickedGroup)}
+            <button type="button" className="link-button" onClick={() => setTicks(NO_TICKS)}>Clear</button></div> } : undefined} />
         : result ? <Findings keptBy={byFilter ? filterWords : undefined} compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} begunBefore={result.begunBefore} duration={duration} working={state.schedule !== null} actions={keepKinds} busy={busy} onKeep={keepThose} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}

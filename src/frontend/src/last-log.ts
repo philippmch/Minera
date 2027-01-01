@@ -202,7 +202,7 @@ export async function saveLastLogState(store: LastLogStore, state: LastLogState)
 }
 
 /** Events of a log whose cases are kept (some 20 bytes each). */
-const MOST_KEPT_EVENTS = 1_500_000;
+const MOST_KEPT_EVENTS = 4_000_000;
 
 /** Round LM-C76: keeps the cases of the log `id` names, so that the next export can be compared with it in a later session. */
 export async function saveLogCases(store: LastLogStore, id: string, log: KeptLog): Promise<void> {
@@ -215,6 +215,13 @@ export async function saveLogCases(store: LastLogStore, id: string, log: KeptLog
   }
 }
 
+/** What is held in the store as a log's cases, if that is what it is. */
+const casesIn = (log: KeptLog | undefined): KeptLog | null => log && typeof log.name === "string" && log.table?.offsets instanceof Int32Array && log.table.steps instanceof Int32Array ? log : null;
+/** Round SN: the cases kept of the log `id` names itself: after a reload with a filter set, those the filter leaves out. */
+export async function readOwnCases(store: LastLogStore, id: string): Promise<KeptLog | null> {
+  try { return casesIn(await store.get(`cases:${id}`) as KeptLog | undefined); } catch { return null; }
+}
+
 /** The cases kept of the logs `wanted` names (by file name) other than `id`, the latest first. */
 export async function readLogCases(store: LastLogStore, id: string, wanted: (name: string) => boolean): Promise<KeptLog[]> {
   const found: KeptLog[] = [];
@@ -223,8 +230,8 @@ export async function readLogCases(store: LastLogStore, id: string, wanted: (nam
     const logs = [...last && isFile(last.file) ? [{ id: last.id, name: last.file.name }] : [], ...await readEarlierLogs(store)];
     for (const item of logs) {
       if (item.id === id || !wanted(item.name)) continue;
-      const log = await store.get(`cases:${item.id}`) as KeptLog | undefined;
-      if (log && typeof log.name === "string" && log.table?.offsets instanceof Int32Array && log.table.steps instanceof Int32Array) found.push(log);
+      const log = casesIn(await store.get(`cases:${item.id}`) as KeptLog | undefined);
+      if (log) found.push(log);
     }
   } catch {
     // nothing to compare with

@@ -20,7 +20,8 @@ import { plainName } from "../system-work";
 import { phasesBesideSlices } from "../phase-beside";
 import { usePhases } from "../phases";
 import { endBoardSlices, withBoard } from "../how-they-end";
-import { groupOverviewSlices, OVERVIEW_GROUPS, type GroupOverview } from "../group-overview";
+import { groupOverviewSlices, type GroupOverview } from "../group-overview";
+import { OVERVIEW_GROUPS, smallerGroup } from "../smaller-groups";
 import { clockDay, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
 import { comparedRuleSlices } from "../model-rules";
@@ -188,13 +189,13 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   const overview = useSliced(function* () {
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };
     if (!picked?.every || !flat || !results || !ruleResults || !later) return null;
-    const { grouping } = picked, amount = chosenAmount(flat.amounts, amountPicks);
+    const { grouping } = picked, smaller = smallerGroup(grouping, flat.ids.length), amount = chosenAmount(flat.amounts, amountPicks);
     return yield* overviewsOf(flat, [grouping, groupings, clock, measure, schedule, running, later, ...amountKey(amount), results.length, ...results, ...ruleResults], function* () {
-    const value = yield* groupOverviewSlices(flat, everyGroup(grouping), measure, grouping.id === "start", { ...(traces ? { traces } : {}), running, later, targets: results, rules: ruleResults, amount, byEnd: grouping.id === "end", doings: true });
+    const value = yield* groupOverviewSlices(flat, smaller ? [...everyGroup(grouping), smaller] : everyGroup(grouping), measure, grouping.id === "start", { ...(traces ? { traces } : {}), running, later, targets: results, rules: ruleResults, amount, byEnd: grouping.id === "end", doings: true });
     // Round LM-C123: of ends it is asked how many there are, since when, and of which cases, not where the time of those goes that never came to a step.
     const board = value && running && grouping.id === "end" ? yield* endBoardSlices(flat, running, grouping, groupings!, clock, measure, later, schedule?.dayHours ?? null, breakdowns && traces?.length === flat.ids.length ? yield* ownersSlices(traces, breakdowns) : null) : null;
     // Round SL: of 400 vendors 360 are left out, not the 60 among the hundred listed.
-    const counted = value && grouping.rest ? { ...value, more: value.more + grouping.rest.size } : value;
+    const counted = value && grouping.rest && !smaller ? { ...value, more: value.more + grouping.rest.size } : value;
     return { value: counted && { value: board ? withBoard(counted, board) : counted, label: grouping.label } };
     });
   }, [byLog, together, picked, groupings, clock, flat, measure, running, later, results, ruleResults, amountPicks], small);

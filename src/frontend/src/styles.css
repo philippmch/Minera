@@ -3457,15 +3457,25 @@ a.btn-ghost { text-decoration: none; }
 .compare-ticked { position: sticky; top: 38px; z-index: 20; padding: 8px 12px; background: var(--paper); border: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 4px 0 8px; font-size: 13.5px; }
 .compare-ticked .btn-ghost { font-size: 12px; padding: 6px 12px; }
 .compare-back { justify-self: start; }
+.compare-controls > .filters-hint { margin: 0; }
+.compare-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.compare-name input { width: 200px; max-width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 13px; }
+.compare-gather .query-actions, .compare-own-groups { align-items: center; margin: 0; }
+.compare-own-groups .filters-label { margin: 0 4px 0 0; }
+.compare-rest td { font-style: italic; border-top: 1px solid var(--line); }
 /* As high as the bar that takes its place: the rows stay where they are when the first is ticked. */
 .compare-ticked, .compare-tick-hint { box-sizing: border-box; min-height: 48px; }
 .compare-tick-hint { display: flex; align-items: center; margin: 4px 0 8px; }
 .compare-tick { width: auto; margin: 0 8px 0 0; vertical-align: -2px; }
 @media (max-width: 900px) {
   .compare-controls { scroll-margin-top: 90px; }
-  .compare-ticked { top: 90px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
-  .compare-ticked > * { flex: none; }
+  .compare-ticked { top: 90px; gap: 6px; }
+  .compare-ticked > :first-child { order: -2; flex: 1 0 calc(100% - 64px); }
+  .compare-ticked > .link-button { order: -1; }
+  .compare-ticked .btn-ghost { padding: 8px 10px; }
   .compare-tick { width: 20px; height: 20px; vertical-align: -5px; }
+  /* Round SN: on a phone the buttons of the bar stand in one row, named by their first word. */
+  .compare-ticked .wide-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .compare-tick-hint { font-size: 13px; line-height: 1.45; }
 }
 .compare-pick .filters-field { flex: 1 1 220px; min-width: 0; max-width: 420px; }

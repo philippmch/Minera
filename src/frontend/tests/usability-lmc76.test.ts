@@ -6,7 +6,7 @@ import { rememberJoinedFile, joinedFileChoice } from "../src/csv-activity-join";
 import { chosenColumns, columnsChosenBefore, forgetChosenColumns, forgetLogSetup, keepLogSetup, logSetups, logsLike, pickBefore, resetLogSetups, setupLike, setupPhrases } from "../src/log-setups";
 import { clockFromSamples, UTC_CLOCK } from "../src/log-clock";
 import { forgetKeptLogs, keepEarlierLog, keepLog, otherLogs, type FlatCases, type KeptLog } from "../src/flat-cases";
-import { forgetEarlierLog, forgetLastLog, readLogCases, saveLastLog, saveLogCases, type LastLogStore } from "../src/last-log";
+import { forgetEarlierLog, forgetLastLog, readLogCases, readOwnCases, saveLastLog, saveLogCases, type LastLogStore } from "../src/last-log";
 import { readAnalysisSetup } from "../src/analysis-file";
 import type { MineOptions } from "../src/api";
 
@@ -136,10 +136,18 @@ describe("an export can be compared with the one before it in a later session (r
     await forgetLastLog(store);
     expect(store.map.has(`cases:${dec}`)).toBe(false);
   });
+  it("gives a log its own cases back, where there are any (round SN)", async () => {
+    const store = memory(), nov = await open(store, "nov.csv", 1), dec = (await saveLastLog(store, { file: new File(["d"], "dec.csv") }, 2))!;
+    expect((await readOwnCases(store, nov))?.name).toBe("nov.csv");
+    expect(await readOwnCases(store, dec)).toBeNull();
+    store.map.set(`cases:${dec}`, { name: "dec.csv", table: { steps: new Int32Array(1) } });
+    expect(await readOwnCases(store, dec)).toBeNull();
+    expect(await readOwnCases({ ...store, get: async () => { throw new Error("gone"); } }, nov)).toBeNull();
+  });
   it("keeps neither filtered cases, nor those of a very large log or of one no longer kept", async () => {
     const store = memory(), id = (await saveLastLog(store, { file: new File(["a"], "a.csv") }, 1))!;
     await saveLogCases(store, id, { ...cases("a.csv"), filtered: true });
-    await saveLogCases(store, id, cases("a.csv", 1_500_001));
+    await saveLogCases(store, id, cases("a.csv", 4_000_001));
     await saveLogCases(store, "gone", cases("a.csv"));
     expect([...store.map.keys()].some((key) => key.startsWith("cases:"))).toBe(false);
   });

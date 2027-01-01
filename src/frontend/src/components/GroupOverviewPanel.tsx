@@ -52,7 +52,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
   onPart: (day: string) => void;
 }) {
   const [all, setAll] = useState(false);
-  const { rows, times, names, board } = overview, shown = all ? rows : rows.slice(0, ROWS), told = times.slice(0, TIMES);
+  const { rows, times, names, board } = overview, last = overview.smaller ? 1 : 0, listedRows = rows.length - last, shown = all ? rows : [...rows.slice(0, Math.min(ROWS, listedRows)), ...(last ? rows.slice(-1) : [])], told = times.slice(0, TIMES);
   const sentences = useMemo(() => [...overviewSentences(overview, duration), ...(changes ?? []).map((item) => shareChangeSentence(item, names))], [overview, duration, changes, names]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : hardlyAny(seconds, overview.all.mean) ? "0" : duration(seconds);
   const longest = Math.max(0, ...rows.map((row) => row.mean || 0)) || 1;
@@ -61,13 +61,14 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
   const worth = ({ amount: own }: Pick<OverviewRow, "amount">) => overview.amount && <td className="num" title={own?.cases ? `${amountShare(own.total, overview.all.amount!.total) === null ? "" : `${shareCell(own.total, overview.all.amount!.total)} of all; `}typically ${amountText(own.median)} a case` : undefined}>{own?.cases ? amountText(own.total) : "–"}</td>;
   const halfway = rows.filter((row) => row.halfway).length, early = rows.filter((row) => row.early).length - halfway, unfinished = rows.filter((row) => row.unfinished).length - early - halfway, recent = rows.some((row) => row.recent);
   const words = told.map((item) => { const text = timeWords(item, names); return text.charAt(0).toUpperCase() + text.slice(1); }), others = times.length > TIMES;
-  const more = rows.length > ROWS && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${ROWS}` : `Show all ${count(rows.length)}`}</button>;
+  const more = listedRows > ROWS && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${ROWS}` : `Show all ${count(listedRows)}`}</button>;
   return (
     <>
       <section className="panel compare-short reveal" aria-label="Side by side">
-        <div className="panel-head"><h2>Side by side</h2><span className="panel-meta">{count(rows.length)} groups by {byStart ? "when they started" : byEnd ? "how they end" : label}</span></div>
+        <div className="panel-head"><h2>Side by side</h2><span className="panel-meta">{count(listedRows + (overview.smaller ?? 0))} groups by {byStart ? "when they started" : byEnd ? "how they end" : label}</span></div>
         <ul className="compare-sentences">{sentences.map((text, index) => <li key={index}><Runs text={text} /></li>)}</ul>
         {actions}
+        {overview.smaller && <p className="filters-hint">The {count(listedRows)} with the most cases, and the other {count(overview.smaller)} together in the last row.</p>}
         {overview.more > 0 && <p className="filters-hint">The {count(rows.length)} with the most cases; {count(overview.more)} more are left out.</p>}
         {overview.far?.ended && <p className="filters-hint">How long they take is of the cases that get to the end: one that leaves off early was not quick.</p>}
         {overview.beside && <p className="filters-hint">{overview.beside}</p>}
@@ -82,7 +83,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         {ticked && (ticked.bar || <p className="filters-hint compare-tick-hint">Click one to compare it with the other cases, or tick several to take them together.</p>)}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th>{overview.beside && <th className="num compare-time">{HELD_BESIDE}</th>}<th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>{board ? "Share of the cases that are over" : "What an average case's time is made up of"}</th></tr></thead>
-          <tbody>{shown.map((row) => <tr key={row.id}>
+          <tbody>{shown.map((row) => <tr key={row.id} className={overview.smaller && row === rows.at(-1) ? "compare-rest" : undefined}>
             <td className="compare-label">{ticked && <input type="checkbox" className="compare-tick" checked={ticked.ids.has(row.id)} aria-label={`Take “${row.name.short}” together with others`} onChange={() => ticked.onTick(row.id)} />}<button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent to tell" : `${shareCell(row.running, row.cases)} still running`}</small>}</td>
             {heldCells(row).map((cases, place) => <td key={place} className="num">{count(cases)}</td>)}<td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}
             {board ? <EndShare board={board} id={row.id} /> : <td className="compare-made"><div className={row.unfinished ? "period-unfinished" : undefined} style={{ width: `${100 * (row.mean || 0) / longest}%` }}>

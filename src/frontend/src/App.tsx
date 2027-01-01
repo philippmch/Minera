@@ -135,7 +135,7 @@ import { openAtPart } from "./components/PageSections";
 import type { OcelOpenThen } from "./ocel-in-short-help";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
 import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash, unknownRoute } from "./routing";
-import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, readLogCases, saveLastLog, saveLogCases, saveLastLogState, savedAgo, tabLogId, UNKEPT_LOG, type LastLog, type LastLogFile } from "./last-log";
+import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, readLogCases, readOwnCases, saveLastLog, saveLogCases, saveLastLogState, savedAgo, tabLogId, UNKEPT_LOG, type LastLog, type LastLogFile } from "./last-log";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
@@ -168,8 +168,10 @@ import { processPick } from "./program-logs";
 import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
+import type { ReportSectionId } from "./report";
 import { CompareView } from "./components/CompareView";
 import { TablesView } from "./components/TablesView";
+import { filtersWithGroup, showNamedGroups } from "./named-groups";
 import { showTimeColumns, timeColumnsOf } from "./time-columns";
 import { withColumnChanged, type AddedColumn } from "./added-columns";
 import { asCaseAttributes, asEventAttributes, useAddedColumnStats } from "./added-column-stats";
@@ -196,7 +198,7 @@ import { withValues } from "./keep-groups";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
 import { followAmountPicks } from "./case-amounts";
 import { CELL, pickCell, type PickedCell } from "./compared-cell";
-import { keepEarlierLog, otherLogs, wholeFlatCases } from "./flat-cases";
+import { keepEarlierLog, keepLog, otherLogs, wholeFlatCases } from "./flat-cases";
 import { exportsBeside, exportsTogether, fileBefore, keptExports, laterExport } from "./exports-together";
 import { holdNewer } from "./components/NewerEvents";
 import { forgetHeld, heldBeside, setHeld } from "./held-beside";
@@ -1751,6 +1753,8 @@ export default function App() {
   const applySearchFilters = (filters: FilterOptions & MinerOptions) => { seedForm(filters); applyFilters(filters); };
   // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
   const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+  // Round SN: groups put together in Compare get a name, as the value of a column of one's own.
+  const nameGroup = (key: string, values: readonly string[], name: string) => putFilters(filtersWithGroup(appliedFilters ?? {}, key, values, name, ownColumnNames).filters);
   // Round SM: the cases with any of a column's values, from Compare.
   const filterValues = (key: string, values: readonly string[], keep: boolean) => { const filters = withValues(appliedFilters, key, values, keep); if (filters) putFilters(filters); return filters !== null; };
   // Round LM-C237: the phases of the open log; the filters and own columns that ask about one follow it when it is changed.
@@ -1974,7 +1978,10 @@ export default function App() {
     if (sourceAvailable) void applyShortcut(shortcut);
   }, [shortcut, mining, data, sourceAvailable]);
   useEffect(() => { if (error) setShortcut(null); }, [error]);
-  const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
+  // Round SN: from Compare and Tables to their own part of the report, not to its top.
+  const [reportAt, setReportAt] = useState<readonly ReportSectionId[] | null>(null), reportThere = useCallback(() => setReportAt(null), []);
+  const showReportAt = (sections: readonly ReportSectionId[]) => { selectView("report"); setReportAt(sections); };
+  const selectView = (view: Tab) => { setReportAt(null); setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
   // Round LM-C314: a line of an object-centric log led to one type's log: its view, or only the cases the line is about.
   useEffect(() => {
     const then = objectTypeParent?.then;
@@ -2064,23 +2071,38 @@ export default function App() {
     return null;
   }, [source, tab]);
   // Its cases are kept beside its file, and those of the earlier exports the browser still has come back to be compared.
+  /** Round SN: the log whose own cases were read from the store: they need not be written there again. */
+  const casesRead = useRef<string | null>(null);
   const [casesKept, setCasesKept] = useState(0), [earlierCases, setEarlierCases] = useState(0);
   useEffect(() => {
     const store = lastLogStore.current, own = lastLogSaved && otherLogs(undefined).find((log) => log.id === wholeId && !log.filtered);
-    if (!store || !own || !source || filtersActive) return undefined;
+    if (!store || !own || !source) return undefined;
     let live = true;
     const like = new Set(logsLike({columns: source.columns ?? setupColumns(own.name)?.columns ?? [], steps: source.activities}, own.name));
     // Round LM-C77: compared with another log before the page was reloaded, it may be with one of other columns.
     const any = compareChoice().by === LOGS;
-    void saveLogCases(store, lastLogSaved, own).then(() => like.size || any ? readLogCases(store, lastLogSaved, (name) => any || like.has(shownLogName(name))) : []).then((logs) => {
+    void (casesRead.current === lastLogSaved ? Promise.resolve() : saveLogCases(store, lastLogSaved, own)).then(() => like.size || any ? readLogCases(store, lastLogSaved, (name) => any || like.has(shownLogName(name))) : []).then((logs) => {
       if (live && logs.filter(keepEarlierLog).length) setEarlierCases((count) => count + 1);
     });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per log kept
   }, [lastLogSaved, casesKept]);
+  // Round SN: a log that comes back with its filters set was never held whole: Compare said to clear them and set them again, and
+  // "In short" could not say what sets these cases apart. The browser has its cases from before.
+  useEffect(() => {
+    const store = lastLogStore.current;
+    if (!store || !lastLogSaved || !wholeId || !filtersActive || wholeFlatCases(wholeId)) return undefined;
+    let live = true;
+    void readOwnCases(store, lastLogSaved).then((log) => { if (live && log?.id === wholeId && !log.filtered && !wholeFlatCases(wholeId)) { keepLog(log); casesRead.current = lastLogSaved; setCasesKept((count) => count + 1); } });
+    return () => { live = false; };
+  }, [lastLogSaved, filtersActive, source]); // eslint-disable-line react-hooks/exhaustive-deps -- `wholeId` goes with the source
   // Names the log as opened (the file and how it was read): what is kept of it for its filtered views goes by it.
   const wholeId = useMemo(() => source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined, [source]);
   useEffect(() => showWorkCalendar(wholeId), [wholeId]);
+  // Round SN: the log as opened, for as long as its cases are still being held: a filter set meanwhile does not stop that.
+  const asOpened = useRef<{ data: MineraExport; wholeId: string } | null>(null);
+  if (data && wholeId && !filtersActive && !mining) asOpened.current = { data, wholeId };
+  else if (asOpened.current && (asOpened.current.wholeId !== wholeId || filtersActive && wholeFlatCases(wholeId))) asOpened.current = null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the logs held beside each other change with casesKept and earlierCases
   const carriedLater = useMemo(() => carriedFilters ? laterExport(carriedFilters.from, wholeId) : null, [carriedFilters, wholeId, casesKept, earlierCases]);
   const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level: level === "event" && key === OWNER_KEY ? "resource" : level, key: key === OWNER_KEY ? "" : key, value, serial: ++caseSerial.current }); selectView("dotted"); };
@@ -2207,6 +2229,7 @@ export default function App() {
   // Closing the tab or reloading drops the open data, so the browser asks first while there is some.
   // Round LM-C118: before a view works anything out from its cases.
   showEndMarksOf(data ? shownLogName(data.dataset) : "");
+  useMemo(() => showNamedGroups(data ? appliedFilters?.addedColumns : undefined), [data, appliedFilters?.addedColumns]);
   useMemo(() => showTimeColumns(timeColumnsOf(data ? appliedFilters?.addedColumns : undefined)), [data, appliedFilters?.addedColumns]);
   // A log kept for the reload (last-log.ts) opens again, so it needs no warning.
   const reloadKeepsData = Boolean(data && lastLogSaved && lastLogSaved !== UNKEPT_LOG && !ocelResult);
@@ -2908,7 +2931,7 @@ export default function App() {
       )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
-      {source && wholeId && !filtersActive && !mining && <KeepWholeCases data={data} wholeId={wholeId} onKept={() => setCasesKept((count) => count + 1)} />}
+      {source && wholeId && asOpened.current && <KeepWholeCases data={asOpened.current.data} wholeId={wholeId} onKept={() => setCasesKept((count) => count + 1)} />}
       {source && (
         <Filters
           key={`${sourceLoadSerial}:${filterSeed.serial}`}
@@ -2992,7 +3015,7 @@ export default function App() {
       {shownTab === "report" && (
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
-          <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsLeftOut.overdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
+          <ReportView key={cacheGeneration.current} data={data} at={reportAt} onAt={reportThere} rowsOverdue={rowsLeftOut.overdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} onKeepCases={source ? filterCases : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
         </main>
@@ -3004,13 +3027,13 @@ export default function App() {
       )}
       {shownTab === "compare" && !crowded && (
         <main className="layout-log">
-          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} part={partShown} filterWords={filterWords} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onFilterValues={source ? filterValues : undefined} onShowReport={() => selectView("report")}
+          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} part={partShown} filterWords={filterWords} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onFilterValues={source ? filterValues : undefined} onNameGroup={source ? nameGroup : undefined} onShowReport={() => showReportAt(["comparison", "ends"])}
             onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} onTogether={source ? openTogether : undefined} onHold={source ? holdBeside : undefined} />
         </main>
       )}
       {shownTab === "tables" && (
         <main className="layout-log">
-          <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onCompareCases={compareCell} onShowReport={() => selectView("report")} />
+          <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onCompareCases={compareCell} onShowReport={() => showReportAt(["tables"])} />
         </main>
       )}
       {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} filters={filterWords} onPhases={changePhases} onCondition={source ? addCondition : undefined} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}

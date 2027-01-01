@@ -20,6 +20,8 @@ import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
 import { leastGap } from "./least-gap";
 import { numbersOf } from "./number-list";
+import { largestGroups } from "./smaller-groups";
+export { OVERVIEW_GROUPS } from "./smaller-groups";
 import { TO_COME } from "./log-parts";
 import { endBoardSentences, endBoardTables, type EndBoard } from "./how-they-end";
 import { hours, type SheetTable } from "./sheet-export";
@@ -120,6 +122,8 @@ export interface GroupOverview {
   doings?: GroupDoings;
   /** Groups left out for having fewer cases than those shown. */
   more: number;
+  /** Round SN: the last row is that many more groups together. */
+  smaller?: number;
   /** Some case is in several of the groups. */
   overlap: boolean;
   /** The ids of the groups that stand out, the one that matters most first: each beside the cases of none of those before it. */
@@ -151,8 +155,6 @@ export interface GroupOverview {
   board?: EndBoard;
 }
 
-/** Groups shown at most: those with the most cases. */
-export const OVERVIEW_GROUPS = 40;
 /** Groups told in a sentence at most. */
 const STAND_OUTS = 4;
 /** Round OQ: times and waits looked at, those the groups differ most at. */
@@ -180,8 +182,8 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   held: OverviewHeld = {}): Slices<GroupOverview | null> {
   const still = held.running ?? null, targets = held.targets ?? [], amount = held.amount ?? null, rules = (held.rules ?? []).filter(({ kept }) => kept.missed > 0);
   const size = table.ids.length, count = table.names.length;
-  const picked = groups.length <= OVERVIEW_GROUPS ? [...groups]
-    : [...groups].map((group, index) => ({ group, index })).sort((a, b) => (b.group.cases ?? 0) - (a.group.cases ?? 0) || a.index - b.index).slice(0, OVERVIEW_GROUPS).sort((a, b) => a.index - b.index).map(({ group }) => group);
+  // Round SN: those left over can be a row of their own (smaller-groups.ts).
+  const smaller = groups.find((group) => group.smaller), picked = [...largestGroups(groups.filter((group) => group !== smaller)), ...(smaller ? [smaller] : [])];
   const shown = picked.map((group) => ({ ...group, holds: askedOnce(group.holds, size) }));
   // The last place stands for every case, in a group or not.
   const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), coming = new Float64Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(({ ended }): TargetCount => ({ met: 0, missed: 0, ...(ended ? { ended } : {}) }))), ruled = Array.from({ length: every + 1 }, () => rules.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
@@ -380,11 +382,11 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   }
   const doings = held.doings && !held.byEnd ? yield* groupDoingsSlices(table, still, shown, unfinished, new Set(far?.steps), held.only) : null;
   const since = ended?.change && rows.findIndex(({ id }) => id === ended.rows[ended.change!.row].id);
-  if (!inOrder) rows.sort((a, b) => (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
+  if (!inOrder) rows.sort((a, b) => Number(a.id === smaller?.id) - Number(b.id === smaller?.id) || (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
   return {
     ...(ownSteps.length ? { ownSteps } : {}), ...(doings ? { doings } : {}),
     ...(far ? { far: { steps: far.steps, all: far.groups[every], ended } } : {}),
-    names: table.names, rows, all: { cases: held.only ? cases[every] : size, ...(ended ? { median: ended.all.median, mean: ended.all.mean, p90: ended.all.p90 } : { median, mean, p90 }), running: running[every], targets: kept[every], rules: ruled[every], ends: endCounts(every), ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ends, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), rules: rules.map((result) => result.rule), inOrder, change: ended ? ended.change && { ...ended.change, row: since! } : change, more: groups.length - shown.length, overlap, ...((ended ? ended.asManySteps : rows.some(({ id, gap }) => onlySteps.has(id) && gap > 0)) ? { asManySteps: true as const } : {}), standOut: ended ? ended.standOut : standOut, started: table.starts !== null,
+    names: table.names, rows, all: { cases: held.only ? cases[every] : size, ...(ended ? { median: ended.all.median, mean: ended.all.mean, p90: ended.all.p90 } : { median, mean, p90 }), running: running[every], targets: kept[every], rules: ruled[every], ends: endCounts(every), ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ends, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), rules: rules.map((result) => result.rule), inOrder, change: ended ? ended.change && { ...ended.change, row: since! } : change, more: smaller ? 0 : groups.length - shown.length, ...(smaller ? { smaller: smaller.smaller! } : {}), overlap, ...((ended ? ended.asManySteps : rows.some(({ id, gap }) => onlySteps.has(id) && gap > 0)) ? { asManySteps: true as const } : {}), standOut: ended ? ended.standOut : standOut, started: table.starts !== null,
     times: ended ? ended.times : added.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every], ...(entry.part ? { piece: true as const } : {}) })),
     waits: ended ? ended.waits : waits.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every] })),
   };

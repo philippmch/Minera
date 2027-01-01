@@ -1,21 +1,26 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { casesOfLogSlices, keepWholeCases, wholeFlatCases } from "../flat-cases";
 import { begunCaseSlices } from "../open-cases";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { shownLogName } from "../opened-log-file";
 import { inSlices, SlicesStopped } from "../slices";
-import type { MineraExport } from "../types";
+import type { MineraExport, Trace } from "../types";
 import { workCalendarSlices } from "../work-calendar";
 import { showWorkCalendar } from "../working-hours";
 
+const NONE: Trace[] = [];
 /**
  * Round LM-C66: keeps the cases of the log as opened (unfiltered) once a view has loaded them, so the cases a filter
  * leaves out can be compared with those it keeps, and the log with one opened after it (LM-C67). In slices, after the page shows.
  * Round LM-C128: and reads off them the hours the log is worked in and its days off, for the working hours of every view.
  */
 export function KeepWholeCases({ data, wholeId, onKept }: { data: MineraExport; wholeId: string; onKept?: () => void }) {
-  const load = useTraces(data, false), ready = load.status === "ready", traces = loadedTraces(load);
+  const load = useTraces(data, false), held = useRef<{ data: MineraExport; traces: Trace[] } | null>(null);
+  // Round SN: cases once loaded are read to the end, also when a filter set meanwhile has other cases loaded.
+  if (held.current?.data !== data) held.current = null;
+  if (load.status === "ready") held.current = { data, traces: loadedTraces(load) };
+  const ready = held.current !== null, traces = held.current?.traces ?? NONE;
   const names = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   useEffect(() => {
     if (!ready || wholeFlatCases(wholeId)) return;

@@ -18,6 +18,7 @@ import { cameLater, cameWithAStep } from "./given-late";
 import { clockDay, clockOffset, clockText, UTC_CLOCK, type LogClock } from "./log-clock";
 import { groupsTogether, idsTogether } from "./joined-groups";
 import { joinedGroup } from "./joined-parts";
+import { SMALLER, smallerGroup } from "./smaller-groups";
 import { cellAt, cellIn, doerIn, leanLog } from "./lean-cases";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { numberOfOne } from "./measures";
@@ -45,6 +46,8 @@ export interface CaseGroup {
   givens?: readonly number[];
   /** Round SM: the groups it is put together from (joined-groups.ts). */
   parts?: readonly CaseGroup[];
+  /** Round SN: all the groups beyond those shown side by side, and how many they are (smaller-groups.ts). */
+  smaller?: number;
   /** Round SM: the values of the column its cases have, as written, where a filter can go by them. */
   values?: readonly string[];
   /** Round LM-C209: of an end the steps that are done in either order there, `given` the last (same-ends.ts). */
@@ -780,7 +783,7 @@ function pickPair(groupings: readonly Grouping[], choice: CompareChoice, size: n
   if (!grouping) return null;
   const chosen = grouping.id === choice.by;
   const unlisted = (id: string | null) => id === null || id === EVERY || id === OTHERS ? undefined : grouping.rest?.groups().find((group) => group.id === id);
-  const one = (id: string | null) => grouping.groups.find((group) => group.id === id) ?? unlisted(id);
+  const one = (id: string | null) => grouping.groups.find((group) => group.id === id) ?? (id === SMALLER ? smallerGroup(grouping, size) ?? undefined : unlisted(id));
   // Round SM: of several put together those that are there: a filter may have left some of them out.
   const several = (id: string | null) => { const ids = id ? idsTogether(id) : [], parts = ids.length > 1 ? ids.flatMap((own) => one(own) ?? []) : []; return parts.length ? groupsTogether(grouping, parts, everyGroup(grouping), size) : undefined; };
   const a = (chosen && (one(choice.a) ?? rangesOf(grouping, choice.a) ?? several(choice.a))) || grouping.groups.find((group) => group.id === grouping.first) || grouping.groups[0];
