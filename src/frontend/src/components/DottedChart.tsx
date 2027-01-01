@@ -477,47 +477,49 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         </label>
       </div>
       {(near.far || !relative) && <FarDatesLine near={near} clock={clock} />}
-      <svg
-        ref={svgRef}
-        className={pickable ? "dotted-chart dotted-pickable" : openCase ? "dotted-chart dotted-openable" : "dotted-chart"}
-        viewBox={`0 0 ${WIDTH} ${height}`}
-        role="img"
-        aria-label={`Events plotted over ${relative ? "the time since each case started" : "time"}, one row per case, ${order === "duration" ? "the longest on top" : order === "end" ? "the first to end on top" : "the first to start on top"}`}
-        onPointerDown={press}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={() => { pressedAt.current = null; release(); }}
-        onPointerLeave={(event) => { if (event.pointerType !== "touch") setHoverRow(null); }}
-      >
-        {raster
-          ? <foreignObject x={0} y={0} width={WIDTH} height={height}><canvas ref={canvasRef} className="dotted-raster" /></foreignObject>
-          : drawOrder.map((i) => {
-              const event = chart.events[i];
-              return (
-                <circle
-                  key={i}
-                  cx={at(event).toFixed(1)}
-                  cy={y(event.row).toFixed(1)}
-                  r={DOT_RADIUS}
-                  fill={dotColor(palette, coloring.keys[i], focus)}
-                  fillOpacity={DOT_OPACITY}
-                />
-              );
-            })}
-        {markedRow !== null && markedRow >= 0 && (
-          <g className="dotted-marked">
-            <line x1={PAD} x2={WIDTH - PAD} y1={y(markedRow)} y2={y(markedRow)} />
-            {markedDots.map((event, i) => <circle key={i} cx={at(event).toFixed(1)} cy={y(markedRow).toFixed(1)} r={DOT_RADIUS * 2.4} />)}
-          </g>
-        )}
-        {hoverRow !== null && !pick && !dragging.current && (
-          <line className="dotted-hover" x1={PAD} x2={WIDTH - PAD} y1={y(hoverRow)} y2={y(hoverRow)} />
-        )}
-        {picked && (
-          <rect className="work-selection" x={PAD + Math.min(...picked) * (WIDTH - 2 * PAD)} y={0}
-            width={Math.max(1, Math.abs(picked[1] - picked[0]) * (WIDTH - 2 * PAD))} height={height} />
-        )}
-      </svg>
+      {/* Round LM-C352: the canvas lies under the drawing, not in it: Safari neither scales a canvas inside a drawing nor puts it in a saved picture. */}
+      <div className="dotted-plot">
+        {raster && <canvas ref={canvasRef} className="dotted-raster" aria-hidden="true" />}
+        <svg
+          ref={svgRef}
+          className={pickable ? "dotted-chart dotted-pickable" : openCase ? "dotted-chart dotted-openable" : "dotted-chart"}
+          viewBox={`0 0 ${WIDTH} ${height}`}
+          role="img"
+          aria-label={`Events plotted over ${relative ? "the time since each case started" : "time"}, one row per case, ${order === "duration" ? "the longest on top" : order === "end" ? "the first to end on top" : "the first to start on top"}`}
+          onPointerDown={press}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={() => { pressedAt.current = null; release(); }}
+          onPointerLeave={(event) => { if (event.pointerType !== "touch") setHoverRow(null); }}
+        >
+          {drawOrder.map((i) => {
+            const event = chart.events[i];
+            return (
+              <circle
+                key={i}
+                cx={at(event).toFixed(1)}
+                cy={y(event.row).toFixed(1)}
+                r={DOT_RADIUS}
+                fill={dotColor(palette, coloring.keys[i], focus)}
+                fillOpacity={DOT_OPACITY}
+              />
+            );
+          })}
+          {markedRow !== null && markedRow >= 0 && (
+            <g className="dotted-marked">
+              <line x1={PAD} x2={WIDTH - PAD} y1={y(markedRow)} y2={y(markedRow)} />
+              {markedDots.map((event, i) => <circle key={i} cx={at(event).toFixed(1)} cy={y(markedRow).toFixed(1)} r={DOT_RADIUS * 2.4} />)}
+            </g>
+          )}
+          {hoverRow !== null && !pick && !dragging.current && (
+            <line className="dotted-hover" x1={PAD} x2={WIDTH - PAD} y1={y(hoverRow)} y2={y(hoverRow)} />
+          )}
+          {picked && (
+            <rect className="work-selection" x={PAD + Math.min(...picked) * (WIDTH - 2 * PAD)} y={0}
+              width={Math.max(1, Math.abs(picked[1] - picked[0]) * (WIDTH - 2 * PAD))} height={height} />
+          )}
+        </svg>
+      </div>
       <div className="dotted-axis">
         {[0, 0.25, 0.5, 0.75, 1].map((share, i, shares) => relative
             ? share === 0 ? "start" : `+${formatDuration((share * (chart.maxOffset ?? 0)) / 1000)}`

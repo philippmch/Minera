@@ -1155,6 +1155,17 @@ This is usable image transport and payload control. Exact pinned-reference
 defaults, field omission, media-type conventions, saver adapters, response/error
 behavior and per-call endpoint conventions remain independent parity gates.
 
+### Pictures of charts and tables
+
+Move the mouse over a chart or table and press **Picture** at its upper right
+edge: copy it for a slide, mail or chat, or save it as PNG, SVG or PDF. A long
+panel is offered part by part; beside its parts the button takes the whole.
+Buttons, search fields and settings that are not made are left out of the
+picture. **Export or explain** at the top of a view lists the same panels and
+parts and works without a mouse. Copying needs `localhost` or https. The app's
+typefaces (Familjen Grotesk and Spline Sans Mono) come with it and go along in
+saved pictures and SVG files; nothing is loaded from the internet.
+
 ### Automatic visualization explanations
 
 Open a diagram, chart or table, press **Export or explain** and select it under

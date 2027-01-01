@@ -1,3 +1,4 @@
+import {drawingFonts} from "./drawing-fonts";
 import {animationsOver,paperUnder,paintVisualization,type VisualizationTarget} from "./visualization-explanation";
 import {wholePictureOf} from "./whole-picture";
 import {SVG_INHERITED_STYLES,SVG_OWN_STYLES,SVG_ROOT_BOX_STYLES} from "./svg-styles";
@@ -27,7 +28,7 @@ export function svgCanvasBox(box:number[],width:number,height:number,preserveAsp
  return[box[0]-(w-box[2])*ax,box[1]-(h-box[3])*ay,w,h];
 }
 /** Export presentation data only, with styles inline and local marker/filter links. */
-export function serializeStyledSvg(root:StyledSvgNode,width:number,height:number,background:string,title:string,base:string):string{
+export function serializeStyledSvg(root:StyledSvgNode,width:number,height:number,background:string,title:string,base:string,/** The typefaces that go along (drawing-fonts.ts). */fonts=""):string{
  if(root.tag!=="svg"||!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)throw new Error("The selected SVG has no visible size.");
  const ids=new Set<string>(),nodes=[root];while(nodes.length){const n=nodes.pop()!;const id=n.attributes.find(([k])=>k==="id")?.[1];if(id)ids.add(id);for(const child of n.children)if(typeof child!=="string")nodes.push(child);}
  const attrs=new Map(root.attributes),viewBox=attrs.get("viewBox")??`0 0 ${width} ${height}`,box=viewBox.trim().split(/[\s,]+/).map(Number);if(box.length!==4||box.some(n=>!Number.isFinite(n))||box[2]<=0||box[3]<=0)throw new Error("The SVG viewBox is invalid.");
@@ -42,7 +43,7 @@ export function serializeStyledSvg(root:StyledSvgNode,width:number,height:number
   const styles=n.styles.filter(([k])=>!k.startsWith("--")&&!/[;{}]/.test(k)).map(([name,value])=>[name,localUrls(value)] as const);
   if(entry.isRoot){for(let i=styles.length-1;i>=0;i--)if(["width","height","max-width","max-height","min-width","min-height"].includes(styles[i][0]))styles.splice(i,1);styles.push(["width",width+"px"],["height",height+"px"]);}
   if(entry.isRoot)styles.push(["animation","none"],["transition","none"]);if(styles.length)a.set("style",styles.map(([k,v])=>`${k}:${v}`).join(";"));parts.push(`<${n.tag}${[...a].map(([k,v])=>` ${k}="${xml(v)}"`).join("")}>`);pending.push({node:n,close:true});
-  for(let i=n.children.length-1;i>=0;i--)pending.push({node:n.children[i]});if(entry.isRoot)parts.push(`<title>${xml(title)}</title><desc>Displayed diagram with inline styles. Fonts are not embedded; PNG and PDF retain the rendered font appearance.</desc><rect x="${canvas[0]}" y="${canvas[1]}" width="${canvas[2]}" height="${canvas[3]}" fill="${xml(background)}"/>`);
+  for(let i=n.children.length-1;i>=0;i--)pending.push({node:n.children[i]});if(entry.isRoot)parts.push(`<title>${xml(title)}</title>${fonts?`<style>${xml(fonts)}</style>`:""}<rect x="${canvas[0]}" y="${canvas[1]}" width="${canvas[2]}" height="${canvas[3]}" fill="${xml(background)}"/>`);
  }
  return parts.join("");
 }
@@ -66,6 +67,9 @@ function snapshotSvg(svg:SVGSVGElement):StyledSvgNode{
   const make=(element:Element,parent:ReadonlyMap<string,string>|null)=>{const values=read(element);return{values,node:{tag:element.localName,attributes:Array.from(element.attributes,a=>[a.name,a.value]),styles:svgExportStyles(values,parent,defaultsFor(element.localName)),children:[]} as StyledSvgNode};};
   const top=make(svg,null),pending=[{element:svg as Element,...top}];
   while(pending.length){const{element,node,values}=pending.pop()!;for(const child of element.childNodes){if(child.nodeType===3)node.children.push(child.textContent??"");else if(child.nodeType===1){const e=child as Element,made=make(e,values);node.children.push(made.node);pending.push({element:e,...made});}}}
+  // Round LM-C352: a large dotted chart's dots lie on a canvas under its drawing and go along as an image.
+  const under=svg.previousElementSibling,box=svg.viewBox.baseVal;
+  if(under instanceof HTMLCanvasElement&&box)top.node.children.unshift({tag:"image",attributes:[["x",String(box.x)],["y",String(box.y)],["width",String(box.width)],["height",String(box.height)],["preserveAspectRatio","none"],["href",under.toDataURL("image/png")]],styles:[],children:[]});
   return top.node;
  }finally{frame.remove();}
 }
@@ -90,6 +94,6 @@ export function visualizationPdf(jpeg:Uint8Array,width:number,height:number,/** 
 function canvasBlob(canvas:HTMLCanvasElement,type:string):Promise<Blob>{return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("The browser could not encode this view. Try a smaller displayed view.")),type,0.95));}
 export async function prepareVisualizationDownload(target:VisualizationTarget,format:VisualizationDownloadFormat,signal?:AbortSignal):Promise<VisualizationDownload>{
  const check=()=>{signal?.throwIfAborted();if(!target.element.isConnected)throw new Error("The visualization changed; select the current view again.");};check();const name=visualizationDownloadName(target.title,format);
- if(format==="svg"){await document.fonts.ready;check();await animationsOver(target.element);check();const diagrams=target.element.querySelectorAll<SVGSVGElement>("svg");if(diagrams.length!==1)throw new Error("Select a view containing one SVG diagram. PNG and PDF also support charts and tables.");const svg=diagrams[0],all=wholePictureOf(svg),box=all??svg.getBoundingClientRect(),shown=snapshotSvg(svg);if(all)shown.attributes=shown.attributes.map(([name,value])=>[name,name==="viewBox"?all.viewBox:value]);const background=paperUnder(svg);const raw=serializeStyledSvg(shown,box.width,box.height,background,target.title,document.baseURI);check();return{blob:new Blob([raw],{type:"image/svg+xml;charset=utf-8"}),name,width:box.width,height:box.height};}
+ if(format==="svg"){await document.fonts.ready;check();await animationsOver(target.element);check();const diagrams=[...target.element.querySelectorAll<SVGSVGElement>("svg")].filter(own=>!target.part||target.part.some(part=>part.contains(own)));if(diagrams.length!==1)throw new Error("Select a view containing one SVG diagram. PNG and PDF also support charts and tables.");const svg=diagrams[0],all=wholePictureOf(svg),box=all??svg.getBoundingClientRect(),shown=snapshotSvg(svg);if(all)shown.attributes=shown.attributes.map(([name,value])=>[name,name==="viewBox"?all.viewBox:value]);const background=paperUnder(svg),fonts=await drawingFonts(svg);check();const raw=serializeStyledSvg(shown,box.width,box.height,background,target.title,document.baseURI,fonts);return{blob:new Blob([raw],{type:"image/svg+xml;charset=utf-8"}),name,width:box.width,height:box.height};}
  const {canvas,pixels}=await paintVisualization(target,signal,false);check();const image=await canvasBlob(canvas,format==="pdf"?"image/jpeg":"image/png");check();const blob=format==="pdf"?new Blob([visualizationPdf(new Uint8Array(await image.arrayBuffer()),canvas.width,canvas.height,pixels)],{type:"application/pdf"}):image;check();return{blob,name,width:canvas.width,height:canvas.height};
 }

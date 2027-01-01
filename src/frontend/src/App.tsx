@@ -130,6 +130,7 @@ import { tooManySteps } from "./finding-help";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { NoCasesLeft } from "./components/NoCasesLeft";
+import { PanelPicture } from "./components/PanelPicture";
 import { PageSections } from "./components/PageSections";
 import { Advanced, PageHeader } from "./components/ui";
 import { openAtPart } from "./components/PageSections";
@@ -2314,6 +2315,7 @@ export default function App() {
         </ErrorBoundary>
       </div>
       {palette}
+      <PanelPicture key={routeTarget} busy={mining} />
       {homeConfirmation}
       {columnForm && source && <AddColumnForm key={columnForm.column?.name ?? columnForm.suggested?.name ?? ""} column={columnForm.column} suggested={columnForm.suggested} filters={appliedFilters ?? {}} activities={filterActivities}
         attributes={source.attributes} caseAttributes={source.caseAttributes} stats={addedStats} resources={source.resources} phases={logPhases}
@@ -2570,7 +2572,7 @@ export default function App() {
   const foundLog = { logSpan: source?.nearSpan ?? source?.span, busy: mining, fileBase: tableFileBase, onCompareCases: compareCell,
     onFilterCases: source ? (ids: string[], keep: boolean, text: string) => { filterCases(ids, keep, text); selectView("log"); } : undefined };
   const askModel = shownTab === "llm" && <AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} />;
-  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report"&&shownTab!=="compare"&&shownTab!=="tables"&&shownTab!=="rules";
+  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report";
   return shell(
     <>
       <PageHeader

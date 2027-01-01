@@ -49,6 +49,12 @@ Howard Hinnant's date/tz library 3.0.1 (third_party/date)
   MIT License, see third_party/date/LICENSE.txt and
   third_party/date/README.minera.
 
+Familjen Grotesk and Spline Sans Mono (src/frontend/src/fonts)
+  Copyright 2021 The Familjen Grotesk Project Authors
+  Copyright 2022 The Spline Sans Mono Project Authors
+  SIL Open Font License 1.1, see OFL-familjen-grotesk.txt and
+  OFL-spline-sans-mono.txt in the same folder.
+
 Windows event log sample (src/frontend/tests/fixtures/windows-source-evtx.json)
   Test fixture holding events decoded from the Application.evtx sample of the
   evtx project (https://github.com/omerbenamram/evtx), which is dual-licensed
