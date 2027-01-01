@@ -17502,6 +17502,44 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SQ, the two-hundred-nineteenth usability round: the log's helper threads look at the single processes; what is told of a bank's payments names the kind of payment, the hours everyone waits longer and two things that come together at night
+(big logs/speed/memory line, on SP). Frontend only.
+
+Measured on SO's hospital (1,328,595 events). Walked was a log of another kind: a bank's payments (220,000 cases, 1,422,137 events, four kinds, most done within seconds; round-sq/gen_bank.py).
+
+| | before | now |
+|---|---|---|
+| "In one process alone" on the hospital, complete after (same container) | 73 s; the page works it out by itself | 60 s, two helper threads side by side; the page's own work in that time 2.2 s before, 0.5 s now, its longest stop 0.2 s in both, its memory 2.0 GB in both. Same texts. "In short" itself is as quick as before |
+| Payments in foreign currencies | "98% of the cases with currency “AED”, “CHF”, “GBP” and “USD” go through “Exchange rate fixed” …" | "98% of the cases with payment type “Foreign payment” …" |
+| A cut-off two hours earlier, for all | "Since Apr 2026 cases with host “node-4” typically spend 15 hours … between 14:00 and 17:00, 1.2 hours before" | "Since Apr 2026 cases typically spend 15 hours between “Sanctions screened” and “Sent to clearing” between 14:00 and 17:00, 1.1 hours before. At other times it is 56 minutes, as before." |
+| Instant payments by API that time out at night | not told | "15% of the cases with channel “API” and “Sent to clearing” between 22:00 and 3:00 end with “Payment rejected”; with only one of the two it is under 1%" |
+| In its place | "17% of the cases with “Settled” on a Monday between 4:00 and 12:00 end with “Customer notified”; …" | not told: it is which kinds of payment are settled then |
+| A reason few payments have | "61% of the cases with reason “Name match” end with “Settled” … Among all other cases … 0% without it, 0% with it" (60% of all do) | not told |
+
+What changed:
+- finding-help.ts, finding-jobs.ts, each-process.ts, EachProcess.tsx, InShort.tsx: a question `process0`, `process1`, … for each process. They come last; as soon as the page asks for anything else, a helper leaves the process where it is (within 0.1 s) and goes on with it afterwards. A filtered log, and whatever a helper cannot do, is worked out by the page as in SP.
+- work-over-time-table.ts (new): the tables of WorkOverTime.tsx, so that a helper thread does not load the page's components.
+- only-theirs.ts `byOneValue`: where one value of another column stands for the same cases (99 in 100 both ways), it is told.
+- change-hours.ts `ofEveryone`: a change of some cases at some hours is held against the others at the same hours; where these changed at least half as much it is told of all. log-changes.ts: such a change stays beside the kind of case that takes longer since then.
+- combined-causes.ts `namesKind`: a column of which two values always have a step and two never do may be the kind behind it, too.
+- ends-together.ts `HAVE_ONE`: "the others" and "all other cases" are only said where half of the cases have a value.
+
+Checked: in the browser on both logs as in the table. The sentences of "In short" and of the report on every fourth case of the hospital and of SP's service desk, before and after: the same, but for one on the service desk that is left out now, and rightly ("77% of the cases with “Approved by manager” on a Monday between 8:00 and 10:00 go through “Item ordered”").
+Each new rule's test fails without it.
+The whole frontend test run, in nine shards: 17,764 of 17,764 (three lanes, 17 minutes). After it only ends-together.ts was changed: the 171 test files that go through it pass, 2,405 tests. Type check clean.
+Two older tests (usability-rz, usability-sa) took 4 to 6 s with and without SQ and passed 5 s in a full container: they have 30 s now.
+
+With the import/export line, tried in a copy: LM-C355 (43040b2b) with SK's recipe as before, then round-sq/resolve_sq.py for the one file more (finding-help.ts: both the span kept and the processes' settings), commit, then LM-C356 (dba43fe4) with its resolve_356.py. No conflict left, type check clean, 2,645 tests in 90 files of both lines pass. LM-C357 was not pushed yet.
+
+Not checked: no CI run for RO to SQ, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SQ changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with SQ. A computer with fewer than four cores or little memory has no helper threads, and there the page works the processes out as in SP.
+
+Lessons:
+- A rule tried on every fourth case of a log can look right and the whole log still say it the other way round: look at the report in the browser on the whole log before the long test run.
+- One wrong sentence can stand in the way of a right one: only so many pairs are told, and the night's time-outs came up when the Mondays were gone.
+- What is told of a part at some hours has to be held against the others at those hours, not over all.
+
+Ideas for SR, biggest first: kinds like payment types that share their first steps are not recognised as several processes (process-switch.ts asks for a step of their own in 80% of the cases, 2% of the others); the page needs up to 2.6 GB on this bank's log, more than on the hospital's, and why was not looked at; Process models could draw the processes beside each other; Compare could offer the processes as groups first; "48% of the cases with amount in 500 – 50,000 end with “Customer notified”, unless they have country “NL” (30%)" and "84% of those going through “Hit raised” end with “Customer notified”" are only which kind of payment these are (ends-together.ts could ask as `namesKind` does); three things together (instant, API, night) are told as two; SN's ideas below.
+
 Round SP, the two-hundred-eighteenth usability round: what stands out in one process of a log alone is told without picking it; "In short" of a log of many cases is complete in less than half the time
 (big logs/speed/memory line, on SO). Frontend only.
 
