@@ -41,6 +41,8 @@ const BEYOND_SLOWER = 3;
 const BESIDE = 0.1;
 /** The step before that so many of the cases come from; and the part of those that go on from it that must come to the step for one still there to be waiting for it. */
 const FROM = 0.5, GOES_THERE = 0.8;
+/** Round SI: and the part of a value's cases that come there right from the step before, for one still there to be waiting for it. */
+const STRAIGHT = 0.5;
 
 /**
  * Round LM-C327: 27% of the requests for records without "Expedited Processing Requested" took more than 30 days, hardly any of the others: nine in ten of the
@@ -118,11 +120,14 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
       if (until >= 0 || start >= 0 && start < offsets[index + 1] - 1) went[index] = Number(until >= 0);
     } });
     const comesThere = (left: number, arrived: number) => arrived >= GOES_THERE * left, waits = comesThere(went.reduce((sum, one) => sum + Number(one >= 0), 0), went.reduce((sum, one) => sum + Number(one > 0), 0));
+    // Round SI: those that came there by way of something else.
+    const another = new Uint8Array(size);
     yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
       const [start, until] = span(index);
       if (start < 0 || until < 0 && !(waits && running[index] === RUNNING)) continue;
       let round = false;
       for (let at = start + 1; at < (until < 0 ? offsets[index + 1] : until); at++) if (!beside(steps[at])) round = true;
+      if (round && until >= 0) another[index] = 1;
       if (round || Number.isNaN(ends[start])) continue;
       if (until >= 0) { if (ends[until] >= ends[start]) took[index] = measure(ends[start], ends[until]); }
       // One that still waits is known to be late only once it is.
@@ -131,10 +136,11 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
     const band = Uint8Array.from(took, (value) => { let place = 0; const waited = Math.abs(value); while (place < times.length && waited > times[place].seconds) place++; return place; });
     for (const { entry, of, rows } of placed) {
       yield;
-      const done = new Float64Array((rows + 1) * bands), open = new Float64Array((rows + 1) * bands), left = new Int32Array(rows + 1), arrived = new Int32Array(rows + 1);
-      for (let index = 0; index < size; index++) if (of[index] >= 0 && went[index] >= 0) { left[of[index]]++; arrived[of[index]] += went[index]; }
+      const done = new Float64Array((rows + 1) * bands), open = new Float64Array((rows + 1) * bands), left = new Int32Array(rows + 1), arrived = new Int32Array(rows + 1), straight = new Int32Array(rows + 1);
+      for (let index = 0; index < size; index++) if (of[index] >= 0 && went[index] >= 0) { left[of[index]]++; arrived[of[index]] += went[index]; straight[of[index]] += went[index] - another[index]; }
       // Round SG: "100% of the cases with Altanbieter “keiner” take more than 7 days ... to “Portierung angefragt”, none of the others": they have no number to bring along and never go there. Nor do those of them that are not over yet wait for it.
-      const never = Array.from(left, (count, row) => !comesThere(count, arrived[row])), counts = (index: number) => !Number.isNaN(took[index]) && (took[index] > 0 || Object.is(took[index], 0) || !never[of[index]]);
+      // Round SI: nor do those that mostly go somewhere else first: trusts come from “Documents checked” to “Risk rated” by way of “Ownership clarified”, and the ones still there wait for that.
+      const never = Array.from(left, (count, row) => !comesThere(count, arrived[row]) || straight[row] < STRAIGHT * arrived[row]), counts = (index: number) => !Number.isNaN(took[index]) && (took[index] > 0 || Object.is(took[index], 0) || !never[of[index]]);
       for (let index = 0; index < size; index++) if (of[index] >= 0 && counts(index)) (took[index] < 0 || Object.is(took[index], -0) ? open : done)[of[index] * bands + band[index]]++;
       for (let row = 0; row < rows; row++) {
         let best: { cut: number; cases: number; held: number; others: number; othersHeld: number; beyond: number } | null = null;

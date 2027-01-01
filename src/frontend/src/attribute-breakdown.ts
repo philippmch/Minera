@@ -2858,6 +2858,22 @@ function listFiltered(entry: AttributeBreakdown, values: ReadonlyMap<string, num
   return false;
 }
 
+const valueWords = (row: AttributeValueRow) => row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
+
+/**
+ * Round SI: what all cases shown have in common that not all of the log do ("amount_class “High”"). `standOuts` leaves it out, and of the 7,038 large accounts
+ * that were kept from a line of "In short" the page said that no value is notably more common in them.
+ */
+export function sharedByAll(breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, total: number): { label: string; wholeShare: number }[] {
+  if (total === 0 || whole.cases <= total) return [];
+  return breakdowns.flatMap((entry) => entry.level === "event" && !entry.perCase || entry.restates ? [] : entry.values.flatMap((row) => {
+    const all = row.cases === total && !saysNothing(row.value) ? wholeCases(whole, entry, row) : null;
+    return all !== null && all >= total && all <= (1 - LEAST_APART) * whole.cases ? [{ label: `${entry.key} ${valueWords(row)}`, wholeShare: all / whole.cases }] : [];
+  }));
+}
+/** A share of the cases shown this far from that of the log is worth telling. */
+const LEAST_APART = 0.05;
+
 /** Round LM-C33: `standOuts` in slices (see slices.ts). */
 export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5, filters: readonly string[] = []): Slices<StandOut[]> {
   const total = traces.length;
@@ -2869,11 +2885,10 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     looked++;
     const share = cases / total, wholeShare = Math.min(1, wholeCount / whole.cases);
     const gap = share - wholeShare;
-    if (Math.abs(gap) < 0.05 || (gap > 0 && cases < 5)) return;
+    if (Math.abs(gap) < LEAST_APART || (gap > 0 && cases < 5)) return;
     if (Math.abs(gap) < 3 * errorsOf(wholeShare)) return;
     found.push({ key, level, step, label, value, cases, share, wholeCases: wholeCount, wholeShare, row });
   };
-  const valueWords = (row: AttributeValueRow) => row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
   // Round LM-C21: columns (and steps) whose values none of these cases has hold exactly the cases
   // left out: the filter left out (or kept) by that column. Its other values now hold all their cases
   // here, which says only that the filter worked ("Finance on Approve: 86% of these, 0% of the other
@@ -4012,7 +4027,7 @@ function* placed<T extends { key: string; level: "case" | "event"; label: string
   const places = yield* whereLongerSlices(asked.map((one) => one.finding), columns);
   const told = items.map((item) => { const place = places[asked.findIndex((one) => one.item === item)]; return place ? { ...item, within: place } : item; });
   // "Region “South”, above all with Kind “Liability”" and "Kind “Liability”, above all with Region “South”" are one finding.
-  return told.filter((item, at) => !told.slice(0, at).some((other) => other.within && item.within && other.within.label === item.label && item.within.label === other.label && other.within.there.cases === item.within.there.cases));
+  return told.filter((item, at) => !told.slice(0, at).some((other) => other.within && item.within && !other.within.not && !item.within.not && other.within.label === item.label && item.within.label === other.label && other.within.there.cases === item.within.there.cases));
 }
 
 /**

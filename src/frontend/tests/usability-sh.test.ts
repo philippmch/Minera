@@ -62,9 +62,9 @@ describe("round SH: a step left out makes cases wait longer", () => {
     const lines = pairs(repairs((insurer, photos) => insurer === "Nordia" && !photos)).filter((line) => line.includes("Photos sent"));
     expect(lines).toEqual([expect.stringMatching(/^Cases with insurer “Nordia” and without “Photos sent” typically wait 2\d\d(?:\.\d)? h from “Estimate sent” to “Approved”; with only the first of the two it is 7\d(?:\.\d)? h, with only the second 7\d(?:\.\d)? h\.$/)]);
   });
-  it("and nothing where it makes none or all of them wait", () => {
+  it("and nothing where it makes none of them wait; by itself where it is all of them (round SI)", () => {
     expect(pairs(repairs(() => false))).toEqual([]);
-    expect(pairs(repairs((_, photos) => !photos))).toEqual([]);
+    expect(pairs(repairs((_, photos) => !photos))).toEqual([expect.stringMatching(/^Cases without “Photos sent” typically wait 2\d\d(?:\.\d)? h from “Estimate sent” to “Approved”; the others 7\d(?:\.\d)? h\.$/)]);
     expect(pairs(repairs((insurer) => insurer === "Nordia"))).toEqual([]);
   });
 });

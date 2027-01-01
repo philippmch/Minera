@@ -6,7 +6,7 @@ import { dottedColorColumnSlices } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { FilterOptions } from "../api";
 import {
-  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
+  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, sharedByAll, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
   logStartSource,
@@ -199,6 +199,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   }, [countsWhole, wholeId, traces, counted]); // eslint-disable-line react-hooks/exhaustive-deps
   const wholeCounts = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;
   const all = useMemo(() => wholeCounts && renamedCounts(onSteps(wholeCounts, wholeLog.activities, activities), renames ?? {}), [wholeCounts, activities, renames]);
+  // Round SI: what all of them have in common, told where the filters do not name it.
+  const shared = useMemo(() => all && counted ? sharedByAll(counted, all, traces.length) : [], [all, counted, traces]);
+  const alike = useMemo(() => shared.filter(({ label }) => !filterWords?.some((text) => text.includes(label))).slice(0, 3), [shared, filterWords]);
   const outstanding = useSliced(() => all && counted ? standOutSlices(traces, counted, all, activities, undefined, filterWords) : known([]), [all, traces, counted, activities, filterWords], small) ?? [];
   // Round LM-C19: the values whose cases take notably longer or shorter than the other cases shown, worked out
   // once the table shows (0.2 s on 100,000 cases).
@@ -495,9 +498,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {all && (
         <div className="attribute-breakdown-standout">
           <p className="filters-hint">
+            {alike.length > 0 && <>{total === 1 ? "This case has" : total === 2 ? "Both cases have" : <>All {count(total)} cases have</>} {alike.map(({ label, wholeShare }, place) => <Fragment key={label}>{place > 0 && (place === alike.length - 1 ? " and " : ", ")}<strong>{label}</strong> ({share(wholeShare * all.cases, all.cases)} of the log)</Fragment>)}.{" "}</>}
             {outstanding.length > 0
               ? <>Compared with all {count(all.cases)} cases of the log, {total === 1 ? "this one differs" : <>these {count(total)} differ</>} most in:</>
-              : <>Compared with all {count(all.cases)} cases of the log, no value is notably more or less common in {total === 1 ? "this one" : <>these {count(total)}</>} (by 5 points or more, beyond chance).</>}
+              : <>Compared with all {count(all.cases)} cases of the log, no {shared.length > 0 ? "other " : ""}value is notably more or less common in {total === 1 ? "this one" : <>these {count(total)}</>} (by 5 points or more, beyond chance).</>}
           </p>
           {outstanding.length > 0 && (
             <ul>

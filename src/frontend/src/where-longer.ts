@@ -9,7 +9,7 @@ import { STANDING_TIMES } from "./stand-ins";
 
 /** Typical seconds of the cases with a value and of the others. */
 export interface TimesBeside { cases: number; median: number; others: number; othersMedian: number; }
-export interface PlacedTimes { label: string; there: TimesBeside; elsewhere: TimesBeside; }
+export interface PlacedTimes { label: string; there: TimesBeside; elsewhere: TimesBeside; /** Round SI: the difference is not there: it is all elsewhere. */ not?: true; }
 
 /** A finding: each case's time (NaN without one) and whether it has the value (0 no, 1 yes, -1 not compared). */
 export interface TimedFinding { times: Float64Array; own: Int8Array; /** Its column, which is no place of its own. */ column: string; }
@@ -20,6 +20,11 @@ export interface PlaceColumn { id: string; labels: readonly (string | null)[]; o
 const FEWEST = 30;
 /** The part of the difference left elsewhere at most, and how much wider it is there than all in all. */
 const ELSEWHERE = 0.3, THERE = 1.25;
+/** Round SI: the part of the difference an exception still has at most, and the part of the finding's cases it has at most: of more it is no exception. */
+const EXCEPT = 0.15, FEW = 0.5;
+/** And how many times as long as elsewhere the others may take there: small claims that are settled at once by every shop say nothing of the slow one. */
+const ALIKE = 1.5;
+const alike = (a: number, b: number) => Math.max(a, b) <= ALIKE * Math.min(a, b);
 
 /** Times in order, asked for by their place. */
 interface Times { length: number; at: (place: number) => number; }
@@ -73,9 +78,13 @@ const every = ({ times, own }: TimedFinding, { column: { of }, row }: { column: 
   return { length: sorted.length, at: (place) => sorted[place] };
 }) as unknown as Sides;
 
-/** For each finding, the value of another column with which nearly all of its difference lies, or null. */
+/**
+ * For each finding, the value of another column with which nearly all of its difference lies, or null. Round SI: where there is none, the value with
+ * which there is no difference while there is one everywhere else ("electric cars wait 10 days, but not in Leeds").
+ */
 export function* whereLongerSlices(findings: readonly TimedFinding[], columns: readonly PlaceColumn[]): Slices<(PlacedTimes | null)[]> {
-  const best = findings.map((): { column: PlaceColumn; row: number; sure: number } | null => null);
+  type Place = { column: PlaceColumn; row: number; sure: number };
+  const best = findings.map((): Place | null => null), not = findings.map((): Place | null => null);
   let tried = 0;
   // Which place it is shows in a part of a log of hundreds of thousands of cases; the times told are those of all.
   const strides = findings.map(({ times }) => Math.max(1, Math.floor(times.length / STANDING_TIMES)));
@@ -93,16 +102,19 @@ export function* whereLongerSlices(findings: readonly TimedFinding[], columns: r
         if (elsewhere[0].length < FEWEST || elsewhere[1].length < FEWEST) continue;
         tried++;
         const [own, others] = [beside(...there), beside(...elsewhere)], wide = own.told.median - own.told.othersMedian, left = others.told.median - others.told.othersMedian;
-        if (wide * whole <= 0 || Math.abs(wide) < THERE * Math.abs(whole) || Math.abs(left) > ELSEWHERE * Math.abs(wide)) continue;
-        const sure = Math.abs(own.above - others.above) / Math.sqrt(own.error + others.error), known = best[at];
-        if (!known || sure > known.sure) best[at] = { column, row, sure };
+        const placed = wide * whole > 0 && Math.abs(wide) >= THERE * Math.abs(whole) && Math.abs(left) <= ELSEWHERE * Math.abs(wide);
+        const spared = !placed && left * whole > 0 && Math.abs(left) >= Math.abs(whole) && Math.abs(wide) <= EXCEPT * Math.abs(left) && there[0].length <= FEW * order[0].cases.length && alike(own.told.othersMedian, others.told.othersMedian);
+        if (!placed && !spared) continue;
+        const sure = Math.abs(own.above - others.above) / Math.sqrt(own.error + others.error), list = placed ? best : not, known = list[at];
+        if (!known || sure > known.sure) list[at] = { column, row, sure };
       }
     }
   }
-  const bar = errorsAmong(Math.max(1, tried)), places: (PlacedTimes | null)[] = [];
-  for (const [at, place] of best.entries()) {
-    if (!place || place.sure < bar) { places.push(null); continue; }
-    places.push({ label: place.column.labels[place.row]!, there: beside(...every(findings[at], place, true)).told, elsewhere: beside(...every(findings[at], place, false)).told });
+  const bar = errorsAmong(Math.max(1, tried)), sureOf = (place: Place | null) => place && place.sure >= bar ? place : null, places: (PlacedTimes | null)[] = [];
+  for (let at = 0; at < findings.length; at++) {
+    const where = sureOf(best[at]), place = where ?? sureOf(not[at]);
+    if (!place) { places.push(null); continue; }
+    places.push({ label: place.column.labels[place.row]!, there: beside(...every(findings[at], place, true)).told, elsewhere: beside(...every(findings[at], place, false)).told, ...(where ? {} : { not: true as const }) });
     yield;
   }
   return places;
@@ -117,9 +129,10 @@ function beside(own: Times, others: Times): { told: TimesBeside; above: number; 
   };
 }
 
-/** "Above all with Branch “North”: 9 days, the others there 4 days; elsewhere 4 days and 4 days", or nothing. */
+/** "Above all with Branch “North”: 9 days, the others there 4 days; elsewhere 4 days and 4 days", "Not so with Branch “North”: there 4 days either way; elsewhere 9 days and 4 days", or nothing. */
 export const whereLongerWords = (place: PlacedTimes | undefined, duration: (seconds: number) => string): string => place
-  ? `Above all with ${place.label}: ${duration(place.there.median)}, the others there ${duration(place.there.othersMedian)}; elsewhere ${bothWays(duration(place.elsewhere.median), duration(place.elsewhere.othersMedian))}` : "";
+  ? place.not ? `Not so with ${place.label}: there ${bothWays(duration(place.there.median), duration(place.there.othersMedian))}; elsewhere ${bothWays(duration(place.elsewhere.median), duration(place.elsewhere.othersMedian))}`
+  : `Above all with ${place.label}: ${duration(place.there.median)}, the others there ${duration(place.there.othersMedian)}; elsewhere ${bothWays(duration(place.elsewhere.median), duration(place.elsewhere.othersMedian))}` : "";
 /** Round LM-C141: "4 days and 5 days"; "4 days either way" where both are the same. */
 export const bothWays = (own: string, others: string): string => own === others ? `${own} either way` : `${own} and ${others}`;
 /** The same for a sheet whose other columns are in hours. */

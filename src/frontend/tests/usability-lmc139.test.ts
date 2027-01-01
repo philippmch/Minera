@@ -109,9 +109,9 @@ describe("what changed", () => {
     const { brief } = leads(({ late, of }) => late && of.Source === "Webinar");
     // Not of all cases as well: it lies in these.
     expect(brief).toEqual([expect.stringMatching(/^Since Jul 2025 \d\d% of the cases with Source “Webinar” go through “Lost”, \d\d% before; /)]);
-    const of = (step: number, more: boolean, part = 0.9) => goneWithout([{ deed: { kind: "through", step }, more, part: -4 * part, of: part }], -4 * 86_400, LEADS, () => " (32%, 63% before)");
-    expect(of(3, false)).toEqual(["fewer of the", "go through “Demo booked” (32%, 63% before)"]);
-    expect(of(2, true)).toEqual(["more of the", "go through “Lost” (32%, 63% before)"]);
+    const of = (step: number, more: boolean, part = 0.9) => goneWithout([{ deed: { kind: "through", step }, more, part: -4 * part, of: part }], [6, 2], LEADS, (time) => `${time} days`, "they", () => " (32%, 63% before)");
+    expect(of(3, false)).toEqual(["fewer of the", "go through “Demo booked” (32%, 63% before), so they take 4 days less: 2 days on average, 6 days before."]);
+    expect(of(2, true)).toEqual(["more of the", "go through “Lost” (32%, 63% before), so they take 4 days less: 2 days on average, 6 days before."]);
     // Where half of it is that the steps go quicker, they did become quicker.
     expect(of(3, false, 0.5)).toBeNull();
   });

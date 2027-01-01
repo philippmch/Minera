@@ -5,9 +5,11 @@
 // "11% of the orders of 8 items or more", and of the check nothing, as most orders are small and do not need it.
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
+import type { SpanMeasure } from "./attribute-breakdown";
 
 /** For each case whether it came to the step that usually follows (`to`) without `step` (0) or with it (1), -1 where neither can be said; `at`: where it came there. */
-export interface UndoneStep { step: number; to: number; of: Int16Array; at: Int32Array; /** Round SH: whether a step comes after `to`, or is it: only the waits from there on can come of it. */ onward: Uint8Array; }
+export interface UndoneStep { step: number; to: number; of: Int16Array; at: Int32Array; /** Round SH: whether a step comes after `to`, or is it: only the waits from there on can come of it. */ onward: Uint8Array;
+  /** Round SI: the step it stands after in most cases that do it, and how long each case took from there to `to` with or without it, NaN where anything else came between. */ around: { from: number; waits: Float64Array } | null; }
 
 /** Steps looked at, and the cases with and without one. */
 const MOST_STEPS = 100, MOST = 4, FEWEST = 60;
@@ -17,10 +19,12 @@ const DO_IT = 0.25, NOT_ALL = 0.97, LATER = 0.1;
 const INSTEAD = 0.5, TIMES = 2;
 /** Round SH: the part of the cases with both steps that do one after the other, for it to come after it. */
 const ONWARD = 0.9;
+/** Round SI: the part of a step's cases that come to it from one other step, and of those without it that go from that step right to the next, for its place to be known. */
+const STANDS = 0.5;
 
 /** Of the steps that lead to another one in most cases the few that are left out most, or done by few enough to tell the cases apart. */
-export function* undoneStepSlices({ names, offsets, steps }: Pick<LogCases["table"], "names" | "offsets" | "steps">, over: ArrayLike<number>, /** Round SH: only these cases are asked, whether they are over or not. */ among?: ArrayLike<number>): Slices<UndoneStep[]> {
-  const width = names.length, size = offsets.length - 1;
+export function* undoneStepSlices(table: Pick<LogCases["table"], "names" | "offsets" | "steps" | "ends" | "starts">, over: ArrayLike<number>, /** Round SH: only these cases are asked, whether they are over or not. */ among?: ArrayLike<number>, /** Round SI: how the time around a step left out is counted, where it is asked for. */ measure?: SpanMeasure): Slices<UndoneStep[]> {
+  const { names, offsets, steps } = table, width = names.length, size = offsets.length - 1;
   if (width < 4 || width > MOST_STEPS) return [];
   const next = new Int32Array(width * width), reached = new Int32Array(width), earlier = new Int32Array(width * width), seen = new Int32Array(width), firsts: number[] = [];
   yield* inChunks(size, (from, until) => { for (let index = from; index < until; index++) if (over[index] && (!among || among[index])) {
@@ -60,7 +64,38 @@ export function* undoneStepSlices({ names, offsets, steps }: Pick<LogCases["tabl
     if (Math.min(...cases) < FEWEST || later > LATER * (cases[1] + later)) continue;
     // Another way to the same place leaves nothing out.
     if (names.some((_, other) => other !== step && passed[1][other] >= INSTEAD * cases[1] && passed[1][other] * cases[0] >= TIMES * passed[0][other] * cases[1])) continue;
-    out.push({ step, to, of, at, onward: Uint8Array.from(names, (_, other) => Number(other === to || other !== step && earlier[to * width + other] > ONWARD * (earlier[to * width + other] + earlier[other * width + to]))) });
+    const around = measure ? yield* aroundSlices(table, { step, to, of, at }, measure) : null;
+    out.push({ step, to, of, at, around, onward: Uint8Array.from(names, (_, other) => Number(other === to || other !== step && earlier[to * width + other] > ONWARD * (earlier[to * width + other] + earlier[other * width + to]))) });
   }
   return out;
+}
+
+/**
+ * Round SI: how long the way past a step takes, from the one before it to the one after it. Large accounts wait 12 days for their approval where nobody
+ * reminded the approver, 3 with a reminder: those with one go to the reminder first and from there to the approval, so no wait between two steps
+ * that follow each other held the two against each other, and only "large accounts wait 4.2 days, the others 3" was said.
+ */
+function* aroundSlices({ names, offsets, steps, ends, starts }: Parameters<typeof undoneStepSlices>[0], { step, to, of, at }: Pick<UndoneStep, "step" | "to" | "of" | "at">, measure: SpanMeasure): Slices<UndoneStep["around"]> {
+  const size = of.length, came = new Int32Array(names.length), straight = new Int32Array(names.length), cases = [0, 0];
+  // The place of the last step before the next one that is not the step itself.
+  const before = new Int32Array(size).fill(-1);
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
+    if (of[index] < 0) continue;
+    cases[of[index]]++;
+    let place = at[index] - 1;
+    while (place >= offsets[index] && steps[place] === step) place--;
+    if (place < offsets[index]) continue;
+    before[index] = place;
+    // Done, but earlier on the way: it does not stand here.
+    if (of[index] === 1 && place === at[index] - 1) before[index] = -1; else (of[index] ? came : straight)[steps[place]]++;
+  } });
+  const from = came.indexOf(Math.max(...came));
+  if (from === to || came[from] < STANDS * cases[1] || straight[from] < STANDS * cases[0]) return null;
+  const waits = new Float64Array(size).fill(NaN);
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
+    if (before[index] < 0 || steps[before[index]] !== from) continue;
+    const since = ends[before[index]], begun = starts && starts[at[index]] <= ends[at[index]] ? starts[at[index]] : ends[at[index]];
+    if (begun >= since) waits[index] = measure(since, begun);
+  } });
+  return { from, waits };
 }

@@ -647,8 +647,8 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   const line = periods ? changeTold(alone || changes?.whole?.[0]?.gone ? { ...periods, change: { ...periods.change!, reasons: [] } } : periods, duration) : null;
   if (line && only) { const from = [" That comes from ", { b: `${only.group.name.words} alone` }, "."]; return { ...line, rest: [...line.rest, ...from], why: from }; }
   const from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration, shares), hands = handsText(changes?.wholeHands, names, false);
-  const change = periods?.change, without = line && change && goneWithout(changes?.whole, change.mean[1] - change.mean[0], names, shares);
-  if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}, so cases take ${duration(change.mean[0] - change.mean[1])} less: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: texts(hands), why: texts(hands) };
+  const change = periods?.change, without = line && change && goneWithout(changes?.whole, change.mean, names, duration, "cases", shares);
+  if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}`], rest: texts(hands), why: texts(hands) };
   const wait = line && !from && changes ? mainWait(periods, changes) : undefined;
   if (wait) return { ...line!, rest: [...line!.rest, " Most of that comes from ", { b: wait.group!.name.words }, ".", ...texts(hands)] };
   const spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : texts(sparedTimeText({ spared: changes?.besides?.waitsAsBefore }, duration));

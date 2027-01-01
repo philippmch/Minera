@@ -933,12 +933,14 @@ const HALF_OF_IT = 0.5, A_THIRD = 0.33;
  * good. How many go through the step is told first then ("fewer of the", "go through “Demo booked”"), and the time as what
  * comes of it. Null where the change is another.
  */
-export function goneWithout(origins: readonly ChangeOrigin[] | undefined, gap: number, names: readonly string[], shares: (deed: CaseDeed) => string = () => ""): readonly [who: string, what: string] | null {
-  const [origin] = origins ?? [];
-  return origin && names.length && gap < 0 && origin.deed.kind === "through" && !origin.gone && origin.replaces === undefined && origin.of >= MOST_SAVED ? [`${origin.more ? "more" : "fewer"} of the`, `go through ${quoted(origin.deed.step, names)}${shares(origin.deed)}`] : null;
+export function goneWithout(origins: readonly ChangeOrigin[] | undefined, mean: readonly [before: number, since: number], names: readonly string[], duration: (seconds: number) => string, they: string, shares: (deed: CaseDeed) => string = () => ""): readonly [who: string, what: string] | null {
+  const [origin] = origins ?? [], gap = mean[1] - mean[0], less = duration(-gap), figures = `: ${duration(mean[1])} on average, ${duration(mean[0])} before.`;
+  if (!origin || !names.length || gap >= 0 || origin.deed.kind !== "through" || origin.gone || origin.replaces !== undefined || origin.of < (origin.more ? MUCH_SAVED : MOST_SAVED)) return null;
+  const what = `go through ${quoted(origin.deed.step, names)}${shares(origin.deed)}`;
+  return [`${origin.more ? "more" : "fewer"} of the`, origin.of >= MOST_SAVED ? `${what}, so ${they} take ${less} less${figures}` : `${what}; ${duration(-gap * origin.of)} of the ${less} ${they} take less come from that${figures}`];
 }
-/** How much of the time saved must come of it. */
-const MOST_SAVED = 0.6;
+/** How much of the time saved must come of it. Round SI: less where more cases do the step, as those end early with it: that of a broker's applications 27% are withdrawn since August, 7% before, stood behind "take 8 days less", of which it was 4.8. */
+const MOST_SAVED = 0.6, MUCH_SAVED = 0.4;
 
 /** " Most of that comes from more cases with Channel “Broker”.", of a change that is no average. */
 export const originShares = (origins: readonly ChangeOrigin[], names: readonly string[]): string =>
