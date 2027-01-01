@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SP, the two-hundred-eighteenth usability round: what stands out in one process of a log alone is told without picking it; "In short" of a log of many cases is complete in less than half the time
+(big logs/speed/memory line, on SO). Frontend only.
+
+Walked were SO's hospital (90,000 cases, 1,328,595 events, three processes) and a service desk's tickets (180,000 cases, 1,139,233 events, four processes; round-sp/gen_desk.py), in which each cause is planted in one process only.
+
+| | before | now |
+|---|---|---|
+| A cause that is there in one process only, all shown | not told: of those who had surgery and no "Physio" 20% are back within 30 days, 5% of the others, was told once surgery was picked | under "In short" a part "In one process alone, by Kind of stay": each process with up to three lines of its own that the lines above do not say, and "Look at these alone". On the service desk, VPN tickets opened again, changes without "Risk assessed" rolled back, one analyst's problems closed without a cause |
+| The report | the same | a section "In one process alone" below "In short", in every download; it can be left out like any other, and then nothing is worked out for it |
+| "In short" of the hospital, complete after | 62 to 70 s, 46 of them one search for two things that come together, which found nothing | 27 to 31 s; that search 6 s. The processes one after the other until 69 s, while the page can be used (longest stop 0.24 s) |
+| Timing and "In short" | "95% of the cases with “Consent signed” between 7:00 and 18:00 go through “Moved to ward”, none of the others" | not told: the others had been on the ward before they signed |
+| The report's "What cases differ by", "Also found" | "100% of the cases with Ticket type “Incident” go through “Ticket opened”, none of the others; also with “Service request”" | not told: it is how the processes are laid out |
+
+What changed:
+- each-process.ts (new), EachProcess.tsx (new), InShort.tsx, ReportView.tsx, report.ts (section `processes`): `reportFindingSlices` runs on the cases of each process (the six largest) as it does when that process is picked, after all else and in small pieces; up to 4 million events. Found once for the cases shown, also by two views together. `ownLines` leaves out what a line above says: the same steps and values, or the same cases' time.
+- combined-causes.ts `cellsOf`, `countedSides`, `namesThis`: 8,154 ranges of pairs of columns were each asked of all 90,000 cases. The cases are counted by both columns' values once for a pair and a step, and each range adds these counts up. The kind of case behind the last pair left out is asked first of the next one, by such counts too (1,211 pairs here had passed ten other questions to every case before). What is asked and the limits are the same.
+- way-before.ts `cameToItBefore`, used by week-times.ts.
+- report.ts `laidOut`: a step nearly all cases of some processes go through and none of the others.
+
+Checked: in the browser on both logs as in the table; the button, another filter, a reload with a filter set, the section ticked off and on, a phone's width. The memory of the page is at most 2.4 GB on the hospital's log, 1.9 before.
+The search for two things together against SO's on 160 random logs of 1,500 to 45,000 cases (round-sp/eq.ts): 376 findings, every one the same to the last figure, and so are all 20 answers of the helper threads on the hospital's log but the one on hours, which was meant to change.
+20 changes that break a rule were made one by one in a copy: a test fails for all but four, which change nothing that is told (two only make it slower, two ask for what these logs cannot show).
+The whole frontend test run, in nine shards: 17,752 of 17,752 (three lanes, 16 minutes); one line of InShort.tsx was moved below the next after it, and the tests that draw it pass again. Type check clean.
+
+With the import/export line: LM-C355 (43040b2b, claude/project-thread-5d1q5c), theirs merged into ours: SK's recipe below works unchanged, the same 13 files, SP needs no script of its own. Tried in a copy: no conflict left, type check clean, 1,067 tests in 68 files of both lines pass.
+
+Not checked: no CI run for RO to SP, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SP changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with SP.
+
+Lessons:
+- A page that waits is not a page that works: two thirds of the time the browser was idle, waiting for a helper thread. Time each question to the helpers (round-sp/jobs.txt) before looking at the page's own work.
+- "Nothing found" in both versions proves nothing about a rule that leaves things out: the random logs had to be made so that the rule applies and something else is left to tell.
+- Plant a cause in one part of a log only, and look whether it is told while all is shown.
+
+Ideas for SQ, biggest first: the processes are looked at by the page alone, 13 to 20 s each on a million events: helper threads could do it; Process models could draw the processes beside each other; Compare could offer the processes as groups first; "In 6% of the cases “Ticket closed” came without “Approved by manager”" is that these were refused (the import line has that rule already); SN's ideas below.
+
 Round SO, the two-hundred-seventeenth usability round: a log of several processes can be looked at one process at a time from every view; Conformance counts in its gauge as in the sentence above it; a crowded timeline shows what is common at each place; rules and changes that were told wrong or not at all
 (big logs/speed/memory line, on SN). Frontend only.
 
