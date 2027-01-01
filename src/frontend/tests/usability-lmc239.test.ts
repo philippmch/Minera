@@ -79,7 +79,7 @@ describe("a column that looks at the steps beside each one", () => {
 
   it("offers these only for steps", () => {
     expect(columnChoices(true).at(-1)?.[1]).toBe("What the step before or after says");
-    expect(columnChoices(false).at(-1)?.[1]).toBe("What a column says at one step");
+    expect(columnChoices(false).at(-2)?.[1]).toBe("What a column says at one step");
     const said = (about: string, each: boolean) => relationsFor(about, { each }).map(([relation]) => relation);
     expect(said(aboutColumn("Status"), true)).toContain("not as before");
     expect(said(aboutColumn("Status"), false)).not.toContain("not as before");

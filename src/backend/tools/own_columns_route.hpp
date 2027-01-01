@@ -68,20 +68,21 @@ void handle_own_columns(const httplib::Request& request, httplib::Response& resp
     std::vector<std::vector<std::optional<std::string>>> cells;
     for (const auto& column : columns) cells.emplace_back(column.each_step ? steps_before.back() : traces.size());
     if (!renamed && !on_steps && !reads_own_column(columns)) {
-      std::vector<std::function<std::optional<minera::EventAttribute>(const minera::Trace&)>> values;
-      for (const auto& column : columns) values.push_back(minera::own_column_value(column));
+      std::vector<std::function<std::optional<minera::EventAttribute>(const minera::Trace&, std::size_t)>> values;
+      for (const auto& column : columns) values.push_back(minera::own_column_values(*log, column));
       std::atomic<std::size_t> held{columns.size()};
       minera::detail::in_parallel_parts(traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
         for (std::size_t t = begin; t < end; ++t)
           for (std::size_t c = 0; c < values.size(); ++c) {
             if (traces[t].attribute(columns[c].name) || (!traces[t].events.empty() && traces[t].events.front().attribute(columns[c].name))) held = c;
-            if (const auto cell = values[c](traces[t])) cells[c][t] = cell->value;
+            if (const auto cell = values[c](traces[t], t)) cells[c][t] = cell->value;
           }
       });
       if (held.load() < columns.size())
         throw std::invalid_argument("own column \"" + columns[held.load()].name + "\": the log has a column of this name already");
     } else {
-      constexpr std::size_t kCasesAtOnce = 4096;
+      // Round LM-C348: a column that looks at the other cases needs all of them at once.
+      const std::size_t kCasesAtOnce = std::any_of(columns.begin(), columns.end(), [](const auto& column) { return minera::looks_at_other_cases(column); }) ? std::max<std::size_t>(traces.size(), 1) : 4096;
       minera::detail::in_parallel_parts(traces.size(), kCasesAtOnce, [&](std::size_t begin, std::size_t end) {
         for (std::size_t from = begin; from < end; from += kCasesAtOnce) {
           minera::EventLog some;

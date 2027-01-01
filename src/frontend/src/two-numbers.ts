@@ -38,7 +38,7 @@ import type { Trace } from "./types";
  * Round LM-C346: of a date (`unit`: what the time between is told in) against the `other` one, or the day the case began (`first`: with which step; null: with several).
  * `under`: less than the limit, not that much or more. Or how often a value changes ("times"), or that it comes back to one it had ("back"): often-changed.ts.
  */
-export interface Beside { key: string; other?: string; since?: number; at?: number; by: "side" | "share" | "amount" | "changed" | "times" | "back"; above: boolean; limit: number; unit?: DateUnit; first?: number | null; under?: true; /** Round LM-C347: the step whose own time the date is held against. */ when?: number; /** They are times of day, without the day. */ clock?: true; /** Of "times": not a value, but the step that is done so often. */ done?: number; }
+export interface Beside { key: string; other?: string; since?: number; at?: number; by: "side" | "share" | "amount" | "changed" | "times" | "back" | "again"; above: boolean; limit: number; unit?: DateUnit; first?: number | null; under?: true; /** Round LM-C347: the step whose own time the date is held against. */ when?: number; /** They are times of day, without the day. */ clock?: true; /** Of "times": not a value, but the step that is done so often. */ done?: number; /** Round LM-C348, of "again": how the case lies to the earlier ones with the same value (cases-again.ts): less than `limit` `each` after the last one ended, or began, while one is open, or the `limit`th of them or later. */ again?: { by: "ended" | "began" | "open" | "nth"; each?: DateUnit }; }
 export type DateUnit = "minute" | "hour" | "day" | "month" | "year";
 /** What comes of it: `held` of the `cases` come to `step` afterwards, `othersHeld` of the `others`. `ids`: the cases, by their places. `beyond`: how sure it is, in standard errors. */
 export interface BesideReading { beside: Beside; step: number; cases: number; held: number; others: number; othersHeld: number; ids: Int32Array; beyond: number; }
@@ -450,7 +450,7 @@ function clearest(found: readonly Found[], same: (one: Found, other: Found) => b
 }
 
 /** How long it takes from the event at which both numbers are known to the step most cases go on to (NaN for the others), or all of the case where they are known from its first event on. */
-function tookFrom({ cases, offsets, steps }: Some, { offsets: all, ends, starts, names }: LogCases["table"], { from }: Pairs, measure: SpanMeasure, wait?: readonly [number, number], inside?: Inside): { took: Float64Array; step: number | null; other: number | null } {
+export function tookFrom({ cases, offsets, steps }: Some, { offsets: all, ends, starts, names }: LogCases["table"], { from }: Pairs, measure: SpanMeasure, wait?: readonly [number, number], inside?: Inside): { took: Float64Array; step: number | null; other: number | null } {
   const begun = (at: number): number => starts && starts[at] <= ends[at] ? starts[at] : ends[at], took = new Float64Array(cases.length).fill(NaN);
   let within = 0;
   // Where the time often lies within the wait, those left are the short ones on the one side alone: nothing is said of it then.
@@ -475,14 +475,14 @@ function tookFrom({ cases, offsets, steps }: Some, { offsets: all, ends, starts,
 }
 
 /** The waits from one step to the next that most cases have. */
-function usualWaits({ cases, offsets, steps }: Some, width: number): (readonly [number, number])[] {
+export function usualWaits({ cases, offsets, steps }: Some, width: number): (readonly [number, number])[] {
   const seen = new Map<number, number>(), counts = new Map<number, number>();
   for (let one = 0; one < cases.length; one++) for (let at = offsets[one]; at + 1 < offsets[one + 1]; at++) { const pair = steps[at] * width + steps[at + 1]; if (seen.get(pair) !== one) { seen.set(pair, one); counts.set(pair, (counts.get(pair) ?? 0) + 1); } }
   return [...counts].filter(([, times]) => times >= 2 * FEWEST).sort((a, b) => b[1] - a[1]).slice(0, MOST_WAITS).map(([pair]) => [Math.floor(pair / width), pair % width] as const);
 }
 
 /** Whether one of the two times lies within a wait of the case `one`, from one of its events to another: that it took longer until he was seen is what "seen late" says. */
-type Inside = (one: number, from: number, to: number) => boolean;
+export type Inside = (one: number, from: number, to: number) => boolean;
 function betweenSteps({ before, now }: Pairs, { clock, late }: Compared, { ends }: Moments): Inside {
   const lies = (time: number, from: number, to: number): boolean => { const at = clock ? time + Math.ceil(from + A_STEPS_TIME - time) : time; return at > from + A_STEPS_TIME && at < to - A_STEPS_TIME; };
   return (one, from, to) => !late && lies(before[one], ends[from], ends[to]) || lies(now[one], ends[from], ends[to]);
@@ -686,11 +686,22 @@ function dateWords({ key, other, by, above, limit, unit, first, under, when }: B
 /** Of a value that changes: "Assignment group changed 3 times or more". */
 const changeWords = ({ key, by, limit, done }: Beside): string => done !== undefined ? `“${key}” ${limit === 2 ? "twice" : `${limit} times`} or more` : by === "back" ? `${key} back to an earlier one` : `${key} changed ${limit === 1 ? "on the way" : `${limit === 2 ? "twice" : `${limit} times`} or more`}`;
 
+const ordinal = (place: number): string => `${place}${place % 100 > 10 && place % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][place % 10] ?? "th"}`;
+/** Round LM-C348: "that begin less than 14 days after the last one with the same Customer ID ended", "that are the 3rd or later with the same Machine". */
+function againWords({ key, limit, again }: Beside): string {
+  const same = `with the same ${key}`, { by, each = "day" } = again!;
+  if (by === "open") return `that begin while another one ${same} is open`;
+  return by === "nth" ? limit === 2 ? `that are not the first ${same}` : `that are the ${ordinal(limit)} or later ${same}` : `that begin less than ${timeWords(limit, each)} after the last one ${same} ${by}`;
+}
+/** What stands between "cases" and those words. */
+export const casesWith = (beside?: Beside): string => beside?.by === "again" ? "" : "with ";
+
 /** `from`: said of the later step already ("From “Rechnung” with …"). "Invoice Amount above PO Amount", "Temp °C 4 or more higher", with where: " at “Unloaded” than at “Loaded”". */
 export function besideWords(beside: Beside, names: readonly string[], from = false, step?: number): [string, string] {
   const { key, other, since, at, by, above, limit, unit } = beside;
   if (unit) return [dateWords({ ...beside, unit }, names, from ? step : undefined), ""];
   if (by === "times" || by === "back") return [changeWords(beside), ""];
+  if (by === "again") return [againWords(beside), ""];
   const there = at === undefined || from ? "" : ` at “${names[at]}”`, far = by === "side" || by === "changed" ? "" : `${by === "share" ? fromWords(limit).replace(/[\d.,]+/u, "$&%") : fromWords(limit)} `;
   if (by === "changed") return [`another ${key}`, `${there} than at “${names[since!]}”`];
   return other === undefined ? [`${far ? key : `a ${above ? "higher" : "lower"} ${key}`}${far && ` ${far}${above ? "higher" : "lower"}`}`, `${there} than at “${names[since!]}”`] : [`${key} ${far}${above ? "above" : "below"} ${other}`, there];

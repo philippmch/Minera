@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { FilterOptions, MinerOptions } from "../api";
 import { nameTaken, type AddedColumn, type TermSign, type WhichValue } from "../added-columns";
 import { askAddedColumns, type AddedColumnStat } from "../added-column-stats";
-import { columnChoices, columnDraft, draftColumn, newColumnDraft, newTerm, suggestedName, type ColumnDraft, type RuleDraft, type TermDraft } from "../column-drafts";
+import { BEFORE_WHAT, columnChoices, columnDraft, draftColumn, newColumnDraft, newTerm, suggestedName, type ColumnDraft, type BeforeWhat, type RuleDraft, type TermDraft } from "../column-drafts";
 import { aboutColumn, columnOf, draftLines, newDraft, thanStep, type DraftSchedule } from "../condition-drafts";
 import { DURATION_UNITS, isWorkingUnit, type DurationUnit } from "../duration-units";
 import { BESIDE_MOMENTS } from "../case-conditions";
@@ -213,6 +213,15 @@ export function AddColumnDialog({ column, suggested, filters, columns, activitie
         <select aria-label="Which one, where there are several" value={draft.first ? "first" : "last"} onChange={(event) => set({ first: event.target.value === "first" })}><option value="last">The last</option><option value="first">The first</option></select>
         <select aria-label="Column" value={draft.key} onChange={(event) => set({ key: event.target.value })}><option value="">pick a column…</option>{stepwise.map((other) => <option key={other.key} value={other.key}>{other.key === PEOPLE ? "Who did it" : other.label}</option>)}{missing(draft.key, stepwise)}</select>
         <span className="case-condition-word">at</span>{steps("On which step", draft.step, (step) => set({ step }), "any step")}
+      </div>}
+      {draft.choice === "before" && !each && <div className="case-condition">
+        <span className="case-condition-word">Of the cases with the same</span>
+        <select aria-label="What they have in common" value={draft.key} onChange={(event) => set({ key: event.target.value })}><option value="">customer, machine…</option>{held.map((other) => <option key={other.key} value={other.key}>{other.key === PEOPLE ? "Who did the first step" : other.label}</option>)}{missing(draft.key, held)}</select>
+        <span className="case-condition-word">that began before it:</span>
+        <select aria-label="What is asked of them" value={draft.before} onChange={(event) => set({ before: event.target.value as BeforeWhat })}>{BEFORE_WHAT.map(([what, text]) => <option key={what} value={what}>{text}</option>)}</select>
+        {(draft.before === "ended" || draft.before === "began") && <><span className="case-condition-word">in</span>
+          <select aria-label="Counted in" value={draft.beforeUnit} onChange={(event) => set({ beforeUnit: event.target.value as DurationUnit })}>{DURATION_UNITS.filter((unit) => !isWorkingUnit(unit)).map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></>}
+        <small className="filters-hint">{draft.before === "ended" ? "0 while an earlier one is still open; the first case of each has none." : draft.before === "began" ? "The first case of each has none." : "Counted in the whole log, before any filter."}</small>
       </div>}
       <label className="add-column-name"><span>Name of the column</span><input type="text" maxLength={80} value={draft.name} placeholder={suggestion || "such as Late"} onChange={(event) => set({ name: event.target.value })}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); finish(); } }} /></label>

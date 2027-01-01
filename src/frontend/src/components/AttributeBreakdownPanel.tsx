@@ -45,6 +45,9 @@ import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
 import { readNumberSlices } from "../log-findings";
 import { besideColumn } from "../beside-column";
+import { comingAgainSlices } from "../cases-again";
+import { namesOne, saysWhose } from "../whose-cases";
+import { ComingAgainLines } from "./ComingAgain";
 import { datesTold, readingCases, readingSentence, readingsHeading, saidBeside, withoutBesideCauses } from "../readings";
 import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers } from "../reading-waits";
 import { bandLimits } from "../number-bands";
@@ -276,6 +279,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const stepped = useMemo(() => whole && stepShown !== null ? attributeBreakdowns(traces, { key: whole.key, activity: stepShown, measure, amounts: worths, lists: new Map(whole.list ? [[`${whole.level}:${whole.key}`, whole.list.separator]] : []) })[0] ?? null : null, [traces, whole, stepShown, measure, worths]);
   // Round LM-C166: where cases leave off all along the way, how many with each value get to the end, and how long those take.
   const reachOf = useSliced(() => asked && whole && stepShown === null ? reachByValueSlices(asked, whole) : known(null), [asked, whole, stepShown], small);
+  // Round LM-C348: of a column of customers, patients or machines, how often they come back.
+  const coming = useSliced(function* () { return whole && (saysWhose(whole) || !whole.values.length && namesOne(whole)) ? yield* comingAgainSlices(traces, (yield* logCasesSlices(traces, activities, logSpan?.[1] ?? null)).table, whole) : null; }, [traces, activities, logSpan, whole], small);
+  const ownKey = (key: string) => breakdowns.some((entry) => entry.key === key && entry.level === "case") ? `case:${key}` : key;
   // Round LM-C17: a date per case read as a deadline (met or missed by the case's last event).
   // Round LM-C23: or against one step (a delivery date is met when the order ships), the step its name points to suggested.
   const dueId = whole ? `${whole.level}:${whole.key}` : "";
@@ -564,7 +570,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         <div className="attribute-breakdown-standout attribute-breakdown-read">
           <p className="filters-hint">What goes with {readingsHeading([...slower!.read.readings, ...slower!.read.waits])}{part ? " (among these cases)" : ""}:</p>
           <ul>{readNumbers.map(({ line, words, ids, beside }, place) => <li key={place}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
-            {ids.length < total && keepCases(words, ids.length, () => Array.from(ids, (index) => traces[index].case_id))}{beside && <AsColumnButton column={besideColumn(beside, activities, (key) => breakdowns.some((entry) => entry.key === key && entry.level === "case") ? `case:${key}` : key)} />}</li>)}</ul>
+            {ids.length < total && keepCases(words, ids.length, () => Array.from(ids, (index) => traces[index].case_id))}{beside && <AsColumnButton column={besideColumn(beside, activities, ownKey)} />}</li>)}</ul>
         </div>
       )}
       {slower && ownValues && ownValues.length > 0 && (
@@ -663,11 +669,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             {entry.values.length > 0 && entry.values[0].band ? ", grouped into ranges of about as many cases each."
               : entry.datePeriod ? `, dates counted per ${entry.datePeriod} they fall in (as written, on their own clock).`
               : entry.list ? <>{`. The values are lists, read item by item (${count(entry.list.items)} item${entry.list.items === 1 ? "" : "s"}): a case counts under each item it holds${entry.values.length > 1 ? `, “${listExample(entry)}” under both` : ""}.`}</> : "."}
-            {entry.values.length === 0 && (entry.dates ? " These are dates, different in most cases, so the cases are not broken down by them." : " Too many different values to break the cases down by it (an id or free text).")}
+            {entry.values.length === 0 && !coming?.again.length && (entry.dates ? " These are dates, different in most cases, so the cases are not broken down by them." : " Too many different values to break the cases down by it (an id or free text).")}
             {entry.restates === "duration" && " It goes up and down with how long the cases take, so it is taken for that and left out of what goes with longer cases."}
             {entry.restates === "work" && " It goes up and down with how long each step took, so it is taken for that and left out of what goes with longer steps and cases."}
             {entry.restates === "code" && ` It says the same as “${entry.sameAs}”, whose words are told instead of its numbers.`}
             {entry.restates === "piece" && " It numbers the parts of each case, so nothing is told of one number."}
+            {entry.restates === "earlier" && ` What it says of the cases is told of those that come again with the same ${entry.sameAs}.`}
             {entry.restates === "path" && " It says which way a case went, so nothing is told of it by itself."}
             {steps.length > 1 && (entry.perCase ? " Pick a step to see how long each value waits around it." : " Pick a step to see which values it had, and how long each waits around it.")}
             {overTime && <>{" "}<button type="button" className="link-button attribute-breakdown-over-time" onClick={() => overTime(entry.level, entry.key)}
@@ -682,6 +689,11 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         {onCompare && (entry.values.length > 0 || entry.level === "case" || entry.perCase) && <button type="button" className="btn-ghost attribute-breakdown-standout-keep" aria-label={`Compare the cases with no ${entry.key} with the others`}
           title={`The cases with no ${entry.key} beside the others: how long they take, where the difference comes from, what each does`} onClick={() => onCompare(entry.level, entry.key, NO_VALUE_GROUP)}>Compare</button>}
       </p>}
+      {/* Round LM-C348: a column of customers ended with "too many different values". */}
+      {stepName === null && coming && coming.again.length > 0 && <ComingAgainLines entry={entry} coming={coming} keyOf={ownKey} duration={inWords}
+        keepCases={(words, cases) => cases.length < total && keepCases(words, cases.length, () => Array.from(cases, (index) => traces[index].case_id))}
+        keepValue={filterable && ((value, cases) => <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(cases)} cases with ${entry.key} “${value}”`} aria-label={`Keep the cases with ${entry.key} “${value}”`}
+          onClick={() => send({ label: value, value, cases, events: 0, median: null, mean: null }, true)}>Keep</button></>)} />}
       {whole.lookalikes && <LookalikeStepsNote kind="value" column={whole.key} activities={whole.lookalikes} busy={busy}
         onMerge={onMergeValues ? (groups) => onMergeValues(whole.key, groups) : undefined} />}
       {entry.values.length > 0 && (

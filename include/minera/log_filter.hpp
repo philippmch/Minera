@@ -375,10 +375,21 @@ struct OwnColumn {
       // case's steps it is.
       turn,
       place,
+      // Round LM-C348, of a column of cases only, which looks at the other
+      // cases with the same `key` (a customer, a machine: what a case's first
+      // step with a value says). `earlier`: how many of them began before this
+      // one, or (`which` open) had not had their last step by then. `since`:
+      // the time from the last one to the start of this one, in `unit`
+      // seconds: from when the one that went on longest had its last step
+      // (`ended`; 0 while it is still to come), or from when the last of them
+      // began (`began`); none for the first one. Of cases that begin at the
+      // same moment the log's order says which comes first.
+      earlier,
+      since,
     };
     // `before` and `after`: the one of the step right before or after, of a
-    // column of steps only.
-    enum class Which { last, first, sum, mean, least, largest, before, after };
+    // column of steps only. `any` to `began`: see `earlier` and `since`.
+    enum class Which { last, first, sum, mean, least, largest, before, after, any, open, ended, began };
     char sign = '+';  // + - * /
     Kind kind = Kind::value;
     std::string key;
@@ -838,7 +849,18 @@ struct StepFilter {
 // std::invalid_argument for a column that lacks what its kind needs. One of
 // `each_step` is asked with a case of that step alone (see
 // each_step_alone); what it asks of the steps beside it has no answer then.
+// A column that looks at other cases (looks_at_other_cases) has no value by a
+// case alone: see own_column_values.
 [[nodiscard]] std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(const OwnColumn& column);
+
+// Round LM-C348: whether a column's value depends on the other cases of the log,
+// so that it cannot be worked out for some of them at a time.
+[[nodiscard]] bool looks_at_other_cases(const OwnColumn& column);
+
+// The same for a case of `log`, by its place in it; `log` is read now, and not
+// kept.
+[[nodiscard]] std::function<std::optional<EventAttribute>(const Trace&, std::size_t)> own_column_values(
+    const EventLog& log, const OwnColumn& column);
 
 // Round LM-C238: calls `each` for every event of `trace` with the case as if
 // that event were its only one. Nothing is copied: what `each` changes in the

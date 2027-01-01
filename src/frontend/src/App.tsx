@@ -171,6 +171,7 @@ import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { TablesView } from "./components/TablesView";
 import { showTimeColumns, timeColumnsOf } from "./time-columns";
+import { showCasesOf } from "./cases-again";
 import { withColumnChanged, type AddedColumn } from "./added-columns";
 import { asCaseAttributes, asEventAttributes, useAddedColumnStats } from "./added-column-stats";
 import { AddedColumnsContext, AddedColumnsLine } from "./components/AddedColumns";
@@ -2195,6 +2196,8 @@ export default function App() {
   // Round LM-C118: before a view works anything out from its cases.
   showEndMarksOf(data ? shownLogName(data.dataset) : "");
   useMemo(() => showTimeColumns(timeColumnsOf(data ? appliedFilters?.addedColumns : undefined)), [data, appliedFilters?.addedColumns]);
+  // Round LM-C348: whether cases are left out, among which there may be earlier ones of the same customer.
+  showCasesOf(data && wholeId !== undefined ? `${wholeId}\u0000${JSON.stringify(appliedFilters?.renameValues ?? null)}` : undefined, partShown);
   // A log kept for the reload (last-log.ts) opens again, so it needs no warning.
   const reloadKeepsData = Boolean(data && lastLogSaved && lastLogSaved !== UNKEPT_LOG && !ocelResult);
   useEffect(() => {

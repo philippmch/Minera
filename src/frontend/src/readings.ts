@@ -16,7 +16,7 @@ import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { limitBetween, numberLimitSlices } from "./step-limits";
-import { type Beside, type BesideReading, besideWords, isShort } from "./two-numbers";
+import { type Beside, type BesideReading, besideWords, casesWith, isShort } from "./two-numbers";
 import type { Trace } from "./types";
 
 /** `held` of the `cases` that had a value of `key` beyond `from` (`above`: that much or more, else less) before it come to `step`, `othersHeld` of the `others`. `at`: the step nearly all such values are of. `ids`: the cases, by their places. */
@@ -204,12 +204,12 @@ const readingWords = ({ key, from, above, at, beside }: Reading, names: readonly
   const words = above ? fromWords(from) : belowWords(from);
   return [`${key} ${/^\D/u.test(words) && !/^-/u.test(words) ? "" : "of "}${words}`, at === undefined ? " at some step" : ` at “${names[at]}”`];
 };
-export const readingCases = (item: Reading, names: readonly string[]): string => `cases with ${readingWords(item, names).join("")}`;
+export const readingCases = (item: Reading, names: readonly string[]): string => `cases ${casesWith(item.beside)}${readingWords(item, names).join("")}`;
 
 /** "59% of the cases with Max. temp (°C) of 8 or more at some step go on to “Afgekeurd”, none of the others." */
 export const readingSentence = (item: Reading, names: readonly string[]): ComparisonText[] => {
   const [words, where] = readingWords(item, names), { held, cases, others, othersHeld, step } = item;
-  return [`${shareText(held, cases)} of the cases with `, { b: words }, `${where} go on to “${names[step]}”, ${othersHeld ? shareText(othersHeld, others) : "none"} of the others.`];
+  return [`${shareText(held, cases)} of the cases ${casesWith(item.beside)}`, { b: words }, `${where} go on to “${names[step]}”, ${othersHeld ? shareText(othersHeld, others) : "none"} of the others.`];
 };
 
 /** Round LM-C345: whether what comes of one value of a column is said by how far it is from another one: "6% of the cases with Priority “P4” on “Assigned” go through “Escalated”" beside those whose priority was changed. */
@@ -221,8 +221,8 @@ export const saidBeside = (readings: readonly Reading[]): ((key: string, step: n
 export const datesTold = (items: readonly { beside?: Beside }[], /** Round LM-C347: nor of the year of birth where a column says the age. */ also: readonly string[] = []): ReadonlySet<string> => new Set([...also, ...items.flatMap(({ beside }) => beside?.unit ? [beside.key, ...(beside.other === undefined ? [] : [beside.other])] : [])]);
 /** What a list of them is about: numbers read at the steps; round LM-C346: or how two dates lie, or how often a value changes. */
 export function readingsHeading(items: readonly { beside?: Beside }[]): string {
-  const dates = items.some(({ beside }) => beside?.unit), often = items.some(({ beside }) => beside?.done !== undefined), changes = items.some(({ beside }) => beside?.done === undefined && (beside?.by === "times" || beside?.by === "back")), numbers = items.some(({ beside }) => !beside?.unit && beside?.by !== "times" && beside?.by !== "back");
-  const timed = items.some(({ beside }) => beside?.when !== undefined || isShort(beside?.unit)), parts = [...numbers ? ["a number read at a step"] : [], ...dates ? [timed ? "how the dates and times of a case lie" : "how the dates of a case lie"] : [], ...changes ? ["how often a value changes"] : [], ...often ? ["how often a step is done"] : []];
+  const dates = items.some(({ beside }) => beside?.unit), often = items.some(({ beside }) => beside?.done !== undefined), changes = items.some(({ beside }) => beside?.done === undefined && (beside?.by === "times" || beside?.by === "back")), numbers = items.some(({ beside }) => !beside?.unit && beside?.by !== "times" && beside?.by !== "back" && beside?.by !== "again"), again = items.find(({ beside }) => beside?.by === "again")?.beside;
+  const timed = items.some(({ beside }) => beside?.when !== undefined || isShort(beside?.unit)), parts = [...numbers ? ["a number read at a step"] : [], ...dates ? [timed ? "how the dates and times of a case lie" : "how the dates of a case lie"] : [], ...changes ? ["how often a value changes"] : [], ...often ? ["how often a step is done"] : [], ...again ? [`what came before with the same ${again.key}`] : []];
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} or ${parts.at(-1)}` : parts[0] ?? "";
 }
 /** What goes with one value on a step alone, without that. */

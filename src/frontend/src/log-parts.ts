@@ -10,6 +10,7 @@ import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { earlierOf } from "./time-columns";
 import { underWaySlices, type UnderWay } from "./under-way";
 
 /** Cases on each side of a change, at least; and parts looked at of each column, those with the most cases. */
@@ -91,7 +92,8 @@ export interface LogPart { group: CaseGroup; by: string; column: boolean; cases:
 /** The parts large enough to have changed. */
 export function* logPartSlices(groupings: readonly Grouping[], size: number): Slices<LogPart[]> {
   const found: LogPart[] = [];
-  for (const { id, label, groups, column, placesOf, toCome } of groupings) {
+  // Round LM-C348: nor how many cases a customer had before: when a log begins nobody had any.
+  for (const { id, label, groups, column, placesOf, toCome } of groupings.filter(({ column, label }) => !column || earlierOf(label) === undefined)) {
     if (column && saysWhen(label)) continue;
     const large = [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS), own = large.map((): number[] => []);
     if (!large.length) continue;

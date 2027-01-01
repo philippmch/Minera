@@ -14,6 +14,8 @@ constexpr std::size_t kFilterCountCopyLimit = 600'000;
 // whole cases, beside events taken off or read under other names. Such a count
 // needs a copy of a few cases at a time only, however big the log is.
 bool filters_case_by_case(minera::LogFilterOptions rest) {
+  // Round LM-C348: a column that looks at the other cases needs all of them at once.
+  if (std::any_of(rest.own_columns.begin(), rest.own_columns.end(), [](const auto& column) { return minera::looks_at_other_cases(column); })) return false;
   if (rest.time_mode == minera::TimeFilterMode::events) {
     rest.time_from.clear();
     rest.time_to.clear();

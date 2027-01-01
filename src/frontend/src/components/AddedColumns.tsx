@@ -23,7 +23,7 @@ export function AddColumnButton({ className = "btn-ghost" }: { className?: strin
 export function AsColumnButton({ column }: { column: AddedColumn | null }) {
   const actions = useContext(AddedColumnsContext);
   if (!actions || !column || actions.columns.some(({ terms }) => JSON.stringify(terms) === JSON.stringify(column.terms))) return null;
-  return <button type="button" className="btn-ghost" disabled={actions.busy} onClick={() => actions.onForm(undefined, column)} title={`Add “${column.name}” as a column of every case, for tables, filters, Compare and the downloads`}>As a column…</button>;
+  return <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={actions.busy} onClick={() => actions.onForm(undefined, column)} title={`Add “${column.name}” as a column of every case, for tables, filters, Compare and the downloads`}>As a column…</button>;
 }
 
 /** The columns added, each with its way of being worked out, above the log. */

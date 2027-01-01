@@ -5,6 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { saysWhose } from "./whose-cases";
 import { OWNER_KEY } from "./owner-key";
 import { holdsKinds, namesKinds, newestOf, noteKinds } from "./kind-names";
 import { tellsHowFarSlices } from "./as-soon";
@@ -33,7 +34,7 @@ import { cleanRenames, lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, roomForTimes, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
 import { APART, conditionColumns, holdsDates, type CaseCondition } from "./case-conditions";
-import { holdsTime, judgedByTime, saysWay, timeBetweenSteps } from "./time-columns";
+import { earlierOf, holdsTime, judgedByTime, saysWay, timeBetweenSteps } from "./time-columns";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import { oldValueColumn } from "./csv-activity-join";
@@ -150,8 +151,9 @@ export interface AttributeBreakdown {
    * Round LM-C301: nor of a yes or no to whether a step was done, or of the stage a case has come to ("path" as well, done-flags.ts).
    * Round LM-C331: nor of the hours booked on each step, or what these cost ("work"); what they come to for a case is still compared.
    * Round LM-C327: nor of the number of a case's part ("A1", "A2" of a sample's blocks, "piece"): see case-pieces.ts.
+   * Round LM-C348: nor of a column of the reader's own that counts the earlier cases of each customer ("earlier"), where these are told of by the customer.
    */
-  restates?: "step" | "duration" | "work" | "case" | "path" | "code" | "result" | "piece";
+  restates?: "step" | "duration" | "work" | "case" | "path" | "code" | "result" | "piece" | "earlier";
   /** Round LM-C227: the column with the words of a "code". */
   sameAs?: string;
   /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
@@ -1356,6 +1358,10 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   // Round LM-C239: and the waits between its steps are all of it; how often a step was done so far says which way it went.
   for (const entry of result) if (!entry.restates && (entry.level === "case" ? holdsTime(entry.key) : timeBetweenSteps(entry.key))) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
+  for (const entry of result) {
+    const key = entry.level === "case" && !entry.restates ? earlierOf(entry.key) : undefined, whose = key && result.find((other) => other !== entry && (other.level === "case" ? key === `case:${other.key}` || key === other.key : key === other.key));
+    if (whose && saysWhose(whose)) { entry.restates = "earlier"; entry.sameAs = whose.key; }
+  }
   // Round LM-C327: nor that the first of a case's blocks lies in the processor until all of them are out.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && entry.values.length > 1 && numbersPieces(traces, entry.key)) entry.restates = "piece";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)

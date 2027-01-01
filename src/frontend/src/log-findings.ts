@@ -31,6 +31,7 @@ import { sharedSlices, type Slices } from "./slices";
 import { readingSlices, type Reading } from "./readings";
 import { besideSlices } from "./two-numbers";
 import { changeSlices } from "./often-changed";
+import { againSlices } from "./cases-again";
 import { readingWaitSlices, withBesideWaits, type ReadingWait } from "./reading-waits";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
@@ -131,8 +132,8 @@ const readAt = sharedSlices<{ readings: Reading[]; waits: ReadingWait[]; also?: 
 export const readNumberSlices = (asked: FindingsAsked): Slices<{ readings: Reading[]; waits: ReadingWait[]; /** Further columns of which that says it all. */ also?: readonly string[] }> => readAt(asked.traces, keyOf(asked), function* () {
   if (noProcess(asked.traces)) return { readings: [], waits: [] };
   const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null);
-  const measure = asked.measure ?? calendarSeconds, beside = yield* besideSlices(asked.traces, cases, asked.breakdowns, measure), changes = yield* changeSlices(asked.traces, cases, asked.breakdowns, measure);
-  return { also: beside.also, readings: yield* readingSlices(asked.traces, cases, asked.breakdowns, [...beside.readings, ...changes.readings]), waits: withBesideWaits(yield* readingWaitSlices(asked.traces, cases, asked.breakdowns, measure), [...beside.waits, ...changes.waits.filter((item) => !beside.waits.some((other) => other.beside.key === item.beside.key))]) };
+  const measure = asked.measure ?? calendarSeconds, beside = yield* besideSlices(asked.traces, cases, asked.breakdowns, measure), changes = yield* changeSlices(asked.traces, cases, asked.breakdowns, measure), again = yield* againSlices(asked.traces, cases, asked.breakdowns, measure);
+  return { also: [...beside.also ?? [], ...asked.breakdowns.filter(({ restates }) => restates === "earlier").map(({ key }) => key)], readings: yield* readingSlices(asked.traces, cases, asked.breakdowns, [...beside.readings, ...changes.readings, ...again.readings]), waits: withBesideWaits(yield* readingWaitSlices(asked.traces, cases, asked.breakdowns, measure), [...beside.waits, ...changes.waits.filter((item) => !beside.waits.some((other) => other.beside.key === item.beside.key)), ...again.waits]) };
 });
 
 /** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers. */

@@ -944,6 +944,15 @@ list of rows, each column followed by what it is worked out from:
   moment to another in units of so many seconds, then the working slots, the
   column of the steps' starts and whether its dates begin with the day). A case
   that lacks one of the numbers gets no value.
+- Two terms look at the other cases of the log with the same value in a column (a
+  customer, a machine), of which a case's first step with one counts:
+  `["+","earlier","Customer","any"]` is how many began before the case, with
+  `"open"` how many of those had not had their last step by then;
+  `["+","since","Customer","ended","86400"]` is the time from the last one to the
+  start of the case, in units of so many seconds: from when the one that went on
+  longest ended (0 while it still goes on), with `"began"` from when the last of
+  them began. The first case of a customer has no such time. They are worked out
+  on the log as opened, before any filter, and are refused in a step column.
 - `["column","Approver","taken","org:resource","Approve","last"]` (what a column
   holds at a step, the last or the first time it is done).
 

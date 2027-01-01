@@ -18,7 +18,7 @@ import { inChunks, type Slices } from "./slices";
 import { inOrder } from "./sorted";
 import { jumpOfSlices } from "./step-limits";
 import { middleOf } from "./timing-overview";
-import { type Beside, type BesideWait, besideWords } from "./two-numbers";
+import { type Beside, type BesideWait, besideWords, casesWith } from "./two-numbers";
 import type { Trace } from "./types";
 
 /** From the step with the number to the next one, from the one before to it, and the step itself; round LM-C345: and all of the case. */
@@ -103,12 +103,14 @@ export function readingLimitWords({ key, from, until, above, beside, step }: Pic
   const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return `${key} ${until === undefined ? bandWords(above ? fromWords(from) : belowWords(from)) : `of ${number(from)} to under ${number(until)}`}`;
 }
-export const readingWaitCases = (item: ReadingWait, names: readonly string[]): string => `cases with ${item.beside ? besideWords(item.beside, names).join("") : `${readingLimitWords(item, names)} at “${names[item.step]}”`}`;
+export const readingWaitCases = (item: ReadingWait, names: readonly string[]): string => `cases ${casesWith(item.beside)}${item.beside ? besideWords(item.beside, names).join("") : `${readingLimitWords(item, names)} at “${names[item.step]}”`}`;
 
 /** "From “Checked” with Temperature of 70 or more to “Approved” it typically takes 3.8 days, otherwise 1.1 days." */
 export function readingWaitSentence(item: ReadingWait, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const { way, step, other, median, othersMedian } = item, own = `“${names[step]}”`, beside = other === null ? "" : other === step ? "doing it again" : `“${names[other]}”`, words = readingLimitWords(item, names), end = `, otherwise ${duration(othersMedian)}.`;
-  if (way === "whole") return ["Cases with ", { b: words }, ` typically take ${duration(median)}${end}`];
+  if (way === "whole") return [`Cases ${casesWith(item.beside)}`, { b: words }, ` typically take ${duration(median)}${end}`];
+  // Round LM-C348: that is of the case, not of the step.
+  if (item.beside?.by === "again") return [`From ${own} to ${beside} it typically takes ${duration(median)} in cases `, { b: words }, end];
   return way === "work" ? [`${own} with `, { b: words }, ` typically takes ${duration(median)}${end}`]
     : way === "after" ? [`From ${own} with `, { b: words }, ` to ${beside} it typically takes ${duration(median)}${end}`]
     : [`From ${other === step ? own : beside} to ${other === step ? "doing it again" : own} with `, { b: words }, ` it typically takes ${duration(median)}${end}`];

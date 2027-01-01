@@ -163,6 +163,16 @@ int main(int argc, char** argv) {
          number(left, "cases") == 60 && number(left, "events") == 120 && has(left, R"("step_conditions":[180,140])"), describe(left));
   expect("the same mined", number(mined_left, "event_count") == 120, describe(mined_left));
 
+  // Round LM-C348: how many orders of the region came before one: 48 of West, 12 of Nord, in the whole log and not in parts of it.
+  const std::string kBefore = R"(["column","Before","number"],["+","earlier","Region","any"])";
+  const auto before = post("/api/own-columns", columns("[" + kBefore + "]"));
+  expect("the cases before one", has(before, R"("name":"Before","filled":60,"distinct":48,)") && has(before, R"("numbers":{"min":0,)") && has(before, R"("max":47,"sum":1194})"), describe(before));
+  Items later = columns("[" + kAgain + "," + kBefore + "]");
+  later.push_back({"case_conditions_json", R"([["1","is","number","case:Before","","12",""]])", "", ""});
+  const auto later_counted = post("/api/filter-count", later);
+  const auto later_mined = mine(later);
+  expect("filters ask about them", number(later_counted, "cases") == 36 && number(later_mined, "trace_count") == 36, describe(later_counted) + "\n  " + describe(later_mined));
+
   const auto refused = [&](const std::string& what, const std::string& rows) {
     const auto answer = post("/api/own-columns", columns(rows));
     expect(what, answer && answer->status == 400 && has(answer, "\"error\""), describe(answer));

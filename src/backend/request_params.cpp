@@ -1343,6 +1343,17 @@ std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
       term.kind = Term::Kind::distinct;
       term.key = at(2);
       term.step = at(3);
+    } else if (kind == "earlier") {
+      term.kind = Term::Kind::earlier;
+      term.key = at(2);
+      if (at(3) != "any" && at(3) != "open") throw refuse("of earlier cases any or those still open are counted");
+      term.which = at(3) == "open" ? Term::Which::open : Term::Which::any;
+    } else if (kind == "since") {
+      term.kind = Term::Kind::since;
+      term.key = at(2);
+      if (at(3) != "ended" && at(3) != "began") throw refuse("the time since the last case is counted from when it ended or began");
+      term.which = at(3) == "began" ? Term::Which::began : Term::Which::ended;
+      term.unit = parse_finite_double(trim_text(at(4)), kName);
     } else if (kind == "constant") {
       term.kind = Term::Kind::constant;
       term.number = parse_finite_double(trim_text(at(2)), kName);

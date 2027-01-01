@@ -14,10 +14,12 @@ export type WhichValue = "last" | "first" | "sum" | "mean" | "least" | "largest"
 /** One number of a case, and what is done with it to those before it. */
 export interface ColumnTerm {
   sign: TermSign;
-  /** A number in a column, how often a step is done (without one: how many events), how many different values a column has, a time, or a number itself. Round LM-C239, of a column of steps: the how-manieth time the step is done in its case, and the how-manieth step of the case it is. */
-  kind: "value" | "times" | "distinct" | "time" | "constant" | "turn" | "place";
+  /** A number in a column, how often a step is done (without one: how many events), how many different values a column has, a time, or a number itself. Round LM-C239, of a column of steps: the how-manieth time the step is done in its case, and the how-manieth step of the case it is. Round LM-C348: how many cases with the same value of `key` began before this one, and how long since the last of them (`others`). */
+  kind: "value" | "times" | "distinct" | "time" | "constant" | "turn" | "place" | "earlier" | "since";
   key?: string;
   step?: string;
+  /** Of "earlier": all of them, or only those still open; of "since": from when the last one ended, or began. */
+  others?: "any" | "open" | "ended" | "began";
   /** "before" and "after": what the step right beside it says, of a column of steps. */
   which?: WhichValue;
   from?: CaseMoment;
@@ -63,6 +65,7 @@ export function addedColumnRows(columns: readonly AddedColumn[]): string[][] {
     [each ? "step column" : "column", name, kind],
     ...terms.map((term) => [term.sign, term.kind, ...term.kind === "value" ? [term.key ?? "", term.step ?? "", term.which ?? "last"]
       : term.kind === "times" ? [term.step ?? ""] : term.kind === "distinct" ? [term.key ?? "", term.step ?? ""] : term.kind === "constant" ? [String(term.number ?? 0)] : term.kind === "turn" || term.kind === "place" ? []
+        : term.kind === "earlier" ? [term.key ?? "", term.others ?? "any"] : term.kind === "since" ? [term.key ?? "", term.others ?? "ended", String(term.unit ?? 86_400)]
         : [...moment(term.from), ...moment(term.to), String(term.unit ?? 86_400), term.workingSlots ?? "", term.startColumn ?? "", term.startDayFirst ? "true" : ""]]),
   ]);
 }
@@ -81,6 +84,8 @@ function termWords(term: ColumnTerm, each = false): string {
   if (term.kind === "times") return term.step ? `how often “${term.step}” is done` : "the number of events";
   if (term.kind === "distinct") return term.key === "org:resource" ? `the number of people${at}` : `the number of different values of ${shown(term.key)}${at}`;
   if (term.kind === "time") return `the ${term.unitName ?? "days"} from ${momentWords(term.from, each)} to ${momentWords(term.to, each)}`;
+  if (term.kind === "earlier") return term.others === "open" ? `how many other cases with the same ${shown(term.key)} were open when it began` : `how many cases with the same ${shown(term.key)} began before it`;
+  if (term.kind === "since") return `the ${term.unitName ?? "days"} since the last case with the same ${shown(term.key)} ${term.others === "began" ? "began" : "ended"}`;
   if (term.kind === "turn") return "how often the step was done so far in the case";
   if (term.kind === "place") return "its place among the steps of the case";
   return `${WHICH[term.which ?? "last"]}${shown(term.key)}${term.which === "before" || term.which === "after" ? ` at the step ${term.which}` : at}`;
