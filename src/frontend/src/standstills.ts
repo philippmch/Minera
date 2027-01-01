@@ -21,6 +21,7 @@ import { beginTogether, caseSpanSlices, dayWords } from "./case-groups";
 import type { ComparisonText } from "./compare";
 import { clockDay, clockOffset, UTC_CLOCK, type LogClock } from "./log-clock";
 import type { LogCases } from "./over-time";
+import { onlyOpen } from "./still-open";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { inOrder } from "./sorted";
@@ -77,7 +78,7 @@ const weekday = (day: number) => ((day + 3) % 7 + 7) % 7;
 
 /** `sinceOf`: round PD: asked for the running cases and again for the cases' ends. */
 const everyOf = sharedSlices<Found[]>(), sinceOf = sharedSlices<Found[]>(), standstillsOf = sharedSlices<Standstill[]>();
-export const standstillSlices = ({ table }: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> => standstillsOf(table, [clock, measure], () => toldSlices(table, clock, measure));
+export const standstillSlices = ({ table }: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> => standstillsOf(table, [clock, measure, onlyOpen()], function* () { /* Round LM-C357: what was done is not in a list of what is open. */ return onlyOpen() ? [] : yield* toldSlices(table, clock, measure); });
 
 function* toldSlices(table: LogCases["table"], clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> { return mostOf(yield* everyOf(table, [clock, measure], () => foundSlices(table, clock, measure))); }
 
@@ -87,6 +88,7 @@ function* toldSlices(table: LogCases["table"], clock: LogClock, measure: SpanMea
  * is said of each of them, is known to whoever set the filter.
  */
 export function* standstillsKeptSlices(whole: LogCases["table"], kept: LogCases["table"], clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> {
+  if (onlyOpen()) return [];
   const all = yield* everyOf(whole, [clock, measure], () => foundSlices(whole, clock, measure)), size = kept.ids.length;
   if (!all.length || !size) return [];
   const places = new Map<string, number>(), here = new Int32Array(size).fill(-1);

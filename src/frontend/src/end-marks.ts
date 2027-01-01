@@ -49,6 +49,8 @@ export function showEndMarksOf(log: string): void { shown = log; }
 export const shownEndMarks = (): readonly string[] => endMarksOf(shown);
 export const useShownEndMarks = (): readonly string[] => useSyncExternalStore(subscribe, shownEndMarks, shownEndMarks);
 export const markEnd = (step: string): void => { if (!shownEndMarks().includes(step)) setEndMarks(shown, [...shownEndMarks(), step]); };
+/** Round LM-C357: stands among the marks where somebody says that not all cases of a list are open (open-list.ts), whichever step they are over with. */
+export const SOME_OVER = "\u0000some over";
 export const unmarkEnd = (step: string): void => setEndMarks(shown, shownEndMarks().filter((other) => other !== step));
 
 /** 1 for each step that is an end: at least half of the cases with it end there, or it was marked as one. */

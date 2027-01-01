@@ -28,7 +28,7 @@ export const OPEN_ROWS = 2;
 function withOpenRows<Of>(unended: Uint8Array | null, ids: readonly string[], lastOf: (of: Of) => (index: number) => number, of: Of, end: number): Uint8Array | null {
   const open = openByRows(ids, lastOf(of), end);
   if (!open) return unended;
-  for (let index = 0; index < open.length; index++) open[index] = unended?.[index] ? unended[index] : open[index] && (shownStillOpen()?.seen ? 1 : OPEN_ROWS);
+  for (let index = 0; index < open.length; index++) open[index] = unended?.[index] ? unended[index] : open[index] && (shownStillOpen()?.seen || shownStillOpen()?.listed ? 1 : OPEN_ROWS);
   return open;
 }
 const unendedOf = sharedSlices<Uint8Array | null>();

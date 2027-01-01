@@ -246,7 +246,9 @@ export function durationFigures(compared: Pick<Comparison, "ends" | "groups" | "
   const [a, b] = compared.groups, { far } = compared;
   // Round LM-C165: whoever leaves off at the second step was not quick.
   if (far && !mostlyOpen(compared)) { const end = far.steps.length - 1, [one, two] = far.groups.map(({ came, of }) => shareText(came[end], of[end])); return [[`Get to “${compared.names[far.steps[end]]}”`, one, two], ["Typical duration of those that get to the end", shown(far.typical[0]), shown(far.typical[1])]]; }
-  return mostlyOpen(compared) ? [["Typically taken so far", shown(a.median), shown(b.median)]]
+  // Round LM-C357: of a list of open cases all still run, on both sides.
+  const { ends: { running } } = compared, allOpen = running[0] > 0 && running[0] === a.cases && running[1] === b.cases;
+  return mostlyOpen(compared) || allOpen ? [["Typically taken so far", shown(a.median), shown(b.median)]]
     : [["Half finish within", shown(a.median), shown(b.median)], ["Nine in ten finish within", shown(a.p90), shown(b.p90)], ["Average duration", shown(a.mean), shown(b.mean)]];
 }
 

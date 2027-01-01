@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
+import { markEnd, SOME_OVER, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
 import { endsReached, howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { openWords } from "../still-open";
@@ -94,6 +94,23 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
         {" "}If they are finished all the same, say so: <button type="button" className="link-button" onClick={() => markEnd(open.end!.lasting![0])}>“{cutName(open.end.lasting[0])}” is an end</button>.
     </FoldingNote>
   );
+  // Round LM-C357: of a list of open cases nothing is to be left out, and there are no others to hold them against.
+  if (open.end?.listed) {
+    const all = open.end.ids.length === open.total, { unended = [], listedBy } = open.end, short = `The log ${listedBy === undefined ? "seems to hold" : "holds"} only cases that are still open`;
+    return (
+      <FoldingNote open={unfolded} className="open-cases-note reveal" label="A list of open cases"
+        short={<strong>{short}</strong>}
+        actions={<>
+          <button type="button" className="btn-ghost" onClick={() => markEnd(SOME_OVER)} title="Tells the finished cases by the step they end with, as in any other log. You can take it back here">Some of them are finished</button>
+          <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
+        </>}>
+        <strong>{short}</strong>{listedBy === undefined ? ": few of them began long ago, and those that did were worked on until lately, while the cases of their time that are over are missing." : `, as their “${listedBy}” says.`}
+          So {all ? `all ${count}` : count} count as still running when the log ends ({timeText(open.end.at)}), and how long they have taken so far says how long ago they began{open.end.age ? <>: half of them <strong>{shown(open.end.age)} or more</strong> before that</> : ""}.
+          {unended.length > 0 && <>{" "}Most stand at {unended.slice(0, SHOWN_STEPS).map(({ activity, name, cases }, index) => <span key={activity} title={name}>{index > 0 ? ", " : ""}“{cutName(name)}” ({numberFormat.format(cases)})</span>)}{unended.length > SHOWN_STEPS ? ` and ${unended.length - SHOWN_STEPS} more step${unended.length === SHOWN_STEPS + 1 ? "" : "s"}` : ""}; Timing says since when.</>}
+          {" "}How long the whole process takes can only be told from a log that holds the finished cases too.
+      </FoldingNote>
+    );
+  }
   return (
     <FoldingNote open={unfolded} className="open-cases-note reveal" label="Cases cut short by the log's time frame"
       short={<><strong>{[...(open.end ? [open.end.seen ? `${numberFormat.format(open.end.ids.length)} case${open.end.ids.length === 1 ? " is" : "s are"} not over when the file last shows ${open.end.ids.length === 1 ? "it" : "them"}` : `${runningWords(open.end.ids.length)} still running when the log ends`] : []), ...(open.start ? [`${runningWords(open.start.ids.length)} already running when it begins`] : [])].join(", ")}</strong>
@@ -248,7 +265,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
 }
 
 /** Round LM-C152: an export of all cases that were touched in a quarter holds of those started before it only the ones still open then. */
-export function CarriedCasesNote({ ids, of = 0, by, day, typical, onFilter, busy = false }: { ids: readonly string[]; /** Cases of the log. */ of?: number; /** Round LM-C311: the step the log's cases were chosen by. */ by?: string; day: string; /** Round LM-C153: how long a case typically takes with them and without, in words. */ typical?: readonly [string, string]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
+export function CarriedCasesNote({ ids, of = 0, by, mostly, day, typical, onFilter, busy = false }: { ids: readonly string[]; /** Cases of the log. */ of?: number; /** Round LM-C311: the step the log's cases were chosen by. */ by?: string; /** Round LM-C357: more than half of the log's cases. */ mostly?: boolean; day: string; /** Round LM-C153: how long a case typically takes with them and without, in words. */ typical?: readonly [string, string]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
   const [dismissed, setDismissed] = useState("");
   if (dismissed === day) return null;
   // Round LM-C311: a list of all arrivals of a year is whole: nothing is to be left out of it, but the bookings of the year before are no picture of that year.
@@ -258,6 +275,15 @@ export function CarriedCasesNote({ ids, of = 0, by, day, typical, onFilter, busy
       actions={<button type="button" className="btn-ghost" onClick={() => setDismissed(day)}>Not now</button>}>
       <strong>The log seems to hold the cases that came to “{by}” from {day} on</strong>: of those started before, {numberFormat.format(ids.length)} are in it, the ones that took until then, and the quicker ones of their time are missing.
         So what changed over time is told from the cases started since. All other figures count every case.
+    </FoldingNote>
+  );
+  // Round LM-C357: of a list of the cases closed in a time no longer than they take nothing is to be left out either: what began since is in it only where it was over quickly.
+  if (mostly) return (
+    <FoldingNote open={false} className="open-cases-note carried-cases-note" label="How the log's cases were chosen"
+      short={<strong>The log seems to hold the cases that ended since {day}</strong>}
+      actions={<button type="button" className="btn-ghost" onClick={() => setDismissed(day)}>Not now</button>}>
+      <strong>The log seems to hold the cases that ended since {day}</strong>: {numberFormat.format(ids.length)} of its {numberFormat.format(of)} cases started before then, and of those started since it has only the ones that were over quickly.
+        So cases that started early and late cannot be compared, and changes over time are hardly told. All other figures count every case.
     </FoldingNote>
   );
   // Round LM-C200: a few that change no figure are one line, as those still running are.
@@ -277,7 +303,9 @@ export function CarriedCasesNote({ ids, of = 0, by, day, typical, onFilter, busy
 }
 
 /** Round LM-C118: the steps marked as an end of the process, each with the way back. */
-function EndMarksNote({ marked }: { marked: readonly string[] }) {
+function EndMarksNote({ marked: all }: { marked: readonly string[] }) {
+  const marked = all.filter((step) => step !== SOME_OVER);
+  if (!marked.length) return <p className="end-marks-note" role="note" aria-label="Steps marked as an end">Some of these cases are finished, as you said. <button type="button" className="link-button" title="Count all of them as still open again" onClick={() => unmarkEnd(SOME_OVER)}>Take back</button></p>;
   return (
     <p className="end-marks-note" role="note" aria-label="Steps marked as an end">
       Cases that end with {marked.map((step, index) => <span key={step}>{index === 0 ? "" : index === marked.length - 1 ? " or " : ", "}“{step}”{" "}

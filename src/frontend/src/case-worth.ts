@@ -11,7 +11,7 @@ import { RUNNING, STOPPED, runningCaseSlices, stalledCasesOf } from "./case-targ
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
 import { OPEN_ROWS, unendedSlices } from "./open-steps";
-import { openWords } from "./still-open";
+import { onlyOpen, openWords } from "./still-open";
 import { hours, type SheetTable } from "./sheet-export";
 import { hiddenKey, inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
@@ -78,7 +78,7 @@ export function* casesInWholeSlices<C extends { table: FlatCases; running: Uint8
   const states = whole ? yield* keptStateSlices(whole, cases) : null;
   return states ? { ...cases, running: states } : cases;
 }
-const haveEnds = (whole: FlatCases, running: Uint8Array) => running.reduce((sum, state) => sum + Number(state === 0), 0) >= FEWEST_FINISHED * whole.ids.length;
+const haveEnds = (whole: FlatCases, running: Uint8Array) => onlyOpen() || running.reduce((sum, state) => sum + Number(state === 0), 0) >= FEWEST_FINISHED * whole.ids.length;
 
 /** From this part of the cases kept on, unfinished ones are what was filtered for, and their durations are only how long they have taken so far. */
 export const ALL_STAND = 0.95;
@@ -122,7 +122,7 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
       if (own) own.push(index); else at.set(steps[last], [index]);
     }
   });
-  if (!ending && timed - unfinished < FEWEST_FINISHED * timed) return [];
+  if (!ending && !onlyOpen() && timed - unfinished < FEWEST_FINISHED * timed) return [];
   // Round LM-C252: 53 invoices that wait 18 days for what takes one were none of them there "longer than usual".
   const ahead = yield* stillAhead(table, end, [...at.values()].flat());
   const rows: StepStanding[] = [], unended = yield* unendedSlices(table, end), stalled = waiting ?? (yield* stalledCasesOf(table, end));
@@ -167,6 +167,8 @@ export function aheadWords(rows: readonly StepStanding[]): string {
 export function standingWords(rows: readonly StepStanding[], last = false): string {
   const { cases } = standingTotal(rows), ongoing = rows.reduce((sum, row) => sum + (row.ongoing ?? 0), 0), one = cases === 1;
   if (last) return `still ${one ? "goes" : "go"} on`;
+  // Round LM-C357: the file holds open cases alone (open-list.ts), at whichever step they stand.
+  if (onlyOpen()) return `${one ? "is" : "are"} still open`;
   // Round LM-C299: or the file has steps of theirs that nobody has done yet (still-open.ts).
   const undone = rows.reduce((sum, row) => sum + (row.undone ?? 0), 0);
   if (!ongoing && !undone) return `${one ? "has" : "have"} got no further than a step most cases go on from`;

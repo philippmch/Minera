@@ -15,6 +15,7 @@ import { helped, type HelpWanted } from "./finding-help";
 import { clockDay, type LogClock } from "./log-clock";
 import type { LogCases } from "./over-time";
 import type { QueueCourse } from "./queue-waits";
+import { onlyOpen } from "./still-open";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { placed } from "./sorted";
@@ -89,11 +90,12 @@ const median = (values: Float64Array) => values.length ? placed(values, Math.max
 const growingOf = sharedSlices<GrowingWait[]>();
 /** `dayHours`: `measure` counts working hours only, this many a day; null for the calendar. `wanted`: by a helper thread of the log, where it has one. */
 export const growingWaitSlices = ({ table, end }: Pick<LogCases, "table" | "end">, clock: LogClock, measure: SpanMeasure, dayHours: number | null, wanted?: HelpWanted): Slices<GrowingWait[]> =>
-  growingOf(table, [end, clock, measure, dayHours], () => { const own = () => findGrowing(table, end, clock, measure, dayHours); return wanted ? helped("growing", wanted, own, clock) : own(); });
+  growingOf(table, [end, clock, measure, dayHours, onlyOpen()], () => { const own = () => findGrowing(table, end, clock, measure, dayHours); return wanted ? helped("growing", wanted, own, clock) : own(); });
 
 function* findGrowing(table: LogCases["table"], end: number, clock: LogClock, measure: SpanMeasure, dayHours: number | null): Slices<GrowingWait[]> {
   const { names, ids, offsets, steps, ends, starts } = table, size = ids.length, width = names.length;
-  if (size < FEWEST) return [];
+  // Round LM-C357: of an open list's early cases there are only those that waited long.
+  if (size < FEWEST || onlyOpen()) return [];
   // Round LM-C227: times counted from each case's own start say nothing of who stood in front of whom.
   if (beginTogether(yield* caseSpanSlices(table, measure))) return [];
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];

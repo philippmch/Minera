@@ -169,7 +169,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C254: what comes next for them, and whose turn it is.
   const comesNext = useSliced<ComesNext | null>(() => cases && standing?.length ? comesNextSlices(standing, cases.table, whole) : known(null), [standing, cases, whole], small && smallBeside(whole));
   // Round LM-C252: "half the cases finish within 7.3 hours" was said of 53 invoices none of which goes on.
-  const unfinished = filtered && standing !== null && standingTotal(standing).cases >= ALL_STAND * data.trace_count;
+  const unfinished = (filtered || endings?.open?.end?.listed === true) && standing !== null && standingTotal(standing).cases >= ALL_STAND * data.trace_count;
   // Round LM-C278: nor of policies that last until they are cancelled.
   const last = casesLast(endings), soFar = unfinished || last;
   const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount, cases) : known(null), [cases, amount?.values], small);

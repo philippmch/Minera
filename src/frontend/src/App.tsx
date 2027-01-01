@@ -184,6 +184,7 @@ import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./sy
 import { stillOpenIn } from "./overdue-rows";
 import { showStillOpen } from "./still-open";
 import { statedOpenInXes } from "./stated-open";
+import { openListIn } from "./open-list";
 import { watchedIn } from "./watched-until";
 import { carryEndMarks, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
@@ -1186,7 +1187,9 @@ export default function App() {
         const untimed = analysis?.trace_summary?.untimed_rows, spanNow = analysis ? logSpan(analysis) : null, clockNow = analysis ? dataClock(analysis) : undefined;
         const stillOpen = untimed && !untimed.events && untimed.missing > 0 && spanNow && clockNow ? await stillOpenIn(file, options.delimiter ?? ",", options, clockNow, spanNow[1]) : !spanNow ? null : /\.xes(\.gz)?$/i.test(file.name)
           ? await statedOpenInXes(file, [...analysis?.case_attributes ?? [], ...analysis?.event_attributes ?? []].map(({ key }) => key), xesActivityAttribute ?? "concept:name", spanNow[1])
-          : await watchedIn(file, options.delimiter ?? ",", options, spanNow[1]);
+          : await watchedIn(file, options.delimiter ?? ",", options, spanNow[1])
+          // Round LM-C357: nor is any over in a file of the open ones alone.
+          ?? await openListIn(file, options.delimiter ?? ",", options, spanNow[1], analysis?.activities ?? []);
         if (!accepts()) return;
         const chosen = chosenColumns(miningOptions, joinedFileChoice(picked));
         rememberUnnamedZone(descriptor.source_id, noZone);

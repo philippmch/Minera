@@ -673,7 +673,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C254: those that wait at such hours too; that a payment run is on Thursdays is of no cases in particular.
   const ofWeek = (item: WeekFinding) => { if (item.kind !== "days" || item.by || item.where || item.theirs) of(casesAt(item.ids, weekCasesWords(item, activityNames), total)); };
   // Round LM-C252: of cases kept as they wait, where they stand says more than the path they have come so far and the waits behind them.
-  const stand = allStand(f) ? standSentence(f.standing!, data.trace_count, duration) : null;
+  const stand = allStand(f) ? standSentence(f.standing!, data.trace_count, duration, f.endings?.open?.end?.listed) : null;
+  // Round LM-C357: of a file of open cases alone that is the first thing to know.
+  const listed = f.endings?.open?.end?.listed ? f.endings.open.end : null;
+  if (listed) tell(null, [{ b: `The log ${listed.listedBy === undefined ? "seems to hold" : "holds"} only cases that are still open` }, `${listed.listedBy === undefined ? " when it ends" : ` by their “${listed.listedBy}”`}. How long they have taken so far says how long ago they began${listed.age ? ": half of them " : "."}`, ...(listed.age ? [{ b: `${duration(listed.age)} or more` }, " before that."] : [])]);
   if (stand && f.summary && f.summary.max > 0) tell(null, [
     "Up to the last step so far half the cases took ", { b: duration(f.summary.median) }, ` or less, nine in ten ${duration(f.summary.p90)} or less; the longest ${duration(f.summary.max)}.`,
   ]);
@@ -1202,7 +1205,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
   // Round LM-C310: "half the cases finish within 31 days" of accounts most of which are still active says little: how long those took that are over does.
   const open = f.endings?.open, seen = open?.end?.seen, over = open && open.othersMedian && open.allMedian !== null && 2 * running > open.total && duration(open.othersMedian) !== duration(open.allMedian) ? duration(open.othersMedian) : null;
-  if (running && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${seen ? running === 1 ? "is" : "are" : running === 1 ? "was" : "were"} ${seen ? "not over when the file last shows them" : "probably still running when the log ends"}, so ${running === 1 ? "its duration reads" : "their durations read"} short${over ? ": those that are over typically took " : "."}`, ...(over ? [{ b: over }, "."] : [])]);
+  if (running && !open?.end?.listed && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${seen ? running === 1 ? "is" : "are" : running === 1 ? "was" : "were"} ${seen ? "not over when the file last shows them" : "probably still running when the log ends"}, so ${running === 1 ? "its duration reads" : "their durations read"} short${over ? ": those that are over typically took " : "."}`, ...(over ? [{ b: over }, "."] : [])]);
   if (!along && mostStop(f.endings?.stopped)) {
     // Round LM-C87: where most cases leave off, how many get to the end is the finding.
     const { total, steps } = f.endings!.stopped!, { got, there, failed, wrong } = endsReached(f.endings!.stopped!), named = (names: readonly string[]) => names.slice(0, 3).map((name) => `“${name}”`).join(", ");
@@ -1889,12 +1892,13 @@ const stillCounted = (f: ReportFindings): string => casesLast(f.endings) ? "thos
 /** Whether how long cases take is how long they took so far: the filters keep unfinished ones alone, or they last until something ends them. */
 const soFar = (f: ReportFindings): boolean => allStand(f) || casesLast(f.endings);
 /** Round LM-C252: whether the filters keep (nearly) nothing but unfinished cases. */
-const allStand = ({ allCases, standing, data }: ReportFindings): boolean => Boolean(allCases) && standingTotal(standing ?? []).cases >= ALL_STAND * data.trace_count;
+const allStand = ({ allCases, standing, data, endings }: ReportFindings): boolean => (Boolean(allCases) || endings?.open?.end?.listed === true) && standingTotal(standing ?? []).cases >= ALL_STAND * data.trace_count;
 /** "They stand at “Invoice registered” (50 cases, typically for 18.2 days so far) and “Block removed” (3, for 12 days)." */
-function standSentence(standing: readonly StepStanding[], cases: number, duration: (seconds: number) => string): ReportText[] {
+function standSentence(standing: readonly StepStanding[], cases: number, duration: (seconds: number) => string, /** Round LM-C357: of a list of open cases, which ones lie is what it is opened for. */ listed = false): ReportText[] {
+  const { long } = standingTotal(standing);
   const rows = [...standing].sort((a, b) => b.cases.length - a.cases.length), named = rows.slice(0, rows.length > STANDS ? STANDS - 1 : STANDS), others = rows.slice(named.length).reduce((sum, row) => sum + row.cases.length, 0);
   const every = rows.length === 1 && rows[0].cases.length === cases, last = named.length - 1 + Number(others > 0);
-  return ["They stand at ", ...named.flatMap(({ activity, cases: own, median }, at): ReportText[] => [at === 0 ? "" : at === last ? " and " : ", ", { b: `“${activity}”` }, ` (${every ? "all" : at ? count(own.length) : counted(own.length, "case")}, ${at ? "" : "typically "}${median < 1 ? "just arrived" : `for ${duration(median)}${at ? "" : " so far"}`})`]), ...(others ? [` and ${count(others)} at other steps`] : []), "."];
+  return ["They stand at ", ...named.flatMap(({ activity, cases: own, median }, at): ReportText[] => [at === 0 ? "" : at === last ? " and " : ", ", { b: `“${activity}”` }, ` (${every ? "all" : at ? count(own.length) : counted(own.length, "case")}, ${at ? "" : "typically "}${median < 1 ? "just arrived" : `for ${duration(median)}${at ? "" : " so far"}`})`]), ...(others ? [` and ${count(others)} at other steps`] : []), ".", ...(listed && long ? [" ", { b: count(long) }, ` of them ${long === 1 ? "has" : "have"} been there longer than nearly all others needed to go on.`] : [])];
 }
 function standingBlocks({ standing, amount, duration, data, comesNext, endings }: ReportFindings): ReportBlock[] {
   if (!standing?.length) return [];

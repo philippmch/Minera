@@ -16,6 +16,8 @@ export interface CarriedOver {
   at: number;
   /** Round LM-C153: how long the cases typically take (seconds), with them and without. */
   typical: readonly [number, number];
+  /** Round LM-C357: more than half of the cases, in a list of those that ended in a time no longer than they take: the others are only the quick ones of theirs, and say as little. */
+  mostly?: true;
   /** Round LM-C311: the step the log's cases were chosen by: it has those that came to it from `at` on. */
   by?: string;
 }
@@ -38,6 +40,12 @@ const FAR_UNLIKELIER = 3, AT_ONCE = 0.7, TENTH = 0.1;
  * week, and "205 cases are older than the log's own time" offered to leave all the essays out.
  */
 const WAVE = 1.6;
+/**
+ * Round LM-C357: building permits take eleven weeks, and a list of those closed in eleven weeks has 802 begun before and 59 since: six times as many, and no wave. "Since April
+ * “Listed building: no” makes up 92% of all, 58% before" was told of it, as of January's only the slow ones are in it. A wave begins at once, and its cases are over one
+ * by one; here the first TENTHS of the time before have less than this part of what is usual, and cases end at about the full rate from the first day on. Fewer may have begun since.
+ */
+const FEW_AT_FIRST = 0.5, TENTHS = 0.3, SOON_ENOUGH = 0.5, SINCE = 15;
 
 /**
  * The cases carried over into the log from before its time, or null where the log has none. In any log a few cases start
@@ -99,14 +107,15 @@ function* findChosen(spans: CaseSpans, { names, offsets, steps, ends }: FlatCase
 /** `surely`: asked of one step among others, so only where there is no doubt: the reviews of a log that begins on a Friday begin on Monday. */
 function* findCarried({ first, last, seconds }: CaseSpans, surely = false): Slices<CarriedOver | null> {
   const size = first.length;
-  if (size < CARRIED + AFTER) return null;
+  if (size < CARRIED + SINCE) return null;
   let at = Infinity, latest = -Infinity;
   for (const time of last) if (time < at) at = time;
   for (const time of first) if (time > latest) latest = time;
   const before: number[] = [], after: number[] = [];
   let earliest = at;
   for (let index = 0; index < size; index++) if (first[index] < at) { before.push(index); if (first[index] < earliest) earliest = first[index]; } else if (first[index] >= at) after.push(last[index] - first[index]);
-  if (before.length < CARRIED || after.length < AFTER || !(latest > at)) return null;
+  const mostly = before.length > after.length;
+  if (before.length < CARRIED || after.length < (mostly && !surely ? SINCE : AFTER) || !(latest > at)) return null;
   yield;
   const took = ascending(after);
   let sum = 0;
@@ -115,15 +124,21 @@ function* findCarried({ first, last, seconds }: CaseSpans, surely = false): Slic
     while (low < high) { const middle = low + high >> 1; if (took[middle] < at - first[index]) low = middle + 1; else high = middle; }
     sum -= Math.log(1 - low / (took.length + 1));
   }
-  const usual = after.length / (latest - at) * (at - earliest);
-  if (sum <= UNLIKELY || before.length > WAVE * usual || surely && !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()) || before.length >= MISSING * usual && (surely || !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()))) return null;
+  const usual = after.length / (latest - at) * (at - earliest), far = sum > FAR_UNLIKELIER * UNLIKELY;
+  if (sum <= UNLIKELY) return null;
+  if (!(mostly && !surely && far && beginFewAtFirst() && endAtOnce(SOON_ENOUGH)) && (after.length < AFTER || before.length > WAVE * usual || surely && before.length >= MISSING * usual || (surely || before.length >= MISSING * usual) && !(far && endAtOnce()))) return null;
   const old = new Set(before);
-  return { cases: Int32Array.from(before), at, typical: [medianOf(seconds, seconds.keys()), medianOf(seconds, [...seconds.keys()].filter((index) => !old.has(index)))] };
+  return { cases: Int32Array.from(before), at, typical: [medianOf(seconds, seconds.keys()), medianOf(seconds, [...seconds.keys()].filter((index) => !old.has(index)))], ...(mostly ? { mostly } : {}) };
 
-  function endAtOnce(): boolean {
+  function beginFewAtFirst(): boolean {
+    let few = 0;
+    for (const index of before) if (first[index] < earliest + TENTHS * (at - earliest)) few++;
+    return few <= FEW_AT_FIRST * TENTHS * before.length;
+  }
+  function endAtOnce(part = AT_ONCE): boolean {
     let end = -Infinity, all = 0, soon = 0;
     for (const time of last) if (time > end) end = time;
     for (const time of last) if (!Number.isNaN(time)) { all++; if (time <= at + TENTH * (end - at)) soon++; }
-    return soon >= AT_ONCE * TENTH * all;
+    return soon >= part * TENTH * all;
   }
 }

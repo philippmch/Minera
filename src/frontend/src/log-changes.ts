@@ -44,6 +44,7 @@ import { amongCases } from "./share-words";
 import { renamedMidwaySlices } from "./renamed-midway";
 import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
+import { onlyOpen } from "./still-open";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
 import { ascending } from "./sorted";
@@ -79,6 +80,8 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
 const NONE: LogChanges = { parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] };
 
 export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[] = [], cutAtStart: readonly string[] = [], amount: ChosenAmount | null = null, periods: GroupOverview | null = null, alone: ShareChange | null = null, /** Who else may find it (finding-help.ts). */ wanted?: HelpWanted): Slices<LogChanges> {
+  // Round LM-C357: of an open list's older cases there are only the slow ones, and ever fewer: a kind of case "made up 64% before" as it takes long.
+  if (onlyOpen()) return { parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] };
   // Round NA: worked out once for Timing and the report.
   const by = [traces, cases.running, cases.later, clock, measure, cutAtStart.length ? cutAtStart : 0, periods, alone, ...amountKey(amount), breakdowns.length, ...breakdowns];
   const found = yield* changesOf(cases.table, by, () => {

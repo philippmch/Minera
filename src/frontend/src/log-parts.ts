@@ -9,6 +9,7 @@ import { caseSpanSlices, everyGroup, startGroupingSlices, type CaseGroup, type C
 import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
+import { onlyOpen } from "./still-open";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { earlierOf } from "./time-columns";
 import { underWaySlices, type UnderWay } from "./under-way";
@@ -58,7 +59,7 @@ export interface CasePeriods {
 /** `byMonth`: months where a long log is shown by quarters. */
 export function casePeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, byMonth = false): Slices<CasePeriods | null> {
   // Round NA: worked out once for the views that ask for it.
-  return findPeriodsOf(table, [clock, measure, later, byMonth], () => findPeriods(table, clock, measure, later, byMonth));
+  return findPeriodsOf(table, [clock, measure, later, byMonth, onlyOpen()], () => findPeriods(table, clock, measure, later, byMonth));
 }
 const findPeriodsOf = sharedSlices<CasePeriods | null>();
 
@@ -72,6 +73,8 @@ function withoutCarried(spans: CaseSpans, carried: CarriedOver | null, underWay:
 }
 
 function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null, byMonth: boolean): Slices<CasePeriods | null> {
+  // Round LM-C357: of each time a list of open cases has those alone that are not over yet.
+  if (onlyOpen()) return null;
   const spans = withoutCarried(yield* caseSpanSlices(table, measure), yield* carriedOverSlices(yield* caseSpanSlices(table, measure), table), yield* underWaySlices(table)), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
   if (periods.length < 4 || size < SMALLEST) return null;
   const of = new Int16Array(size).fill(-1);

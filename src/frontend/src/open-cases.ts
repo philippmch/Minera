@@ -46,7 +46,7 @@ import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { overSteps, shownEndMarks } from "./end-marks";
 import { begunLastSlices, byOpenRows, OPEN_ROWS, unendedSlices } from "./open-steps";
-import { allComplete, shownStillOpen } from "./still-open";
+import { allComplete, onlyOpen, shownStillOpen } from "./still-open";
 import { inChunks, onceThere, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { passedLastSlices } from "./passed-last";
@@ -83,6 +83,12 @@ export interface CutSide {
   openRows?: number;
   /** Round LM-C310: `unended` are states the file sees those cases in up to its end (watched-until.ts), not steps that have started. */
   seen?: boolean;
+  /** Round LM-C357: the log seems to hold open cases alone (open-list.ts): `unended` are the steps they stand at, which others may not go on from. */
+  listed?: boolean;
+  /** The column that says so of every case, where one does. */
+  listedBy?: string;
+  /** And how long ago half of them or more had begun (seconds). */
+  age?: number;
   /** The steps cases usually end (start) with: at least half of the cases with them end (start) there, most cases first. */
   usual: string[];
   /** Round LM-C278: the steps such cases stand at that last until something ends them (lasting.ts), most cases first: they have no usual end to come to. */
@@ -401,7 +407,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     }
     if (!ids.length) return null;
     const own = stepsOf(standing, waits, within).map(({ activity, name, cases }) => ({ activity, name, cases }));
-    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own, ...(shownStillOpen()?.seen ? { seen: true } : {}) } : {}), ...(openRows ? { openRows } : {}), at, usual: usualSteps(counts, are) };
+    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own, ...(shownStillOpen()?.seen ? { seen: true } : {}), ...(onlyOpen() ? { listed: true, ...(shownStillOpen()!.stated === undefined ? {} : { listedBy: shownStillOpen()!.stated }) } : {}) } : {}), ...(openRows ? { openRows } : {}), at, usual: usualSteps(counts, are) };
   };
   yield;
   const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];
@@ -416,7 +422,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const still = long.length ? yield* stillUsualSlices(yield* casesOfLogSlices(traces, activities), long) : undefined;
   const atEnd = side(lasts, ending, lastOnes, after, earlyWithin, (time) => end - time, end, true, still);
   const go = activities.map((_, step) => step).filter((step) => ordinary[step] && !lastOnes[step]).sort((a, b) => ending[b] - ending[a]);
-  if (atEnd && go.length) atEnd.lasting = go.map((step) => activities[step]);
+  if (atEnd?.listed) atEnd.age = median(firsts.flatMap(([step, time]) => step < 0 ? [] : [(measure ?? calendarSeconds)(time, end)])) ?? undefined;
+  if (atEnd && go.length && !atEnd.listed) atEnd.lasting = go.map((step) => activities[step]);
   yield;
   // In a log shorter than its cases nobody knows how long they take to come to a step: all that begin halfway had begun before.
   const atStart = side(firsts, starting, beginSteps, before, beginSteps === seemSteps ? usualWaits(starting, beginSteps, before) : Float64Array.from(activities, (_, step) => starting[step] && !beginSteps[step] ? Infinity : NaN), (time) => time - start, start, false);

@@ -30,7 +30,7 @@ import { inChunks, onceThere, sharedSlices, type Slices } from "./slices";
 import { casesOfTable } from "./step-columns";
 import { readStored, writeStored } from "./storage";
 import { unendedSlices } from "./open-steps";
-import { allComplete, shownStillOpen } from "./still-open";
+import { allComplete, onlyOpen, shownStillOpen } from "./still-open";
 import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
 import { isGivenUp } from "./verdict-words";
 import type { WorkingSchedule } from "./working-hours";
@@ -450,6 +450,8 @@ const markRunningOf = sharedSlices<{ running: Uint8Array; stalled: ReadonlySet<n
 function* markRunning(table: FlatCases, end: number | null = null): Slices<{ running: Uint8Array; stalled: ReadonlySet<number> }> {
   const { lastStep, lastTime, ending, withStep, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
   if (allComplete()) return { running, stalled: new Set() };
+  // Round LM-C357: all of a list of open cases are running, and those longer at a step than others needed are what such a list is opened for. (Where hardly any go on, what comes next is not in it, nor how long that takes.)
+  const open = onlyOpen();
   for (let step = 0; step < count; step++) {
     if (!ending[step] || usual[step] || !waits[step].length) continue;
     within[step] = usualWait(waits[step]);
@@ -466,6 +468,11 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<{ run
   for (let index = 0; index < size; index++) if (over?.[index]) running[index] = 0; else if (running[index] === STOPPED) stopped.push({ index, step: lastStep[index], waited: logEnd - lastTime[index] });
   // Round LM-C187: and those whose last step has started and not ended, whether cases usually end there or not.
   const unended = yield* unendedSlices(table, logEnd);
+  if (open) {
+    const waiting = new Set<number>(), still = yield* stillUsualSlices(table, stopped, waiting);
+    for (const { index } of stopped) if (!still.has(index) || waiting.has(index)) stalled.add(index);
+    return { running: running.fill(RUNNING), stalled };
+  }
   // Round LM-C281: how many stopped at a step counts here (`waitLongerSlices`): the same ones as open-cases.ts asks of.
   for (const index of yield* stillUsualSlices(table, unended ? stopped.filter((item) => !unended[item.index]) : stopped, stalled)) running[index] = RUNNING;
   if (unended) for (let index = 0; index < size; index++) if (unended[index]) running[index] = RUNNING;

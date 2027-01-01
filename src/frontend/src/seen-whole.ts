@@ -7,6 +7,7 @@
 // events one in five said something of the kind. Those cases are asked nothing of what they come to, as the ones still
 // running are not; where too few others would be left all are asked, as before.
 
+import { onlyOpen } from "./still-open";
 import { RUNNING } from "./case-target";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
@@ -29,7 +30,7 @@ export function* halfwayLeftOutSlices({ table, running }: Cases, always = false)
 }
 
 /** What is not counted where the steps cases come to are told, as the heads of those lists say it. Without a number: the note above the log counts only those it is fairly sure of. */
-export const uncountedWords = (halfway: boolean): string => halfway ? "neither those still running are counted nor those under way when the log begins, which lacks their first steps" : "those still running are not counted";
+export const uncountedWords = (halfway: boolean): string => onlyOpen() ? "all are still open; those that may yet get there are not counted" : halfway ? "neither those still running are counted nor those under way when the log begins, which lacks their first steps" : "those still running are not counted";
 
 const wholeOf = [new WeakMap<Cases, Cases>(), new WeakMap<Cases, Cases>()];
 /** The same cases, those under way when the log begins without any step: a case that did nothing is asked about nowhere. `always`: where something is counted from a case's first step, which nobody knows of them, however few are left. */

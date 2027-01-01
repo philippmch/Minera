@@ -31,6 +31,8 @@ const MOST = 30, FEWEST = 3, STEADY = 0.98;
 /** The part of the open ones that may stand where most of the others are over: a status nobody keeps up says nothing. */
 const AT_THE_END = 0.1;
 const MOST_BYTES = 64 << 20;
+/** Cases of a list that are all open, at least, and a state that says nothing of something being done. */
+const FEWEST_LISTED = 10, IN_BEING = /^(?:active|aktiv|laufend|running)$/iu;
 
 /** The cases that a status calls open which stands on all rows of a case; null where the file has none, or it does not go with where the cases have come to. */
 export async function statedOpenIn(file: File, delimiter: string, { caseColumn, activityColumn, timestampColumn, resourceColumn }: CsvRoleColumns, end: number): Promise<StillOpen | null> {
@@ -75,6 +77,8 @@ async function openBy(file: File, delimiter: string, places: readonly [id: numbe
 function openOf(cases: ReadonlyMap<string, Standing>, values: ReadonlySet<string>, changing: number, end: number): StillOpen | null {
   if (values.size > MOST || changing > (1 - STEADY) * cases.size) return null;
   const isOpen = new Set([...values].filter(saysItIsOpen)), all = [...cases], open = all.filter(([, { status }]) => isOpen.has(status)), over = all.filter(([, { status }]) => saysItIsOver(status));
+  // Round LM-C357: of a list of open tickets that is all it says. Customers and contracts are "active" whatever is done.
+  if (all.length >= FEWEST_LISTED && open.length === all.length && ![...values].some((value) => IN_BEING.test(plain(value)))) return { ids: open.map(([id]) => id), until: open.map(() => null), end, listed: true };
   if (open.length < FEWEST || over.length < FEWEST) return null;
   // Where those that are over have a step the open ones lack, the status is kept up.
   const share = (of: typeof all, step: string) => of.filter(([, { steps }]) => steps.has(step)).length / of.length;

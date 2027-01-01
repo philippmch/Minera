@@ -81,8 +81,8 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
   if (reached?.name && !filtered && baseline && !baseline.reached) baseline.reached = { name: reached.name, median: reached.stats.median };
   // Round LM-C252: cases kept as they wait have no duration yet but what they took so far.
   const whole = filtered ? wholeFlatCases(wholeId) : null, unfinished = useSliced(() => whole && traces.length ? keptUnfinishedSlices(whole, traces.map(({ case_id }) => case_id)) : known(false), [whole, traces], data.event_count < SLICED_EVENTS && smallBeside(whole), true);
-  // Round LM-C278: nor have those that last until something ends them.
-  const last = useSliced(function* () { return traces.length ? casesLast(yield* caseEndingSlices(traces, names, watched)) : false; }, [traces, names, watched?.[0], watched?.[1]], data.event_count < SLICED_EVENTS, true);
+  // Round LM-C278: nor have those that last until something ends them. Round LM-C357: or a list of open ones.
+  const last = useSliced(function* () { if (!traces.length) return false; const endings = yield* caseEndingSlices(traces, names, watched); return casesLast(endings) || endings.open?.end?.listed === true; }, [traces, names, watched?.[0], watched?.[1]], data.event_count < SLICED_EVENTS, true);
   const items: [string, string, string?, string?][] = [];
   const shownBaseline = filtered ? baseline : undefined;
   const count = (label: string, value: number, whole?: number) => {

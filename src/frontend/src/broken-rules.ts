@@ -14,6 +14,7 @@ import { MET, MISSED, OPEN, type TargetCount } from "./case-target";
 import { errorsAmong, logFactorial } from "./chance";
 import type { FlatCases } from "./flat-cases";
 import { clockWall, type LogClock } from "./log-clock";
+import { onlyOpen } from "./still-open";
 import type { SheetCell, SheetTable } from "./sheet-export";
 import type { Slices } from "./slices";
 import { sharesApart, type ComparisonText } from "./compare";
@@ -164,7 +165,7 @@ export interface BrokenOverTime { periods: readonly BrokenPeriod[]; since: numbe
 
 export function* brokenOverTimeSlices({ met }: Pick<RuleResult, "met">, table: FlatCases, clock: LogClock): Slices<BrokenOverTime | null> {
   const spans = yield* caseSpanSlices(table, () => 0), grouping = yield* startGroupingSlices(spans, clock, null), groups = grouping ? everyGroup(grouping) : [];
-  if (groups.length < 2 || groups.length > 60) return null;
+  if (groups.length < 2 || groups.length > 60 || onlyOpen()) return null;
   yield;
   // Round LM-C337: a clinic's list chosen by the day of the appointment has of September's bookings only those made for a month later: "8.4% of the cases started
   // since the week of 15 Sep take far longer between two steps than usual, 80% before" was told of nothing. Nor do those tell since when a rule is broken more.
