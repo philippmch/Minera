@@ -49,6 +49,10 @@ const BELONGS = 0.95, MANY_DO = 0.4;
 const DONE_ELSEWHERE = 0.5;
 /** What the others go on to half of the time comes anyway. */
 const COMES_ANYWAY = 0.5;
+/** Round SV: and what this part of them does later on, they do too. */
+const NEARLY_ALL = 0.9;
+/** Round SV: of the difference in who goes on to a step afterwards, the part that must be left where those who had done it before are counted as well. */
+const NOT_ONLY_LATER = 0.5;
 /** Of the cases without a step, the share that did some other step there instead, which hardly any of the others do. */
 const INSTEAD = 0.5;
 /** Those without a step mostly have a value where this part of them does, and so many times as large a part as of the others. */
@@ -138,7 +142,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     const half = without > (1 - USUAL) * along.length;
     if (names.some((_, other) => other !== step && between[1][other] >= INSTEAD * without && between[0][other] / rest <= 0.5 * between[1][other] / without)) continue;
     // What comes after the next step: of each side, and how soon.
-    const held = [new Int32Array(width), new Int32Array(width)], right = [new Int32Array(width), new Int32Array(width)], after = new Float64Array(width), stamp = new Int32Array(width).fill(-1), before = new Int32Array(width);
+    const held = [new Int32Array(width), new Int32Array(width)], right = [new Int32Array(width), new Int32Array(width)], after = new Float64Array(width), stamp = new Int32Array(width).fill(-1), before = new Int32Array(width), sooner = [new Int32Array(width), new Int32Array(width)];
     yield* inChunks(along.length, (start, stop) => { for (let place = start; place < stop; place++) {
       const index = along[place], begin = arrived[place] + 1;
       if (begin < offsets[index + 1]) right[skipped[place]][steps[begin]]++;
@@ -148,17 +152,20 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
         stamp[then] = place; held[skipped[place]][then]++; after[then] += at - begin;
         for (let own = offsets[index]; own < begin; own++) if (steps[own] === then) { before[then]++; break; }
       }
+      for (let at = offsets[index]; at < arrived[place]; at++) { const own = steps[at]; if (stamp[own] === place) continue; stamp[own] = place; sooner[skipped[place]][own]++; }
     } });
     const likely = names.map((_, then) => then).filter((then) => {
       const [others, own] = [held[0][then], held[1][then]];
       if (then === step || then === to || own + others < HOLDERS) return false;
+      // Round SV: where an income is looked up at once, without papers, the appraisal is ordered after that and not before: "43% of the cases go on to “Appraisal ordered”, otherwise 3%" of a step all of them do.
+      if ((own + sooner[1][then]) / without - (others + sooner[0][then]) / rest < NOT_ONLY_LATER * (own / without - others / rest)) return false;
       looked++;
       return others <= COMES_ANYWAY * rest && (half ? halfWide : wide)(own / without, others / rest);
     });
     // Round LM-C254: of the applicants nobody had phoned, 61% were turned down right after the first interview, 26% of the others; in the end more than
     // half of either were, so nothing was said of the call.
     const straight = !likely.length && !half;
-    if (straight) likely.push(...names.map((_, then) => then).filter((then) => then !== step && then !== to && right[0][then] + right[1][then] >= HOLDERS && right[0][then] <= COMES_ANYWAY * rest && wide(right[1][then] / without, right[0][then] / rest)));
+    if (straight) likely.push(...names.map((_, then) => then).filter((then) => then !== step && then !== to && right[0][then] + right[1][then] >= HOLDERS && right[0][then] <= COMES_ANYWAY * rest && /* Round SV: nor one that is done before by most, as it goes on beside them, or that nearly all come to, only not at once. */ Math.max(sooner[0][then], held[0][then] - (NEARLY_ALL - COMES_ANYWAY) * rest) < COMES_ANYWAY * rest && wide(right[1][then] / without, right[0][then] / rest)));
     if (!likely.length) continue;
     const [others, own] = straight ? right : held, gap = (then: number) => own[then] / without - others[then] / rest, widest = Math.max(...likely.map(gap));
     // Of steps that follow each other in the same cases ("Opened again", "Technician on site") the one that is new to them and comes first.
@@ -253,6 +260,8 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     const gap = (then: number) => own[then] / without.length - others[then] / rest;
     const [then] = names.map((_, other) => other).filter((other) => {
       if (!follows[other] || other === to || early[other] || own[other] + others[other] < HOLDERS) return false;
+      // Round SV: an income looked up at once comes before the appraisal, one proved on paper after it: all of them come to “Income verified”.
+      if (earlier[step * width + other] >= NEARLY_ALL * reached[step]) return false;
       looked++;
       return (half ? halfWide : wide)(own[other] / without.length, others[other] / rest);
     }).sort((a, b) => gap(b) - gap(a));

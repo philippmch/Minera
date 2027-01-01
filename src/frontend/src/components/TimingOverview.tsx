@@ -34,6 +34,8 @@ import type { SheetTable } from "../sheet-export";
 import { useAskAhead } from "./useAskAhead";
 import { useWhoElse } from "./useWhoElse";
 import { useSliced } from "./useSliced";
+import { lastOfSeveralSlices, lastOfSeveralTable } from "../last-of-several";
+import { LastOfSeveralSteps } from "./LastOfSeveralSteps";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
@@ -192,6 +194,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C292: but for what the filters themselves bring about.
   const changes = useMemo(() => allChanges && filters?.length ? withoutConditionChanges(allChanges, filters) : allChanges, [allChanges, filters]);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
+  // Round SV: and which of the steps going on side by side the next one waits for.
+  const lasts = useSliced(() => cases ? lastOfSeveralSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round LM-C118: and what comes of the cases that waited long.
   const lateOutcomes = useSliced(() => cases ? longWaitSlices(wanted, cases, clock, schedule?.dayHours ?? null) : known(null), [cases, clock, measure, schedule], small);
   // Round LM-C157: and where it is the cases in front of them they wait for. Those the filters leave out wait as well, and nobody knows of them here.
@@ -284,6 +288,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       ...(phaseStays && cases ? phaseSheets(phaseStays, cases.table.ids, phases, Boolean(schedule)) : []),
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
       ...(slowWhere && cases ? [slowCaseTable(slowWhere, cases.table, (yield* caseSpanSlices(cases.table, measure)).seconds, Boolean(schedule))] : []),
+      ...(lasts?.length ? [lastOfSeveralTable(lasts, activityNames, Boolean(schedule))] : []),
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
       ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
       ...(standstills?.length ? [standstillTable(standstills, activityNames, Boolean(schedule))] : []),
@@ -347,6 +352,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       {cases && lateOutcomes && <LateOutcomes items={lateOutcomes} names={activityNames} ids={cases.table.ids} first={firstStep} busy={busy} onFilterCases={onFilterCases} onTarget={spanTarget} />}
       {cases && weekTimes && <WeekTimes items={weekTimes} cases={cases} names={activityNames} clock={clock} duration={shown} measure={measure} working={schedule !== null} small={small} busy={busy} onFilterCases={onFilterCases} />}
     </>}
+    {cases && lasts && lasts.length > 0 && <LastOfSeveralSteps items={lasts} ids={cases.table.ids} names={activityNames} duration={shown} working={Boolean(schedule)} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} />}
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dayHours={schedule?.dayHours} dateOnly={dateOnly}
       shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} spans={spans} fileBase={fileBase} />}
     {standing && cases && <StandingCases last={last} rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}

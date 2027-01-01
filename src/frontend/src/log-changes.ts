@@ -263,7 +263,9 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (found.times.length) found.times = yield* withSparedTimesSlices(found.times, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), cases, when, clock, measure);
   // Round LM-C265: what other changes come from is known by now.
   found.kinds = found.kinds.filter((change) => !bitByBit(change, columns));
-  if (found.order?.some((change) => onlyLater(change, found.times))) { const order = found.order.filter((change) => !onlyLater(change, found.times)); if (order.length) found.order = order; else delete found.order; }
+  const loose = new Set<ShareChange>();
+  for (const change of found.order ?? []) if (yield* besideEachOther(change, cases.table, when)) loose.add(change);
+  if (found.order?.some((change) => onlyLater(change, found.times, loose.has(change)))) { const order = found.order.filter((change) => !onlyLater(change, found.times, loose.has(change))); if (order.length) found.order = order; else delete found.order; }
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   // Round LM-C281: a longer wait of all is no news where one part of the log takes longer for it and the others do not (those that go through a step of their own: `notOfPartsSlices`).
@@ -316,11 +318,30 @@ const BOTH_WAYS = 0.1;
  * went on side by side all along, and the wait for the one of them that moved changed that way for all cases, or the one from the first of them
  * to the other grew, that is what happened.
  */
-function onlyLater({ deed, moved, cases, held, at }: ShareChange, times: readonly ValueChange[]): boolean {
-  if (deed.kind !== "order" || moved === undefined || Math.min(held[0], cases[0] - held[0]) < BOTH_WAYS * cases[0]) return false;
+function onlyLater({ deed, moved, cases, held, at }: ShareChange, times: readonly ValueChange[], loose = false): boolean {
+  if (deed.kind !== "order" || moved === undefined || !loose && Math.min(held[0], cases[0] - held[0]) < BOTH_WAYS * cases[0]) return false;
   const longer = moved === deed.then ? 1 : -1;
   return times.some(({ value, group, at: since, median, also }) => value.kind === "time" && !group && Math.abs(since - at) <= 1 && ((median[1] - median[0]) * longer > 0 && [value, ...also].some(({ to }) => to === moved)
     || median[1] > median[0] && value.from === deed.step && value.to === deed.then));
+}
+
+/** Of the cases with both steps in the order of before, the part at most in which the one came right after the other. */
+const SELDOM_NEXT = 0.1;
+/**
+ * Round SV: since June the income of whoever is employed is looked up at once, where papers were asked for and took five days. So it "comes before “Title search ordered” in 44% of
+ * the cases with both steps, in 1% before": nobody ever waited for the one to do the other. Two steps that hardly ever came one right after the other went on beside each other.
+ */
+function* besideEachOther({ deed, group, at }: ShareChange, { offsets, steps }: LogCases["table"], { of }: CasePeriods): Slices<boolean> {
+  if (deed.kind !== "order") return false;
+  let both = 0, next = 0;
+  yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (of[index] < 0 || of[index] >= at || group && !group.holds(index)) continue;
+    const own = steps.subarray(offsets[index], offsets[index + 1]), one = own.indexOf(deed.then), other = own.indexOf(deed.step);
+    if (one < 0 || other < one) continue;
+    both++;
+    if (other === one + 1) next++;
+  } });
+  return both >= WITHOUT && next < SELDOM_NEXT * both;
 }
 
 /** Of a change, the part that comes of a step, and the part of that step's times that somebody does it, for the cases with that somebody to be the ones with the step. */

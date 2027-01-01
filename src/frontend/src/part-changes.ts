@@ -9,7 +9,7 @@ import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { RUNNING } from "./case-target";
-import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type GroupName, type Told } from "./compare";
+import { goesOnLater, inFull, meansDiffer, reasonsText, saysItAll, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint, fewMake, halfWords } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, mostlyOthers, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
@@ -301,8 +301,8 @@ export function* timeGapSlices(table: LogCases["table"], members: Int32Array, si
     for (const entry of touched) { entry.sums[side] += entry.own; entry.squares[side] += entry.own * entry.own; }
     touched.length = 0;
   } });
-  return [...entries.values()].filter(({ sums, squares }) => meansDiffer(sums[0], squares[0], before, sums[1], squares[1], since, 4))
-    .map(({ from, to, sums }) => ({ kind: "time" as const, from, to, gap: sums[1] / since - sums[0] / before })).filter((reason) => Math.sign(reason.gap) === Math.sign(gap) && Math.abs(reason.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2);
+  const times = Array.from(entries.values(), ({ from, to, sums, squares }) => ({ kind: "time" as const, from, to, gap: sums[1] / since - sums[0] / before, turned: !sums[0] || !sums[1], apart: meansDiffer(sums[0], squares[0], before, sums[1], squares[1], since, 4) })), later = goesOnLater(times);
+  return times.filter((time) => time.apart && (time.turned || later(time))).map(({ kind, from, to, gap }) => ({ kind, from, to, gap })).filter((reason) => Math.sign(reason.gap) === Math.sign(gap) && Math.abs(reason.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2).filter((_, place, [most]) => !place || !saysItAll(most.gap, gap));
 }
 
 /** The same, of every part of a log: its columns' values, the steps cases go through and the people who work on them. */

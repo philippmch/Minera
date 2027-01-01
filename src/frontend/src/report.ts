@@ -91,6 +91,7 @@ import { largerJobsSentence, longestWaitedSentence, slowHandsParts, slowHandsSen
 import { casesTogether, type HandsCases } from "./hands-cases";
 import { handsNextSentence, type HandsNext } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
+import { LAST_PART, lastOfSeveralCases, lastOfSeveralSentence, toldLast, type LastOfSeveral } from "./last-of-several";
 import type { StepSpan } from "./step-spans";
 import type { FlatCases } from "./flat-cases";
 import type { SinceRow } from "./since-export";
@@ -188,6 +189,8 @@ export interface ReportFindings {
   waits: readonly (WaitingStep | StepWait)[];
   /** Round LM-C212: the waits for the customer's answer once a case is done, which `waits` leaves out. */
   answers?: readonly (WaitingStep | StepWait)[];
+  /** Round SV: the steps that wait for the last of several others. */
+  lasts?: readonly LastOfSeveral[];
   /** Round LM-C108: steps that wait for each other while others go on. */
   spans?: readonly StepSpan[];
   endings: CaseEndings | null;
@@ -895,6 +898,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C224: of an aircraft's turnaround only boarding says when it began and ended: that is no "most work, 100% of all the time worked".
   else if (work && f.stepDurations.length === 1 && Object.keys(data.activities).length > 1) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes ${typical(f, work)} each time. No other step says how long it takes.`]);
   else if (work) tell({ view: "timing", kind: "work" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
+  // Round SV: which of the steps that go on side by side the next one waits for.
+  for (const item of toldLast(f.lasts ?? []).slice(0, 1)) { tell({ view: "timing", kind: "wait", part: LAST_PART }, lastOfSeveralSentence(item, activityNames, duration)); of(casesAt(item.from[0].ids, lastOfSeveralCases(item, activityNames), total)); }
   // Round LM-C157: what holds the cases up there is the others in front of them. Where more come at some hours, those are named with it.
   const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && !when.sent && when.to === queue.step;
   if (queue) { tell({ view: "timing", part: QUEUE_PART }, [...queueSentence(queue, activityNames, duration), ...(sameWait ? [` That is mostly ${windowWords(when.window)}.`] : [])]); of(casesAt(queue.ids, queueCasesWords(queue, activityNames), total)); }
@@ -1377,20 +1382,22 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const isOver = (item: SummaryItem) => item.at!.part === CHANGED.part && !written(item).startsWith("Since ");
   const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news").sort((a, b) => Number(isOver(a)) - Number(isOver(b))), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at || changes.slice(0, at).some((other) => sameNews(written(item), written(other))) || ofMore(item, changes.slice(0, at)); });
   // Round LM-C251: which step takes the most work is told where nothing says where cases wait, else after what tells cases or people apart.
-  const waits = kinds("wait").length ? kinds("wait") : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
-  const plain = kinds("plain"), ends = kinds("end"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).sort((a, b) => Number(b.at!.most ?? false) - Number(a.at!.most ?? false)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...ends.slice(0, 1), ...ends.slice(1).filter(({ at }) => at!.strong).slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...(changes.length > 1 ? kinds("longer").slice(0, 1) : kinds("longer"))];
+  const joined = kinds("wait").filter(({ at }) => at!.part === LAST_PART), waiting = kinds("wait").filter((item) => !joined.includes(item)), waits = waiting.length ? waiting : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
+  const plain = kinds("plain"), ends = kinds("end"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).sort((a, b) => Number(b.at!.most ?? false) - Number(a.at!.most ?? false)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...ends.slice(0, 1), ...ends.slice(1).filter(({ at }) => at!.strong).slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...joined, ...(changes.length > 1 ? kinds("longer").slice(0, 1) : kinds("longer"))];
   // Round LM-C288: that 12% do a step more than once, of nobody in particular, stood in the place of whose cases wait four times as long.
   const repeats = all.filter(({ at }) => at!.view === "dfg" && !at!.kind), redone = f.repeats?.by ? [] : repeats;
   const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], rest = changes.filter((item) => !first.includes(item) && !again.includes(item)), ranked = [...first, ...rest, ...all.filter((item) => !first.includes(item) && !rest.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && !redone.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...redone, ...again, ...kinds("slight")], most = MOST_IN_SHORT - beside.length, shown = ranked.slice(0, most);
   // Round SS: and the next of what has changed: that a workshop takes twice as long since October was left for the report by what has always been so.
   shown.push(...[...rest.filter((item) => !shown.includes(item)).filter((item, place) => place < (changes.length > 1 && !isOver(item) ? BESIDES : 1)), ...kinds("longer")].filter((item) => !shown.includes(item)).slice(0, BESIDES));
   // Round LM-C288: nor does the usual path, which says how the process goes and not what is amiss, take the place of whose cases differ: one line more for that.
-  const figures = [...work, ...repeats, ...kinds("slight"), ...ends, ...waits], left = ranked.find((item) => !shown.includes(item) && !figures.includes(item));
+  const figures = [...work, ...repeats, ...kinds("slight"), ...ends, ...waits, ...joined], left = ranked.find((item) => !shown.includes(item) && !figures.includes(item));
   if (left && shown.length < most + BESIDES && shown.some(({ at }) => at!.kind === "path")) shown.push(left);
   // Round SE: how the process goes stands in a column of its own (inShortParts) and takes no line from what is amiss: three of those of a million bags were about that, and beside the
   // four others stood "3 more in the report", one of them that a handler damages eight times as many bags as the others.
   for (const item of ranked) if (beside.length + inShortParts(shown).apart.length < MOST_IN_SHORT && !shown.includes(item) && !figures.includes(item) && !work.includes(item) && !again.includes(item) && (item.cases || item.at!.most)) shown.push(item);
   for (const item of kinds("slight")) if (beside.length + inShortParts(shown).apart.length < WITH_SLIGHT && !shown.includes(item) && item.cases && item.at!.view === "log") shown.push(item);
+  // Round SV: nor what the next of several steps waits for: below where cases wait most, in that column.
+  for (const item of joined) if (!shown.includes(item)) { const place = shown.reduce((last, { at }, index) => at!.kind === "path" || waits.slice(0, 1).includes(shown[index]) ? index + 1 : last, 0); shown.splice(place || shown.length, 0, item); }
   // Round LM-C259: of 7,554 incidents the first two lines were about 66 and 69 of them, and which way the others go stood below.
   const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && item.at!.part !== STANDSTILL_PART && item.at!.part !== GROWING_PART && item.at!.part !== HELD_UP_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), others = shown.filter((item) => !few.includes(item)), after = others.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
   if (after) shown.splice(0, shown.length, ...others.slice(0, after), ...few, ...others.slice(after));
@@ -1557,6 +1564,11 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${namedWithUnit(f.amount!.label).say(amountText(roughly(tied.all)))} (${namedWithUnit(f.amount!.label).name}); the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
+  if (f.lasts?.length) waits.push(
+    { kind: "subheading", text: LAST_PART },
+    { kind: "text", small: true, text: ["Steps that go on side by side before another one can begin. The last column says how much sooner all cases would go on, on average, if that one were there as soon as the others."] },
+    { kind: "table", columns: [{ header: "Step" }, { header: "Waits for" }, { header: "Is the last in", right: true }, { header: "Then later by, typically", right: true }, { header: "All cases, on average", right: true }],
+      rows: f.lasts.slice(0, ROWS).flatMap(({ to, cases, from }) => from.map((one, at) => [at ? "" : name(to), name(one.step), shareCell(one.cases, cases), one.cases ? duration(one.median) : "–", one.cases ? duration(one.each) : "–"])) });
   if (f.spans?.length) waits.push(
     { kind: "subheading", text: "Steps that wait for each other while others go on" },
     { kind: "text", small: true, text: ["Other steps often come between these, so the waits above show only parts of this time."] },

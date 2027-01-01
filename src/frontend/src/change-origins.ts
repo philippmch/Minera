@@ -8,12 +8,13 @@
 // The part is the change of the kind's share, times how far its cases are from the others since then.
 import type { CasePeriods } from "./log-parts";
 import { meansDiffer, sharesApart } from "./compare";
+import { lateByThen } from "./late-by-then";
 import { MET, NOT_FOR, OPEN, type TargetResult } from "./case-target";
 import { timeOf, type GroupOverview } from "./group-overview";
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import type { PartChange } from "./part-changes";
-import { deedSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { deedSlices, orderIn, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { middleOf } from "./timing-overview";
@@ -24,6 +25,8 @@ import type { ChosenAmount } from "./case-amounts";
 
 /** Changes named as the origin of one, at most, and the part of it each accounts for at least; of a share, most of it. */
 const NAMED = 2, FIRST = 0.25, NEXT = 0.15, MOST = 0.5;
+/** The part of the cases that go on with the step another one replaces, for them to say what would have changed without it. */
+const STILL = 0.05;
 /** Which cases come is told before what they do, unless that accounts for so much more. */
 const KIND_FIRST = 0.7;
 
@@ -31,7 +34,7 @@ const explained = (origins: readonly ChangeOrigin[]) => origins.reduce((total, o
 
 /** What a change of the times and amounts is read from, and the parts that are ranges of an amount. */
 interface ChangeSources { amounts: readonly ChosenAmount[]; measure: SpanMeasure; ranges: ReadonlySet<CaseGroup>; }
-export interface Cause { deed: CaseDeed; does: Uint8Array; /** Round LM-C129: the step whose place this one took, and the cases that went through that. */ replaces?: number; did?: Uint8Array; /** Round SC: the part of the log whose cases do it more or less often. */ of?: CaseGroup; }
+export interface Cause { deed: CaseDeed; does: Uint8Array; /** Round SV: the cases that could do it: of two steps in an order those with both. */ may?: Uint8Array; /** Round LM-C129: the step whose place this one took, and the cases that went through that. */ replaces?: number; did?: Uint8Array; /** Round SC: the part of the log whose cases do it more or less often. */ of?: CaseGroup; }
 
 /** `sides`: 0 for the cases before the change, 1 for those since, -1 for those that do not count; `values`: what changed, of each case. */
 export function* originsOf(values: Float64Array, sides: Int8Array, causes: readonly Cause[], named: number): Slices<ChangeOrigin[]> {
@@ -48,18 +51,23 @@ export function* originsOf(values: Float64Array, sides: Int8Array, causes: reado
         if (part) parts.push({ cause, more: part.more, part: part.saved / all[1] });
         continue;
       }
-      const cases = [0, 0], held = [0, 0], own = [0, 0], squares = [0, 0], was = [0, 0];
+      const cases = [0, 0], held = [0, 0], own = [0, 0], squares = [0, 0], was = [0, 0], still = [0, 0];
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
         const side = sides[index], does = cause.does[index];
-        if (side < 0 || told[index]) continue;
+        if (side < 0 || told[index] || cause.may?.[index] === 0) continue;
         cases[side]++; held[side] += does;
+        if (cause.did && side && !does && cause.did[index]) { still[0]++; still[1] += values[index]; }
         if (cause.did) { if (side ? does : cause.did[index]) { was[side]++; own[side] += values[index]; squares[side] += values[index] * values[index]; } }
         else if (side) { own[does] += values[index]; squares[does] += values[index] * values[index]; }
       } });
       const others = cases[1] - held[1];
       // Held against the cases that went through the step before it: whoever goes through neither never came so far.
       if (cause.did) {
-        if (sharesApart(held[0], cases[0], held[1], cases[1]) && meansDiffer(own[0], squares[0], was[0], own[1], squares[1], was[1])) parts.push({ cause, more: true, part: cases[1] / all[1] * (held[1] / cases[1] - held[0] / cases[0]) * (own[1] / was[1] - own[0] / was[0]) });
+        if (sharesApart(held[0], cases[0], held[1], cases[1]) && meansDiffer(own[0], squares[0], was[0], own[1], squares[1], was[1])) {
+          // Round SV: loans whose income a payroll link verifies since June wait for an underwriter since August like those that still hand in papers: what these wait longer too is not of the new step.
+          const gained = own[1] / was[1] - own[0] / was[0], beyond = still[0] >= STILL * cases[1] ? own[1] / was[1] - still[1] / still[0] : gained;
+          if (gained * beyond > 0) parts.push({ cause, more: true, part: cases[1] / all[1] * (held[1] / cases[1] - held[0] / cases[0]) * (Math.abs(beyond) < Math.abs(gained) ? beyond : gained) });
+        }
         continue;
       }
       if (!sharesApart(held[0], cases[0], held[1], cases[1]) || !meansDiffer(own[1], squares[1], held[1], own[0], squares[0], others)) continue;
@@ -84,9 +92,12 @@ const LATER_THAN = 1.5, AS_LONG = 0.1;
  * more cases going through “Customer asked”" had it the wrong way round. A step that comes long after the next one usually does, where many cases without it wait as long by now,
  * only follows from the wait. Papers asked for at once, or an approval nobody else waits for, do make a case longer.
  */
-export function* followsWaiting({ offsets, steps, ends, ids, names }: LogCases["table"], deed: CaseDeed, sides: Int8Array): Slices<boolean> {
+export function* followsWaiting(table: LogCases["table"], deed: CaseDeed, sides: Int8Array): Slices<boolean> {
   if (deed.kind !== "through") return false;
-  const { step } = deed, from = new Int32Array(names.length), came: number[][] = names.map(() => []);
+  const { offsets, steps, ends, ids, names } = table;
+  const { step } = deed;
+  if (yield* lateByThen(table, table.names.length, step, sides)) return true;
+  const from = new Int32Array(names.length), came: number[][] = names.map(() => []);
   yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) if (sides[index] === 1) {
     for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) if (steps[at] === step) { from[steps[at - 1]]++; came[steps[at - 1]].push(ends[at] - ends[at - 1]); break; }
   } });
@@ -117,16 +128,20 @@ const ENOUGH = 30;
  */
 function* withinPart(values: Float64Array, sides: Int8Array, does: Uint8Array, { holds }: CaseGroup, told: Uint8Array): Slices<{ saved: number; more: boolean } | null> {
   // Of each side, those that do not and those that do: how many, the sum of their values and of its squares.
-  const cases = new Float64Array(4), sums = new Float64Array(4), squares = new Float64Array(4);
+  const cases = new Float64Array(4), sums = new Float64Array(4), squares = new Float64Array(4), rest = [0, 0], restSums = [0, 0];
   yield* inChunks(values.length, (from, to) => { for (let index = from; index < to; index++) {
-    if (sides[index] < 0 || told[index] || !holds(index)) continue;
+    if (sides[index] < 0 || told[index]) continue;
+    if (!holds(index)) { rest[sides[index]]++; restSums[sides[index]] += values[index]; continue; }
     const at = 2 * sides[index] + does[index];
     cases[at]++; sums[at] += values[index]; squares[at] += values[index] * values[index];
   } });
   const all = [cases[0] + cases[1], cases[2] + cases[3]], own = [0, 1].map((side) => cases[2 + side] >= ENOUGH ? 2 + side : side), [not, those] = own;
   if (!sharesApart(cases[1], all[0], cases[3], all[1]) || !meansDiffer(sums[those], squares[those], cases[those], sums[not], squares[not], cases[not])) return null;
   const change = cases[3] / all[1] - cases[1] / all[0];
-  return { saved: all[1] * change * (sums[those] / cases[those] - sums[not] / cases[not]), more: change > 0 };
+  // Round SV: whoever still hands in papers is from before June, and since August all large loans wait for an underwriter: what became longer for the log's others too is not of the step.
+  const apart = sums[those] / cases[those] - sums[not] / cases[not], from = Math.floor(not / 2), to = Math.floor(those / 2);
+  const drift = from !== to && rest[0] >= ENOUGH && rest[1] >= ENOUGH ? restSums[to] / rest[to] - restSums[from] / rest[from] : 0, left = drift * apart > 0 ? apart - drift : apart;
+  return left * apart > 0 ? { saved: all[1] * change * left, more: change > 0 } : null;
 }
 
 /** Of the cases on either side, the share that goes through a step where hardly any does, and where nearly all do. */
@@ -156,7 +171,7 @@ function* newStepOrigin({ offsets, steps, names, ids }: LogCases["table"], sides
 export type ToldCause = Pick<ShareChange, "deed"> & Partial<Pick<ShareChange, "group" | "replaces" | "instead">>;
 function* causesOf(told: readonly ToldCause[], table: LogCases["table"]): Slices<Cause[]> {
   const causes: Cause[] = [];
-  for (const { deed, group, replaces, instead } of told) causes.push({ deed, does: yield* deedSlices(deed, table), ...(group && !(replaces && instead) ? { of: group } : {}), ...(replaces && instead ? { replaces: instead.step, did: yield* deedSlices({ kind: "through", step: instead.step }, table) } : {}) });
+  for (const { deed, group, replaces, instead } of told) causes.push({ deed, does: yield* deedSlices(deed, table), ...(deed.kind === "order" ? { may: numbersOf(Uint8Array, table.ids.length, (_, index) => Number(orderIn(table, index, deed.step, deed.then) >= 0)) } : {}), ...(group && !(replaces && instead) ? { of: group } : {}), ...(replaces && instead ? { replaces: instead.step, did: yield* deedSlices({ kind: "through", step: instead.step }, table) } : {}) });
   return causes;
 }
 const sidesOf = ({ of }: CasePeriods, usable: (period: number) => boolean, since: number, counts: (index: number) => boolean) =>

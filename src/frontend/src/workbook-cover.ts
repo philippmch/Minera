@@ -89,6 +89,7 @@ export const SHEET_WORDS: Readonly<Record<string, string>> = {
   "Weeks without entries": "Who booked nothing in which weeks",
   "When in the week": "How often cases start and each step is done, at each hour of each weekday",
   "Rounds once": "The ways through the process if steps done over and over count once",
+  "What a step waits for last": "Steps that wait for several others which go on side by side: how often each of these is the last, and how much sooner cases would go on without that",
   "Waits in the model": "How long the cases wait before each step of the model as it was drawn",
   "Times in the model": "The times the model as it was drawn gives, and how many cases do not keep to each",
   "Two versions": "What the model as it was drawn and the version checked before it do not have alike, and how the cases keep to each",

@@ -54,7 +54,7 @@ import { atUsual, mayCount, paceOf, sameWords } from "./step-pace";
 import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
 import { saidByWayBefore } from "./way-before";
-import { caseTimesWalk } from "./step-spans";
+import { caseTimesWalk, pairTimes, stepPairSlices } from "./step-spans";
 import { helpingStepSlices } from "./helping-steps";
 import { forkedStepSlices, undoneStepSlices } from "./undone-steps";
 import { dayOf, hourOf, overlap, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
@@ -160,7 +160,7 @@ const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap
 interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause; /** Round LM-C287: looked at only within a kind of case. */ within?: true }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Round SG: it is whether a step was done before the one that usually follows (`step`). Round SH: and which steps come from there on. */ undone?: Uint8Array; /** Round SI: and which step that is. */ leaves?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C201: it comes of the work (scrap, a rating): no reason for how long that takes. */ result?: true; /** Round LM-C180: the number of each case. */ numbers?: Float64Array; /** Of a few values, each a bin of its own. */ few?: true; /** Round LM-C263: its values are counted through ("5. OG"), each a bin in that order, and told together where they lie side by side. */ counted?: true; /** Round RY: how much the step's values say of what comes later (tellingPlaces), and of how many steps to each one looked at it was chosen. */ telling?: Telling; among?: number; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; /** Round LM-C189: whether the cases get their value only after a step: it is no reason for a wait up to there. */ after?: (step: number) => boolean; }
 
 /** Every step's and every way's figures of the cases looked at. */
-interface Read { size: number; /** What is worth telling of a time (least-gap.ts). */ least: number; steps: number[]; /** Round LM-C171: those some cases do more than once, by their places in `steps`: 1 where nearly all cases go through it, so that only doing it again is asked of it, 2 for the others. */ again: Uint8Array; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; /** And the first time. */ first: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array; /** Round LM-C204: the times as they are, where `waits` are those at the same count of a column (step-pace.ts). */ raw?: Float64Array; same?: Same; /** Round SI: the way past a step, for whether that was left out alone. */ past?: number })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
+interface Read { size: number; /** Round SV: the steps timed from the one they always come after, whatever is done in between (step-spans.ts). */ paired: ReadonlySet<number>; /** What is worth telling of a time (least-gap.ts). */ least: number; steps: number[]; /** Round LM-C171: those some cases do more than once, by their places in `steps`: 1 where nearly all cases go through it, so that only doing it again is asked of it, 2 for the others. */ again: Uint8Array; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; /** And the first time. */ first: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array; /** Round LM-C204: the times as they are, where `waits` are those at the same count of a column (step-pace.ts). */ raw?: Float64Array; same?: Same; /** Round SI: the way past a step, for whether that was left out alone. */ past?: number })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
 
 export function* combinedCauseSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
   if (traces.length < 3 * FEWEST) return [];
@@ -260,15 +260,18 @@ function byWay({ causes, comes, ids }: CombinedCause, table: LogCases["table"], 
 
 function* readCases({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Read> {
   const { names, offsets, steps, ends, starts } = table, size = offsets.length - 1, width = names.length, over = new Uint8Array(size), through = new Int32Array(width), seen = new Int32Array(width);
-  const ways = wayTable(width);
+  // Round SV: a step done while others go on waits for the one it always comes after, as everywhere else (caseTimesWalk): "Cases without “Income documents received” typically wait
+  // 5 days from “Income verified” to “Title report received”" told of a land registry that had been asked days before and knows nothing of anybody's income.
+  const ways = wayTable(width), pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, (from, to) => to - from) : null;
   let finished = 0;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     if (running[index] !== OPEN && offsets[index] < offsets[index + 1]) { over[index] = 1; finished++; }
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       if (over[index] && seen[steps[at]] !== index + 1) { seen[steps[at]] = index + 1; through[steps[at]]++; }
-      if (at === offsets[index]) continue;
+      if (at === offsets[index] || paired.has(steps[at])) continue;
       ways.add(steps[at - 1] * width + steps[at], (starts && starts[at] <= ends[at] ? starts[at] : ends[at]) - ends[at - 1]);
     }
+    spans?.(index, (pair, wait) => ways.add(pairs[pair].from * width + pairs[pair].to, wait));
   } });
   const asked = names.map((_, step) => step).filter((step) => through[step] >= FEWEST / 2 && finished - through[step] >= FEWEST / 2).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
   const repeated = stepsDoneAgain({ names, offsets, steps }, idsOf((index) => over[index] === 1, size), FEWEST, USUAL), usual = asked.length;
@@ -287,7 +290,8 @@ function* readCases({ table, running }: Pick<LogCases, "table" | "running">, mea
     start[index + 1] = listed;
   } });
   const longest = ways.all().filter(({ times }) => times >= 2 * FEWEST).sort((a, b) => b.sum - a.sum).slice(0, MOST_WAYS).map(({ way }) => ({ from: Math.floor(way / width), to: way % width, waits: new Float64Array(size).fill(NaN), at: new Int32Array(size).fill(-1) }));
-  const wayOf = new Map(longest.map((way) => [way.from * width + way.to, way]));
+  const wayOf = new Map(longest.filter(({ to }) => !paired.has(to)).map((way) => [way.from * width + way.to, way])), whole = longest.filter(({ to }) => paired.has(to)), asPair = whole.length ? pairTimes(table, whole, measure) : null;
+  if (asPair) yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) asPair(index, (own, wait, _, at) => { whole[own].at[index] = at; whole[own].waits[index] = wait; }); });
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) {
     const way = wayOf.get(steps[at - 1] * width + steps[at]);
     if (!way || way.at[index] >= 0) continue;
@@ -297,12 +301,13 @@ function* readCases({ table, running }: Pick<LogCases, "table" | "running">, mea
   } });
   const began = numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN), earliest = began.reduce((least, time) => time < least ? time : least, Infinity);
   const spent: Read["ways"] = [...longest.map(({ from, to, waits }) => ({ from, to, waits })), ...yield* workTimes({ names, offsets, steps, ends, starts }, measure), { from: null, to: null, waits: yield* caseTimes({ offsets, ends, starts }, over, measure) }];
-  return { size, least: leastGap(table), steps: asked, again, start, did: did.slice(0, listed), last: last.slice(0, listed), first: first.slice(0, listed), over, ways: spent, periods: startPeriods(began), weeks: numbersOf(Int32Array, began, (time) => Number.isNaN(time) ? -1 : Math.floor((time - earliest) / WEEK)) };
+  return { size, paired, least: leastGap(table), steps: asked, again, start, did: did.slice(0, listed), last: last.slice(0, listed), first: first.slice(0, listed), over, ways: spent, periods: startPeriods(began), weeks: numbersOf(Int32Array, began, (time) => Number.isNaN(time) ? -1 : Math.floor((time - earliest) / WEEK)) };
 }
 
 /** How long each case waits from one step to the next the first time it goes that way, NaN where it never does. */
-function waitsOf({ offsets, steps, ends, starts }: Pick<LogCases["table"], "offsets" | "steps" | "ends" | "starts">, from: number, to: number, measure: SpanMeasure): Float64Array {
+function waitsOf({ offsets, steps, ends, starts }: Pick<LogCases["table"], "offsets" | "steps" | "ends" | "starts">, from: number, to: number, measure: SpanMeasure, /** Round SV: whatever is done in between. */ whole = false): Float64Array {
   return numbersOf(Float64Array, offsets.length - 1, (_, index) => {
+    if (whole) { const at = [from, to].map((step) => { let place = offsets[index]; while (place < offsets[index + 1] && steps[place] !== step) place++; return place; }); if (at[0] >= at[1] || at[1] === offsets[index + 1]) return NaN; const begun = starts && starts[at[1]] <= ends[at[1]] ? starts[at[1]] : ends[at[1]]; return begun >= ends[at[0]] ? measure(ends[at[0]], begun) : NaN; }
     for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) if (steps[at - 1] === from && steps[at] === to) {
       const begun = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
       return begun >= ends[at - 1] ? measure(ends[at - 1], begun) : NaN;
@@ -872,11 +877,11 @@ function* momentFacetSlices(table: LogCases["table"], { size, steps, over }: Rea
 }
 
 /** Round SG: whether a step was left out on the way to the next one. Round SI: and how long that way took, with it or without. */
-const undoneFacetSlices = function* (table: LogCases["table"], { over }: Read, measure: SpanMeasure): Slices<{ facets: Facet[]; ways: Read["ways"] }> {
+const undoneFacetSlices = function* (table: LogCases["table"], { over, paired }: Read, measure: SpanMeasure): Slices<{ facets: Facet[]; ways: Read["ways"] }> {
   const left = yield* undoneStepSlices(table, over, undefined, measure);
   return {
     facets: left.map(({ step, to, of, at, onward }) => ({ of, bins: 2, at, step: to, undone: onward, leaves: step, picks: [{ from: 0, to: 0, cause: { kind: "undone", step } }] })),
-    ways: left.flatMap(({ step, to, around }) => around ? [{ from: around.from, to, waits: around.waits, past: step }] : []),
+    ways: left.flatMap(({ step, to, around }) => around && !paired.has(to) ? [{ from: around.from, to, waits: around.waits, past: step }] : []),
   };
 };
 
@@ -1561,7 +1566,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       // Round LM-C185: reports that are no emergency wait a day for somebody, those of a Friday 2.6: that is the weekend, not the Friday.
       if (clock && !(from === null && to !== null) && causes.some(({ kind }) => kind === "day")) {
         office ??= [yield* ownHours(table, clock)];
-        const worked = office[0] && (to === null ? yield* caseTimes(table, over, office[0].measure) : waitsOf(table, from!, to, office[0].measure)), of = (place: number) => middle(inOrder(worked!.filter((wait, index) => side[index] === place && !Number.isNaN(wait))));
+        const worked = office[0] && (to === null ? yield* caseTimes(table, over, office[0].measure) : waitsOf(table, from!, to, office[0].measure, read.paired.has(to))), of = (place: number) => middle(inOrder(worked!.filter((wait, index) => side[index] === place && !Number.isNaN(wait))));
         if (worked && of(0) < longer * Math.max(of(1), of(2))) continue;
       }
       if (to === null && restRuns(side, over)) continue;

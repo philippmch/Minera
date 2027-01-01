@@ -18,6 +18,7 @@ import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { ascending, orderOf } from "./sorted";
 import type { Standstill } from "./standstills";
+import { stepPairSlices, type StepPair } from "./step-spans";
 
 export interface HeldUp {
   step: number;
@@ -53,6 +54,34 @@ const MOST_TOLD = 2;
 /** The part of them that wait for a step nobody does for it to be the same finding. */
 const SAME_CASES = 0.8;
 
+/** Round SV: of the cases with two steps, the part that has one of them first from which on the two go on side by side. */
+const EITHER_WAY = 0.1;
+/** Round SV: the part of the finished cases with a step that come to another one after it, for the others to be waiting for that. */
+const ALWAYS = 0.9;
+function* alwaysFollow(pairs: readonly StepPair[], { offsets, steps, ids }: LogCases["table"], running: Uint8Array): Slices<StepPair[]> {
+  const cases = new Int32Array(pairs.length), came = new Int32Array(pairs.length);
+  if (pairs.length) yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) if (!running[index]) {
+    const own = steps.subarray(offsets[index], offsets[index + 1]);
+    pairs.forEach(({ from, to }, pair) => { const at = own.indexOf(from); if (at >= 0) { cases[pair]++; if (own.indexOf(to, at) >= 0) came[pair]++; } });
+  } });
+  return pairs.filter((_, pair) => came[pair] >= ALWAYS * cases[pair]);
+}
+/** Of each of these steps, which others are often done before it: 1. A case that has come to one that is not has gone on without it. */
+function* besideSlices({ offsets, steps, names, ids }: LogCases["table"], asked: ReadonlySet<number>): Slices<Map<number, Uint8Array>> {
+  const count = names.length, found = new Map<number, Uint8Array>(), seen = new Int32Array(count);
+  for (const to of asked) {
+    const before = new Int32Array(count), both = new Int32Array(count);
+    yield* inChunks(ids.length, (from, until) => { for (let index = from; index < until; index++) {
+      const there = steps.subarray(offsets[index], offsets[index + 1]).indexOf(to);
+      if (there < 0) continue;
+      seen.fill(0);
+      for (let place = offsets[index]; place < offsets[index + 1]; place++) if (!seen[steps[place]]) { seen[steps[place]] = 1; both[steps[place]]++; if (place < offsets[index] + there) before[steps[place]]++; }
+    } });
+    found.set(to, Uint8Array.from(both, (cases, step) => Number(before[step] >= EITHER_WAY * cases && cases > 0)));
+  }
+  return found;
+}
+
 /** `running`: of a filter's cases as the whole log says it (casesInWholeSlices). */
 export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMeasure): Slices<HeldUp[]> {
   const { offsets, steps, ends, names, ids } = table, size = ids.length, kinds = kindColumns(table.columns, table.people?.names ?? []).filter(({ tells }) => tells);
@@ -68,12 +97,24 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
   if (!asked.length) return [];
   asked.forEach((step, place) => { row[step] = place; });
   // Each time a case came to one of these steps, and how long it was until it went on (-1 while it has not).
+  const pairs = yield* alwaysFollow(yield* stepPairSlices(table), table, running), waitsFor = asked.map((step) => pairs.filter(({ from }) => from === step).map(({ to }) => to));
+  const meanwhile = yield* besideSlices(table, new Set(waitsFor.flat()));
   const came = asked.map(() => ({ cases: placeList(), when: numberList(), took: numberList() }));
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let place = offsets[index]; place < offsets[index + 1]; place++) {
     const own = row[steps[place]];
     if (own < 0 || Number.isNaN(ends[place])) continue;
     let next = place + 1;
     while (next < offsets[index + 1] && Number.isNaN(ends[next])) next++;
+    // Round SV: a title is searched while the flat is valued and the income looked at: it goes on when the title report is there, not with whatever else comes next.
+    let waits = false;
+    for (const to of waitsFor[own]) {
+      let there = place + 1;
+      while (there < offsets[index + 1] && (steps[there] !== to || Number.isNaN(ends[there]))) there++;
+      if (there < offsets[index + 1]) { next = there; waits = false; break; }
+      // Whatever went on meanwhile, it is still waited for; not where the case had it before, or has gone on without.
+      waits ||= at[index] >= 0 && !steps.subarray(offsets[index], place).includes(to) && steps.subarray(place + 1, offsets[index + 1]).every((step) => meanwhile.get(to)![step] === 1);
+    }
+    if (waits) { came[own].cases.push(index); came[own].when.push(ends[place]); came[own].took.push(-1); continue; }
     // A case that is over there has nothing to go on to.
     if (next >= offsets[index + 1] && place !== at[index]) continue;
     came[own].cases.push(index); came[own].when.push(ends[place]); came[own].took.push(place === at[index] ? -1 : Math.max(0, ends[next] - ends[place]));
@@ -135,8 +176,10 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
       }
     }
   }
-  const errors = errorsAmong(looked), told: HeldUp[] = [];
-  for (const { weight: _, errors: beyond, ...item } of found.sort((a, b) => b.weight - a.weight)) if (told.length < MOST_TOLD && beyond(errors) && !told.some(({ step }) => step === item.step)) told.push(item);
+  const errors = errorsAmong(looked), told: HeldUp[] = [], sure = found.filter(({ errors: beyond }) => beyond(errors));
+  // Round SV: whose title report is not there are still at the search, whatever they did meanwhile: not at the looking at the flat as well.
+  const sameWait = (item: HeldUp) => !waitsFor[row[item.step]].length && sure.some((other) => { const theirs = new Set(other.ids); return waitsFor[row[other.step]].length > 0 && item.ids.filter((index) => theirs.has(index)).length >= 0.5 * item.ids.length; });
+  for (const { weight: _, errors: _errors, ...item } of sure.sort((a, b) => b.weight - a.weight)) if (told.length < MOST_TOLD && !sameWait(item) && !told.some(({ step }) => step === item.step)) told.push(item);
   return told;
 }
 

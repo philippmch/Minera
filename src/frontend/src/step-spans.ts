@@ -30,7 +30,14 @@ function firstOnes({ offsets, steps, ends }: FlatCases, index: number, seen: Int
   for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(ends[at]) && seen[steps[at]] !== index) { seen[steps[at]] = index; out.push(at); }
 }
 
-const known = new WeakMap<FlatCases, StepPair[]>();
+/** Round SV: a step that waits until each of several others is done, which are done side by side: each of them in so many of its cases, before it in (nearly) all of these, and one of them right before it in so many. */
+const WAITS_FOR = 0.5, STRAIGHT_AFTER = 0.5;
+/** Round SV: the part of the cases with a step that come to another one later, for that to be the one they wait for. */
+const LEADS_TO = 0.3;
+/** Round SV: a step that waits for several others that go on side by side, whichever is done last. */
+export interface StepJoin { to: number; from: readonly number[]; }
+
+const known = new WeakMap<FlatCases, { pairs: StepPair[]; joins: StepJoin[] }>();
 /** Round LM-C108: a word this few steps have in their names ties them together ("Structural review assigned", "Structural review completed"); "review" of six steps does not. */
 const FEW_HOLD = 3;
 const wordsOf = (name: string) => new Set(name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 || /\d/.test(word)));
@@ -44,15 +51,18 @@ function kinship(names: readonly string[]): Float64Array {
 }
 
 /** Each step that others often come in front of, with the nearest of the steps that always come before it; one of the same name's words first (round LM-C108). */
-export function* stepPairSlices(table: FlatCases): Slices<StepPair[]> {
-  let pairs = known.get(table);
-  if (!pairs) known.set(table, pairs = yield* findPairs(table));
-  return pairs;
+export const stepPairSlices = function* (table: FlatCases): Slices<StepPair[]> { return (yield* besideSlices(table)).pairs; };
+/** Round SV: the steps that wait for the last of several others. */
+export const stepJoinSlices = function* (table: FlatCases): Slices<StepJoin[]> { return (yield* besideSlices(table)).joins; };
+function* besideSlices(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJoin[] }> {
+  let found = known.get(table);
+  if (!found) known.set(table, found = yield* findPairs(table));
+  return found;
 }
 
-function* findPairs(table: FlatCases): Slices<StepPair[]> {
+function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJoin[] }> {
   const count = table.names.length, size = table.ids.length, { steps } = table;
-  if (count > MOST_STEPS || count < 3 || size < FEWEST) return [];
+  if (count > MOST_STEPS || count < 3 || size < FEWEST) return { pairs: [], joins: [] };
   const holds = new Int32Array(count), before = new Int32Array(count * count), away = new Float64Array(count * count), right = new Int32Array(count * count), back = new Int32Array(count), seen = new Int32Array(count).fill(-1), own: number[] = [];
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     firstOnes(table, index, seen, own);
@@ -69,8 +79,19 @@ function* findPairs(table: FlatCases): Slices<StepPair[]> {
   // Round LM-C108: where three reviews run side by side, the nearest step before "Structural review completed" was "Fire
   // review assigned" as likely as "Structural review assigned", and the other two reviews had none.
   const kin = kinship(table.names), found: (StepPair & { kin?: boolean })[] = [];
+  // Round SV: a loan is looked at once the appraisal, the title report and the proof of income are all there. Its wait is that from the last of them, which is the
+  // step right before it, and not the one from whichever usually comes latest: "2 days from “Title report received” to “Underwriting started”" was how long the appraisal took.
+  const joins: StepJoin[] = [];
   for (let to = 0; to < count; to++) {
     if (holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
+    const needed = table.names.map((_, from) => from).filter((from) => from !== to && before[from * count + to] >= Math.max(FEWEST, WAITS_FOR * holds[to]) && before[from * count + to] >= ALWAYS * (before[from * count + to] + before[to * count + from]));
+    const from = needed.filter((one) => !needed.some((other) => other !== one && before[one * count + other] > 0 && before[other * count + one] < EITHER_WAY * (before[one * count + other] + before[other * count + one])));
+    if (from.length > 1 && from.reduce((sum, one) => sum + right[one * count + to], 0) >= STRAIGHT_AFTER * holds[to]) joins.push({ to, from });
+  }
+  if (joins.length) joins.splice(0, joins.length, ...yield* ofTheLast(table, joins));
+  const waiting = new Set(joins.map(({ to }) => to));
+  for (let to = 0; to < count; to++) {
+    if (waiting.has(to) || holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
     let best = -1, own = -1, follows = false;
     const nearer = (from: number, than: number) => than < 0 || away[from * count + to] / before[from * count + to] < away[than * count + to] / before[than * count + to];
     for (let from = 0; from < count; from++) {
@@ -83,9 +104,10 @@ function* findPairs(table: FlatCases): Slices<StepPair[]> {
     if (own >= 0 && own !== best && right[own * count + to] < RIGHT_AFTER * holds[to]) found.push({ from: own, to, kin: true });
     // Round LM-C214: a proof goes to the customer and comes back with comments until it is approved, right after a proof: the last one, though the
     // first comments came later than the first proof. "8 days from “Comments sent” to “Approved”" was how long all the rounds took.
-    if (best >= 0 && !follows) found.push({ from: best, to });
+    // Round SV: nor is what few come to after it waited for: “Customer asked” comes days after “Parcel handed in”, of one parcel in fifty.
+    if (best >= 0 && !follows && before[best * count + to] >= LEADS_TO * holds[best]) found.push({ from: best, to });
   }
-  if (!found.length) return found;
+  if (!found.length) return { pairs: found, joins };
   // What comes in between must go on beside them: done before already, or as well after the second one. A step now and
   // then on the way from one to the other ("Ask for papers") is part of the way, and the waits around it say it all.
   const beside = new Int32Array(found.length), between = new Int32Array(found.length), place = new Int32Array(count);
@@ -104,7 +126,33 @@ function* findPairs(table: FlatCases): Slices<StepPair[]> {
     });
   } });
   const held = found.filter((_, pair) => beside[pair] > 0.5 * between[pair]);
-  return held.filter((one) => one.kin || !held.some((other) => other.kin && other.to === one.to)).map(({ from, to }) => ({ from, to }));
+  return { joins, pairs: held.filter((one) => one.kin || !held.some((other) => other.kin && other.to === one.to)).map(({ from, to }) => ({ from, to })) };
+}
+
+/** Round SV: of the time after the last one, the part the last must come later than the others for the next step to be one that waits; and of how much later another one came, the part it is put off by. */
+const NOTICED = 0.1, PUT_OFF = 0.5;
+/**
+ * Round SV: papers come days after they were asked for, whether the title search was ordered an hour before that or after it: “Documents received” waits for neither of two things done on the
+ * same morning. Nor for the last one where it comes as long after the one of them whichever is last: it is that one it waits for. Where it waits for the last, it comes later by as much as that.
+ */
+function* ofTheLast(table: FlatCases, joins: readonly StepJoin[]): Slices<StepJoin[]> {
+  const { steps, ends } = table, size = table.ids.length, seen = new Int32Array(table.names.length).fill(-1), own: number[] = [], time = new Float64Array(table.names.length);
+  // Of each join all cases, how long after the last one it comes and how much later that is than the others; of each step of it the cases it is last in, how long after it `to` comes there, and the same of the other cases.
+  const found = joins.map(({ from }) => ({ after: 0, later: 0, each: from.map(() => ({ last: [0, 0], not: [0, 0], lag: 0 })) }));
+  yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
+    firstOnes(table, index, seen, own);
+    for (const at of own) time[steps[at]] = ends[at];
+    joins.forEach(({ to, from }, join) => {
+      if (seen[to] !== index) return;
+      let last = -Infinity, cases = 0, sum = 0;
+      for (const step of from) if (seen[step] === index && time[step] <= time[to]) { cases++; sum += time[step]; last = Math.max(last, time[step]); }
+      if (cases < 2) return;
+      const { each } = found[join], [is, lag] = [time[to] - last, (cases * last - sum) / (cases - 1)];
+      found[join].after += is; found[join].later += lag;
+      from.forEach((step, place) => { if (seen[step] !== index || time[step] > time[to]) return; const side = time[step] === last ? each[place].last : each[place].not; side[0]++; side[1] += time[to] - time[step]; each[place].lag += last - time[step]; });
+    });
+  } });
+  return joins.filter((_, join) => found[join].later >= NOTICED * found[join].after && found[join].each.every(({ last, not, lag }) => last[0] < FEWEST || not[0] < FEWEST || not[1] / not[0] - last[1] / last[0] >= PUT_OFF * lag / not[0]));
 }
 
 /** A case's time from the first time it was through `from` to the first time it came to `to`, with the places of the two in the table; not visited without both in that order. */

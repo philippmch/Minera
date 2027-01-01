@@ -11,7 +11,7 @@ import { carriedOverSlices } from "./carried-over";
 import { BEFORE, SINCE, spanHoldsSlices } from "./as-soon";
 import { caseSpanSlices, type CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
-import { AN_END, averagesApart, brokenShare, endedEarly, gapWords, HELD_BESIDE, inFull, meansDiffer, QUESTIONS, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
+import { AN_END, averagesApart, brokenShare, endedEarly, gapWords, goesOnLater, HELD_BESIDE, inFull, meansDiffer, QUESTIONS, reasonsText, saysItAll, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { errorsAmong } from "./chance";
 import { doingSentences, doingTable, groupDoingsSlices, type GroupDoings } from "./group-doings";
 import { farApart, farGaps, howFarSlices, type FarApart, type FarCounts } from "./how-far";
@@ -488,17 +488,18 @@ const A_SPELL = 0.2;
  * times between steps that make up the difference.
  */
 function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], durations: { timed: readonly number[]; sums: readonly number[]; squares: readonly number[] },
-  times: readonly { sum: Float64Array; squares: Float64Array; part: TimePart }[]): OverviewChange | null {
+  times: readonly { from: number | null; sum: Float64Array; squares: Float64Array; part: TimePart }[]): OverviewChange | null {
   const every = rows.map((row, at) => ({ row, at, group: shown.findIndex((group) => group.id === row.id) })).filter(({ row }) => !row.unfinished && row.timed > 0 && row.from);
   const pick = (values: readonly number[]) => every.map(({ group }) => values[group]), odd = oddPeriods({ timed: pick(durations.timed), sums: pick(durations.sums), squares: pick(durations.squares) }, (usual) => A_SPELL * usual), left = every.filter((_, at) => !odd.includes(at)), usable = left.length < 4 ? every : left;
   const total = (values: ArrayLike<number>, from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[usable[at].group]; return sum; };
   const own = (values: readonly number[]) => usable.map(({ group }) => values[group]), found = changePoint(own(durations.timed), own(durations.sums), own(durations.squares), undefined, undefined, "more");
   if (!found) return null;
   const { at: best, cases, mean } = found, gap = mean[1] - mean[0], sides = (values: ArrayLike<number>) => [total(values, 0, best), total(values, best, usable.length)] as const;
-  const reasons = times.map((time, index) => {
+  const gaps = times.map((time, index) => {
     const spent = sides(time.sum), spread = sides(time.squares);
-    return { time: index, part: time.part, gap: spent[1] / cases[1] - spent[0] / cases[0], apart: meansDiffer(spent[0], spread[0], cases[0], spent[1], spread[1], cases[1], 4) };
-  }).filter((time) => time.apart && time.part !== "piece" && Math.sign(time.gap) === Math.sign(gap) && Math.abs(time.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2).map(({ time, gap }) => ({ time, gap }));
+    return { time: index, from: time.from, part: time.part, /* Round SV: nobody did it before, or nobody does since: newStepOrigin in change-origins.ts says what that comes to. */ turned: !spent[0] || !spent[1], gap: spent[1] / cases[1] - spent[0] / cases[0], apart: meansDiffer(spent[0], spread[0], cases[0], spent[1], spread[1], cases[1], 4) };
+  }).filter((time) => time.part !== "piece"), later = goesOnLater(gaps);
+  const reasons = gaps.filter((time) => time.apart && (time.turned || later(time)) && Math.sign(time.gap) === Math.sign(gap) && Math.abs(time.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2).filter((_, place, [most]) => !place || !saysItAll(most.gap, gap)).map(({ time, gap }) => ({ time, gap }));
   return { row: usable[best].at, from: usable[best].row.from!, cases, mean, reasons, ...(usable.length < every.length ? { odd: odd.map((at) => every[at].at) } : {}) };
 }
 

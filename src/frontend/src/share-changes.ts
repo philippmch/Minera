@@ -24,6 +24,7 @@ import { besideOddPeriod, oddPeriods, oddText, type PeriodRow } from "./odd-peri
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { sameEndSlices } from "./same-ends";
+import { lateByThen } from "./late-by-then";
 import { partOrderSlices } from "./part-orders";
 import { newSinceSlices } from "./new-steps";
 import { hadBegunBefore, onlyOtherKinds } from "./value-after";
@@ -900,7 +901,9 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
   const does = sums[0] / count[0], others = sums[1] / count[1];
   // Round LM-C261: "1.1 hours on average since then, 0 seconds without it": those without it stopped at their first step.
   const told = Math.min(...count) >= TIMED && Math.min(does, others) > HARDLY_ANY * Math.max(does, others) && Math.abs(does - others) >= Math.max(leastGap(table), 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
-  return told && !(yield* asTheirKindsTook(does - others)) ? { ...change, takes: [does, others], ...(beyond ? { takesTo: beyond.step } : {}) } : change;
+  // Round SV: whoever calls after two weeks does not make the loan late.
+  const late = told && deed.kind === "through" && does > others && !replaced && (yield* lateByThen(table, table.names.length, deed.step, sides.map((side, index) => side >= 0 && of[index] >= change.at ? 1 : -1)));
+  return told && !late && !(yield* asTheirKindsTook(does - others)) ? { ...change, takes: [does, others], ...(beyond ? { takesTo: beyond.step } : {}) } : change;
 
   /**
    * Round ST: since August normal results are released by themselves, in the chemistry and the blood counts. "Those with “Released automatically” take 19 hours less: 2.9 hours

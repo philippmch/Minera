@@ -304,6 +304,20 @@ export function sharesApart(a: number, ofA: number, b: number, ofB: number, erro
   return Math.min(all, 1 - all) * Math.min(ofA, ofB) >= ENOUGH || beyondLuck(a, ofA, b, ofB, errors);
 }
 
+/** Round SV: whether one time makes up (nearly) all of it: of 5.6 days longer "6 days more between “Appraisal ordered” and “Appraisal received”" need no "and 1.4 days more" of what goes on meanwhile. */
+export const saysItAll = (most: number, gap: number): boolean => most / gap >= 0.95;
+/** The part of a longer wait that must be left once what else comes after the same step is set against it. */
+const LEFT_OVER = 0.5;
+/**
+ * Round SV: where loans take longer, more of them are held at their rate before they are paid out: "they spend 3 days more between “Approved” and “Rate lock extended”", and as much less between
+ * “Approved” and “Loan funded”. Only which step comes next has changed there, not how long it takes to go on. `gaps`: the change of each time between steps, per case.
+ */
+export function goesOnLater(gaps: readonly { from: number | null; gap: number }[]): (time: { from: number | null; gap: number }) => boolean {
+  const after = new Map<number | null, number>();
+  for (const { from, gap } of gaps) after.set(from, (after.get(from) ?? 0) + gap);
+  return ({ from, gap }) => after.get(from)! / gap >= LEFT_OVER;
+}
+
 /** Whether two averages differ beyond chance, from their sums and sums of squares over `ofA` and `ofB` cases. */
 export function meansDiffer(sumA: number, squaresA: number, ofA: number, sumB: number, squaresB: number, ofB: number, errors = 3): boolean {
   if (ofA < FEWEST || ofB < FEWEST) return false;

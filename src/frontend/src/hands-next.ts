@@ -83,6 +83,8 @@ const GOES_THERE = 0.4;
 const STILL_POSSIBLE = 0.02;
 /** Round LM-C261: the part of what a step comes more often that one other must come less often for it to be told instead. */
 const MAKES_UP = 0.8;
+/** Where a step comes next that often after everybody else too, that it does so a little more often after one is no finding. */
+const AS_USUAL = 0.8;
 /** Values of a column that are kinds of cases. */
 const MOST_KINDS = 60;
 
@@ -160,7 +162,9 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   // Round LM-C203: of two ways as far apart the one the others seldom take: that the parts Boehm paints are painted again, not that they are put together less often.
   const rather = (item: HandsNext, other: HandsNext) => Math.abs(apartBy(item) - apartBy(other)) <= AS_FAR * apartBy(other) && Math.min(usualOf(item), usualOf(other)) <= SELDOM ? usualOf(item) < usualOf(other) : apartBy(item) > apartBy(other);
   for (const item of told) if (item.weight >= 0.5 * most.get(item.step)! && (!widest.has(item.step) || rather(item, widest.get(item.step)!))) widest.set(item.step, item);
-  const nextTold = (yield* notOfRounds([...widest.values()].sort((a, b) => b.weight - a.weight))).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => { const skips = item.less ? undefined : leftOut(item.step, item.then); return { ...(skips === undefined ? rarerOf(item) : { ...item, skips }), ...(everyTime[item.step] ? { each: true as const } : {}) }; });
+  const nextTold = (yield* notOfRounds([...widest.values()].sort((a, b) => b.weight - a.weight))).map(({ weight: _, ...item }): HandsNext => { const skips = item.less ? undefined : leftOut(item.step, item.then); return { ...(skips === undefined ? rarerOf(item) : { ...item, skips }), ...(everyTime[item.step] ? { each: true as const } : {}) }; })
+    // Round SV: "After “Refund issued” by Accounts (100% of the cases), “Return closed” comes next more often than after the others (88%)": what nearly always comes next says nothing of anybody.
+    .filter(({ less, skips, others }) => less || skips !== undefined || others.times < AS_USUAL * others.of).slice(0, TOLD);
   return yield* ownSlices(yield* laterSlices(nextTold));
 
   /** Round LM-C262: of the steps cases go round in, those apart by more than the cases differ from each other. */
