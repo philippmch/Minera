@@ -62,7 +62,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   const before = useMemo(() => { if (lines.current.first !== first) lines.current = { first, items: first }; return each && beside !== undefined ? lines.current.items = inShortSoFar({ ...each, ...beside }, lines.current.items) : lines.current.items; }, [first, each, beside]);
   // Round QL: whose cases leave the usual way or take unusually long. Of a filter's cases it is told how they differ from the rest.
   const odd = useOddCases({ data, traces, wanted: said !== null && said !== false && !filtered, logEnd: logSpan?.[1] ?? null }), besideWay = useWayBeside({ traces, whole: filtered ? wholeFlatCases(wholeId) : null, wanted: said !== null && said !== false && filtered });
-  const oddly = useMemo(() => said ? [...oddLines(odd, said.shown), ...(besideWay ? [besideWay] : [])] : [], [odd, said, besideWay]);
+  const oddly = useMemo(() => said ? [...oddLines(odd, said.shown, { besides: said.besides }), ...(besideWay ? [besideWay] : [])] : [], [odd, said, besideWay]);
   const keep = onFilter && ((cases: FoundCases) => onFilter(cases.request(traces)));
   if (said && !said.shown.length && !oddly.length) return null;
   return (

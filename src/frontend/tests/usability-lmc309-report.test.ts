@@ -129,11 +129,12 @@ describe("round LM-C309: an In short that is short", () => {
     // As the Event log words and orders them, which are lines of their own.
     expect(told(summaryBlocks(items, [item(items[8].at, "finding 7"), item(items[4].at, "finding 3")]))).toEqual([first, "Also found", rest]);
   });
-  it("is one list up to sixteen lines, and where three would be left", () => {
+  it("is one list up to sixteen lines, and where one would be left", () => {
     expect(told(summaryBlocks(items.slice(0, 16), []))).toHaveLength(1);
     expect(told(summaryBlocks(items.slice(0, 17), []))).toHaveLength(3);
-    expect(told(summaryBlocks(items, items.slice(4)))).toHaveLength(1);
-    expect(told(summaryBlocks(items, items.slice(5)))).toHaveLength(3);
+    // Round SE: two or three that the Event log does not open with stand apart as well (four before).
+    expect(told(summaryBlocks(items, items.slice(2)))).toHaveLength(1);
+    expect(told(summaryBlocks(items, items.slice(3)))).toHaveLength(3);
   });
   it("keeps one list where little was found", () => {
     const calm = findingsOf(["Asked", "Done"], Array.from({ length: 60 }, (_, id) => made(id, [[0, START + id * DAY], [1, START + id * DAY + HOUR]]))).sections.find(({ id }) => id === "summary")!;

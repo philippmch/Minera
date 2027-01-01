@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SE, the two-hundred-seventh usability round: several lines of one cause are one line; six lines that set some cases apart are shown on the Event log where three or four were; a step done twice in a case is no finding "at these hours"; what nearly all do with or without a value does not stand first; and bags that go by courier are said to have been left behind
+(big logs/speed/memory line, on SD). Frontend only.
+
+Walked were an airline's bags over a hub (105,000 cases, 1,282,132 events) and prescriptions at a mail-order pharmacy (105,000 cases, 1,177,460 events, US dates), each with some six planted causes, and SD's parcels and circuit boards again.
+
+| | before | now |
+|---|---|---|
+| Prescriptions, one payer asks for an authorization since July | three of the first lines: the payer's cases take 4.6 days longer, "“Prior authorization requested” is new", "40% of the cases with drug type “Brand” and payer “Northwell Mutual” go through “Claim rejected”" | one: "Since Jul 2025 cases with payer “Northwell Mutual” take 4.6 days longer … more cases going through “Claim rejected” (44%, under 1% before). Only those with drug type “Brand” do. With it came the new step …", and the drug out of stock, the faxes and the cold chain on Fridays stand below it |
+| Bags with a short connection | "22% … end with “Delivered to address”" and "7.8% of the cases do not go the usual way: 23% of those with connection min “35”" | "22% of the cases with connection min under 50 end with “Delivered to address” after “Left behind”, 1% of the others" |
+| Bags, handler who damages eight times as many | among "3 more in the report" | on the Event log, as are all five planted causes |
+| Bags, among the first lines | "From “Loaded” to “Departed” it typically takes 32 minutes where “Loaded” is between 5:00 and 8:00, 18 minutes at other times" | gone; the slow belt of terminal B in the afternoon stands there |
+| Parcels | "96% of the cases with Depot “Dresden” on “Picked up” go through “Departed depot”, 90% of the others", "8.9% of the cases do not go the usual way: 20% of those with Zustellpartner “Kurier24”" | "7% of the cases with Versender “Modehaus Ria” end with “Returned to sender”, 1% of the others", "9% of the cases with Zustellpartner “Kurier24” go through “Damaged”, 1% of the others" |
+
+What changed:
+- one-thing.ts (new): steps that nearly the same cases go through (nine in ten of those with the one or the other, and at most half of all cases) are one thing, by the log's paths.
+- one-story.ts (new), `toldOnce`: to a line that says since when something changed is added which new step came with it, and with what else it happens only; the lines that said so by themselves go. That the same cases also do a step more than once is for the report alone.
+- report.ts, `inShort`: how the process usually goes has a column of its own and no longer takes lines from what stands out, which is filled up to six with what sets some cases apart. `nearlyAllDo`: a pair of things with which 85% and more come to a step, and hardly more than without them, is for the report alone. `everyTime`: no line that (nearly) all cases do a step more than once where the usual path does. One wait told by two columns of the same value (destination and station "MAD") is told once.
+- report.ts, `summaryBlocks`: of more than 16 lines two or three that the Event log does not open with stand under "Also found" as well (four before).
+- how-they-end.ts, `through`: an end that at most a tenth of the cases come to is told with the first step the same cases go through on the way.
+- usual-lines.ts, `oddLines`: no line for a number that lies in a range told already; and in place of "do not go the usual way" what those cases do instead, where that was found.
+- week-times.ts, `laterTurns`: where a case does a step several times, its first wait after it is held against the other first ones, and the later ones against later ones.
+
+Timed: whole report of 1,282,132 events 10.2 and 12.0 s before, 10.1 and 10.7 s now; of 1,177,460 events 10.7 and 10.6 s before, 10.9 and 10.3 s now.
+
+Checked: 53 logs of the harness, public ones among them, before and now: 42 reports are the same to the letter. The other 11 have other lines first or one fewer, and on the Event log 21 of 53 say more or other things ("27% of the cases with channel “App” go through “Photos requested”, 7% of the others" stood in the report alone). This was read twice; the first time showed that "after “Discharge letter”" adds nothing to an end most cases come to. The four large logs were read in the browser on a desktop against what was planted, the prescriptions on a phone as well. The whole frontend test run in six shards: 17,569 of 17,570; the one failure was LM-C309's test of how few lines stay in one list, which this round changes on purpose. After that run two small things were changed (one wait told by two columns is also seen where the other line says that cases take longer; a range with a currency is read by `inRangeTold`) and the tests near them run again (453 in 32 files, then 51 that touch `oddLines`), not the whole suite and not the 53 logs. Eight rules switched off one at a time: a test fails for each but one (`nearlyAllDo`, seen on the parcels).
+
+With the import/export line: the newest is LM-C345 (49ccbf7f, claude/project-thread-v58ea0, which holds LM-C328 to C345); LM-C346 had pushed nothing when this was written. Eight files conflict: round-se/resolve_se.py first (InShort.tsx, usual-lines.ts, week-times.ts, and its part of report.ts and how-they-end.ts), then round-sd/resolve_sd.py and round-sb/resolve_sb.py. Tried in a copy: type check clean, the newest tests of both lines and those of the lines both changed pass (248 in 13 files, and after the last two small changes 168 again).
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only. There has been no CI run for RO to SE.
+
+Lessons:
+- Three right lines about one cause hide two other causes. Count the causes among the first lines, not the lines.
+- "3 more in the report" below three or four lines means that something was left out for room that was there.
+- A check that throws a false finding away threw the true one away as well: the hours had been picked by the same mistake. The test with a true effect beside the false one showed it; the remedy belongs where the times are compared, not after it.
+- A wording that helps with a rare end ("after “Left behind”") says nothing of a usual one ("“Discharged” after “Discharge letter”"): only the older logs showed that.
+
+Ideas for SF, biggest first:
+- "Cases with cold chain “Yes” that start on a Wednesday typically wait 3 days from “Packed” to “Shipped”" stands among what is told under "Cases by attribute" beside the same told by the Friday they are packed on.
+- "“Manual soldering” typically takes 14 minutes on a Saturday" of a log whose Saturdays are the end of Friday's night shift (from SD, still open).
+- A wait that is longer on one weekday in two of six depots only is not found (from SD).
+- "Depot “Frankfurt” on “Arrived”, from “Arrived” to the next step: typically 17 hours, the others 12" where the next step is another one there (from SD).
+- The ideas for SE below stand, except where this round took them.
+
 Round SD, the two-hundred-sixth usability round: a step only some countries' parcels go through is one line with what it takes; a big log's column that is filled in on the way is no longer taken for a result; one machine of many is looked at too; more cases with a night shift are none where the cases only last longer; and what never comes is not said to come "in 0%"
 (big logs/speed/memory line, on SC). Frontend only.
 

@@ -42,6 +42,8 @@ import { onlyTheirsCases, onlyTheirsSentence, type OnlyTheirs } from "./only-the
 import { againIds, casesAt, casesOfGroup, casesOfStep, casesWithIds, casesWithValue, type FoundCases } from "./finding-cases";
 import { longerWaitText } from "./times-spared";
 import { growingCasesWords, growingSentence, type GrowingWait } from "./growing-waits";
+import { toldOnce } from "./one-story";
+import { oneThing } from "./one-thing";
 import { newStepCases, newStepsBesides, newStepSentence, type NewStep } from "./new-steps";
 import { heldUpBeside, heldUpCases, heldUpSentence, withoutHeldOutcomes, type HeldUp } from "./held-up";
 import { overdueCases, overdueSentence, type Overdue } from "./overdue";
@@ -532,6 +534,12 @@ const NIGHTLY = 5, NIGHTLY_CASES = 0.03, NIGHTLY_WAIT = 0.1;
 const HALF_AN_HOUR = 1800;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
 const TIMES_APART = 4, APART = 0.2;
+/** Round SE: "96% of the cases with Depot “Dresden” on “Picked up” go through “Departed depot”, 90% of the others" took a line from whose deliveries fail: where nearly all do on both sides, those that do not must differ. */
+const NEARLY_ALL_DO = 0.85;
+const nearlyAllDo = ({ held, cases, othersHeld, others }: Pick<NonNullable<CombinedCause["comes"]>, "held" | "cases" | "others" | "othersHeld">): boolean => {
+  const [less, more] = [held / cases, othersHeld / others].sort((a, b) => a - b);
+  return less >= NEARLY_ALL_DO && 1 - less < MANY_TIMES * (1 - more);
+};
 const farApart = ({ held, cases, others, othersHeld, alone }: Pick<NonNullable<CombinedCause["comes"]>, "held" | "cases" | "others" | "othersHeld" | "alone">): boolean => {
   const share = held / cases, beside = alone ? Math.max(...alone.map((side) => side.held / side.cases)) : othersHeld / others;
   return Math.abs(share - beside) >= FAR_APART || share - beside >= APART && share >= TIMES_APART * beside;
@@ -677,7 +685,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const activityNames = data.activities.map((activity) => activity.name), 
+  const activityNames = data.activities.map((activity) => activity.name), thing = oneThing(data),
     // Round LM-C251: of a step nobody does any more that is said, and not that fewer are done than come.
     [grows] = (f.growing ?? []).filter(({ step }) => !f.standstills?.some((item) => item.still && item.step === step)),
     // Round LM-C158: that a step is behind, and since when, says why cases wait longer for it.
@@ -707,7 +715,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const meantFor = (step: number, label: string) => f.resourceWaits?.next.some(({ among, skips }) => among === label && skips === step);
   // Round LM-C262: "97% of the rounds with driver “Aydin” go through “Not at home”, 71% of the others" is that nobody is at home at 30% of the stops, not 11%.
   const ofEach = ({ row, step, twin }: OutcomeStandOut) => Boolean(f.resourceWaits?.next.some(({ each, then, people }) => each && people.length === 1 && [step, twin].includes(then) && sameName(row.value, people[0].name)));
-  const comeOf = withoutPairs(outcomesOf(f), combined).filter((item) => { const { limit, before, label, step } = item; return !ofEach(item) && !skippedBy(step, label) && !meantFor(step, label) && (!limit && !(forSomeOnly(item) && !happensToSome(item) && !onlyTheirs(item)) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !byOne(item) && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); });
+  const comeOf = withoutPairs(outcomesOf(f), combined).filter((item) => { const { limit, before, label, step } = item; return !ofEach(item) && !skippedBy(step, label) && !meantFor(step, label) && (!limit && !(forSomeOnly(item) && !happensToSome(item) && !onlyTheirs(item)) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !byOne(item) && !partly(step, { label }) && !newly.some((line) => line.includes(label) && activityNames.some((name, other) => thing.same(step, other) && line.includes(`“${name}”`))); });
   // Round LM-C179: that only repairs out of warranty have a quote to refuse is how the process is laid out, and hid that half of the quotes from 200 on are refused, 11% of the others.
   const allThatCome = (item: OutcomeStandOut) => !item.after && forSomeOnly(item) && comeOf.some(({ step, after }) => after && step === item.step && Math.abs(after.cases + after.others - item.cases) <= 0.05 * item.cases);
   const comes = comeOf.filter((item) => !allThatCome(item)), telling = [...comes.filter((item) => !onlyTheirs(item)), ...comes.filter(onlyTheirs)], [outcome] = telling;
@@ -759,7 +767,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (grows) { tell({ view: "timing", kind: "news", part: GROWING_PART }, [...growingSentence(grows, activityNames, f.clock, duration), ...(longer ? longerWaitText(longer, !grows.always) : [])]); of(casesAt(grows.ids, growingCasesWords(grows, activityNames), total)); }
   // Round LM-C274: what a kind of cases waits for now is still to be helped.
   for (const item of heldUpOf(f)) { tell({ view: "timing", kind: item.ids.length >= MANY_HELD ? "news" : "longer", part: HELD_UP_PART }, heldUpSentence(item, activityNames, duration)); of(casesAt(item.ids, heldUpCases(item, activityNames), total)); }
-  for (const item of newStepsBesides(f.newSteps ?? [], f.changes).slice(0, 1)) if (!newly.some((line) => line.includes(`“${activityNames[item.step]}”`))) { tell({ view: "timing", kind: "news", part: NEW_PART }, newStepSentence(item, activityNames, f.clock)); of(casesAt(item.ids, newStepCases(item, activityNames), total)); }
+  let newStep: Parameters<typeof toldOnce>[1]["newStep"] = null;
+  for (const item of newStepsBesides(f.newSteps ?? [], f.changes).slice(0, 1)) if (!newly.some((line) => line.includes(`“${activityNames[item.step]}”`))) { tell({ view: "timing", kind: "news", part: NEW_PART }, newStepSentence(item, activityNames, f.clock)); of(casesAt(item.ids, newStepCases(item, activityNames), total)); newStep = { item: items[items.length - 1], step: item.step }; }
   const causedBy: { item: SummaryItem; label: string }[] = [];
   const tellNews = (told: typeof news) => { for (const { text, cases, because, slight } of told) { tell(slight ? { ...CHANGED, kind: "slight" } : CHANGED, text); if (because) causedBy.push({ item: items[items.length - 1], label: because.replace(/^cases with /, "") }); if (cases) of("group" in cases ? casesOfGroup(cases.group, total) : casesAt(cases.places, cases.words, total)); } };
   tellNews(news.filter(({ first }) => first));
@@ -819,11 +828,13 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Of the cases kept for a bad result, "None of the cases go well at every step" is what was asked for; which step it is stands in the table.
   if (f.stepResults && f.stepResults.bad.length < f.stepResults.cases) { const { bad, cases } = f.stepResults; tell({ view: "log", kind: bad.length >= SOME_FAIL * cases ? "end" : "here", strong: true }, stepResultsSentence(f.stepResults, activityNames)); of(casesAt(bad, badResultCases(f.stepResults), total)); }
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
-  if (f.repeats && f.repeats.cases > 0) { tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
+  // Round SE: nor is it worth a line anywhere that every bag is loaded twice: that is the usual way.
+  const everyTime = f.repeats && f.repeats.cases > 0.9 * data.trace_count && top && repeatedSteps([{ steps: top.activities, cases: 1 }], activityNames) !== null;
+  if (f.repeats && f.repeats.cases > 0 && !everyTime) { tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}${f.repeats.by ? ", " : ")."}`,
     ...(f.repeats.by ? [`${f.repeats.by.cases === f.repeats.stepCases ? "all" : shareText(f.repeats.by.cases, f.repeats.stepCases)} of them with `, { b: f.repeats.by.label }, ")."] : []),
   ]); const { step, stepCases, twoRows } = f.repeats, index = activityNames.indexOf(step); if (!twoRows && index >= 0) of(casesOfStep("again", { index, name: step }, { count: stepCases, of: againIds(index) }, total)); }
-  const repeated = f.repeats?.by && f.repeats.cases > 0 ? items.at(-1) : undefined;
+  const againItem = f.repeats && f.repeats.cases > 0 && !everyTime ? items.at(-1) : undefined, repeated = f.repeats?.by ? againItem : undefined;
   // Round LM-C186: of patients who go from ward to ward it was told that the half hour between two wards is "18% of all the time
   // spent waiting", and not where they stay for days: where the steps themselves take nearly all of the time, that is told.
   // Round OQ: a step that is a wait by its name ("Waiting for bed", "Hold") is not told of as work.
@@ -997,6 +1008,13 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (slightWait && slightWait !== oneOfMany && !newlyLonger(slightWait.label)) { tell({ view: "log", kind: "slight" }, [
     "Cases with ", { b: slightWait.label }, ` typically wait ${duration(slightWait.median)} ${waitFor(slightWait, activityNames)}, the others ${duration(slightWait.othersMedian)}.`,
   ]); of(casesWithValue(slightWait, total, stepAt(slightWait.onStep ? slightWait.step : null))); }
+  // Round SE: "From “Handed to courier” with station “MAD” to “Delivered to address” it takes 4.3 days on average" and "Cases with destination “MAD” typically wait 4.1 days from “Handed to courier” to “Delivered to address”" are one wait.
+  const ownText = ownLine || [], ownWait = ownFirst?.found.at;
+  if (ownText.length && ownWait?.all && ownWait.from !== null) {
+    const ofOther = ` “${ownFirst!.value}”`, betweenThem = `from “${activityNames[ownWait.from]}” to “${activityNames[ownWait.to]}”`, at = items.findIndex(({ text }) => text.length >= ownText.length && ownText.every((run, place) => run === text[place]));
+    const twice = items.some(({ text }) => { const whose = typeof text[1] === "string" ? "" : text[1]?.b ?? "", line = plainText(text); return whose.endsWith(ofOther) && !whose.startsWith(`${ownFirst!.key} `) && (line.includes(" typically wait ") || line.includes("Most of that is the wait ")) && line.includes(betweenThem); });
+    if (at >= 0 && twice) items.splice(at, 1);
+  }
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
   // Round LM-C204: that painting takes 42 minutes for each part comes after a machine that is slower at the same number of them.
   // Round LM-C205: what the report alone says of whole cases too comes last, where there is room, unless it was asked at the same number of pieces.
@@ -1057,7 +1075,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
    * jobs do, 12% before: who has to come back more often has to do so the second time too. It stood in the place of what else is amiss.
    */
   const againOfNews = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && (comes.after === undefined || comes.after === comes.step) && !other && cause.kind === "value" && newly.some((line) => line.includes(`${cause.key} ${cause.words}`) && [`go through “${activityNames[comes.step]}”`, `more cases going through “${activityNames[comes.step]}”`].some((words) => line.includes(words))));
-  const pairKind = (item: CombinedCause) => againOfNews(item) ? "slight" : onceMore(item) || goesWithout(item) || laidOut(item) ? "here" : farApart(item.comes!) ? "plain" : pairManyTimes(item) ? "longer" : "here";
+  const pairKind = (item: CombinedCause) => againOfNews(item) ? "slight" : item.comes && nearlyAllDo(item.comes) ? "minor" : onceMore(item) || goesWithout(item) || laidOut(item) ? "here" : farApart(item.comes!) ? "plain" : pairManyTimes(item) ? "longer" : "here";
   // Round LM-C274: nor that 31% of the calls with Menu “Other” and Topic “Billing” are answered more than once, where 41% of them are transferred, to be answered again.
   const saidOfPair = ({ causes, comes }: CombinedCause) => causes.length === 2 && comes !== undefined && Boolean(comes.again) && combined.some((other) => other.comes && !other.comes.again && other.comes.held * comes.cases >= comes.held * other.comes.cases && other.causes.length === 2 && JSON.stringify(other.causes) === JSON.stringify(causes));
   const saidByResult = ({ causes: [cause, other], comes }: CombinedCause) => !other && comes !== undefined && !comes.again && (cause.kind === "on" || cause.kind === "who") && followsResult(f.said, activityNames[cause.step], cause.kind === "on" ? `${cause.key} ${cause.words}` : cause.name, comes.held / comes.cases, comes.othersHeld / comes.others);
@@ -1206,7 +1224,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   for (const { item, label } of causedBy) if (items.some((other) => other !== item && other.at && other.at.kind !== "slight" && !causedBy.some((one) => one.item === other) && plainText(other.text).includes(label))) item.at = { ...item.at!, kind: "slight" };
   // Round LM-C271: that no two projects take the same path, or how long goes by from one entry to the next, is nothing a time sheet is opened for.
   // Round LM-C272: nor in the report, where all of it still stood.
-  return (f.booked?.noProcess ? items.filter(({ at }) => !at || SHEET_KINDS.has(at.kind)) : items).map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
+  const once = toldOnce(items, { names: activityNames, thing, combined, newStep, repeat: againItem && { item: againItem, step: activityNames.indexOf(f.repeats!.step) }, isChange: ({ at }) => at?.part === CHANGED.part, duration }, data.variants);
+  return (f.booked?.noProcess ? once.filter(({ at }) => !at || SHEET_KINDS.has(at.kind)) : once).map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
 
 /** Round LM-C300: the cases left lying of which nothing else says why: that a quarter of Pune's tickets wait over two hours for somebody is that nobody is there at night. */
@@ -1300,7 +1319,7 @@ function differenceFirst(lines: readonly SummaryItem["text"][], names: NonNullab
  * breaks a rule, the usual path and the longest wait. What the Event log says itself is left out, but for whose cases
  * take far longer, and whose go another way: before the last of the news where that is far more of them, else where there is room. `more`: findings only the report has.
  */
-export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
+export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number; /** Round SE: what else was found of some of the cases. */ besides: SummaryItem[] } {
   const beside = besideTheRest(f), written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join("");
   // Round LM-C175: "80% of them finish by their Due date, 94% of the cases the filters leave out" and right below "80% of the cases finish by their Due date; 34 are late".
   const held = (f.targets ?? []).map(({ target }) => ` ${targetDoes(target)} ${targetGoal(target)}`).filter((goal) => beside.some((item) => written(item).includes(goal)));
@@ -1318,10 +1337,13 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   // Round LM-C288: nor does the usual path, which says how the process goes and not what is amiss, take the place of whose cases differ: one line more for that.
   const figures = [...work, ...repeats, ...kinds("slight"), ...ends, ...waits], left = ranked.find((item) => !shown.includes(item) && !figures.includes(item));
   if (left && shown.length < most + BESIDES && shown.some(({ at }) => at!.kind === "path")) shown.push(left);
+  // Round SE: how the process goes stands in a column of its own (inShortParts) and takes no line from what is amiss: three of those of a million bags were about that, and beside the
+  // four others stood "3 more in the report", one of them that a handler damages eight times as many bags as the others.
+  for (const item of ranked) if (beside.length + inShortParts(shown).apart.length < MOST_IN_SHORT && !shown.includes(item) && !figures.includes(item) && !work.includes(item) && !again.includes(item) && item.cases) shown.push(item);
   // Round LM-C259: of 7,554 incidents the first two lines were about 66 and 69 of them, and which way the others go stood below.
   const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && item.at!.part !== STANDSTILL_PART && item.at!.part !== GROWING_PART && item.at!.part !== HELD_UP_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), others = shown.filter((item) => !few.includes(item)), after = others.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
   if (after) shown.splice(0, shown.length, ...others.slice(0, after), ...few, ...others.slice(after));
-  return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
+  return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length, besides: all.filter((item) => !shown.includes(item) && item.at!.kind !== "minor") };
 }
 
 const USUAL_KINDS: ReadonlySet<ToldAt["kind"]> = new Set(["path", "wait", "work"]);
@@ -1363,8 +1385,8 @@ const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", 
 export const firstSections = (f: ReportFindings, lines: readonly SummaryItem[] = []): ReportSection[] =>
   reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id) || f.complete?.includes(id)).map((section) => section.id === "summary" ? { ...section, blocks: [...section.blocks.filter(({ kind }) => kind === "figures"), ...(lines.length ? [{ kind: "list" as const, items: lines.map(({ text }) => text) }] : [])] } : section);
 
-/** Lines of "In short" up to which they are one list, and those left for a list of their own. */
-const SHORT_ENOUGH = 16, WORTH_A_LIST = 4;
+/** Lines of "In short" up to which they are one list, and those left for a list of their own. Round SE: with six lines first that set some cases apart, two or three are left more often, and 17 in one list had the step done twice before whose cases take longest. */
+const SHORT_ENOUGH = 16, WORTH_A_LIST = 2;
 /**
  * Round LM-C309: "In short" of 6,449 travel declarations was a list of 43 lines, and which path most cases take was the 31st. What the
  * Event log opens with comes first there now, with the log's figures; the rest of what was found stands below it under a heading.

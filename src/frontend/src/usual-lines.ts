@@ -112,13 +112,28 @@ const WORDS = { way: "cases that do not go the usual way", times: "cases with an
 /** Where on its view each of them is told. */
 const PARTS = { way: "Which cases do not go the usual way?", times: undefined };
 
-/** The line of each, beside those `told` already: what these say of the same value, or (round RB) of the same cases by another one, or of times since then, is not said again. */
-export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[]): SummaryItem[] {
+/**
+ * Round SE: "7.8% of the cases do not go the usual way: 23% of those with connection min “35”" stood below "22% of the cases with connection min under 50 end with “Delivered to address”":
+ * whether a line tells of numbers of the column (`key`) the value is one of.
+ */
+export function inRangeTold(line: string, key: string, value: string): boolean {
+  const number = Number(value), at = line.indexOf(`${key} `);
+  if (at < 0 || value.trim() === "" || !Number.isFinite(number)) return false;
+  const rest = line.slice(at + key.length + 1).replace(/(\d),(?=\d{3}(?!\d))/g, "$1").replace(/[$€£]/g, ""), [, under] = /^(?:of )?(?:under|below|up to) (-?[\d.]*\d)/.exec(rest) ?? [], [, over] = /^(?:of )?(-?[\d.]*\d)(?: \S+)? or more/.exec(rest) ?? [], [, from, to] = /^(?:in )?(-?[\d.]*\d) – (-?[\d.]*\d)/.exec(rest) ?? [];
+  return under !== undefined ? number <= Number(under) : over !== undefined ? number >= Number(over) : from !== undefined && number >= Number(from) && number <= Number(to);
+}
+
+/**
+ * The line of each, beside those `told` already: what these say of the same value, or (round RB) of the same cases by another one, or of times since then, is not said again.
+ * `besides`: what else was found and is not among the lines told. Round SE: what one of these says of the same value says what its cases do instead, and is told in place of that they leave the way.
+ */
+export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[], { besides = [] }: { besides?: readonly SummaryItem[] } = {}): SummaryItem[] {
   const lines = told.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   return found.flatMap(({ kind, cases, of, often, over, step }) => {
     const which: ReportText[][] = [], since = over && over.since !== null ? over.periods[over.since].name : null;
-    const whose = often && `${often.label} “${often.value}”`;
-    if (often && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
+    const whose = often && `${often.label} “${often.value}”`, plainer = kind === "way" && whose ? besides.find((item) => item.cases && saysWhatTheyDo(item, whose)) : undefined;
+    if (plainer && since === null && !lines.some((line) => line.includes(whose!))) return [plainer];
+    if (often && !lines.some((line) => inRangeTold(line, often.label, often.value)) && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
       which.push([{ b: `${smallShare(often.broken, often.of)} of those with ${often.label} “${often.value}”` }, `, ${often.others.broken ? smallShare(often.others.broken, often.others.of) : "none"} of the others`]);
     if (since !== null && !(kind === "times" && lines.some((line) => line.startsWith(`Since ${since} `)))) {
       const shares = sinceShares(over!)!;
@@ -129,3 +144,6 @@ export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[
     return [{ at: { view: kind === "way" ? "conformance" as const : "behavior" as const, ...(PARTS[kind] ? { part: PARTS[kind] } : {}) }, text, cases: casesAt(cases, WORDS[kind], of) }];
   });
 }
+
+/** Whether a line says what the cases with a value go through or end with: "9% of the cases with Zustellpartner “Kurier24” go through “Damaged”, 1% of the others." */
+const saysWhatTheyDo = ({ text }: SummaryItem, whose: string): boolean => text.some((run) => typeof run !== "string" && run.b === whose) && / (?:go through|end with) “/.test(text.map((run) => typeof run === "string" ? run : run.b).join(""));

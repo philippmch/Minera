@@ -35,8 +35,11 @@ import { beyondKind, eachOfOneSlices, KINDS } from "./own-kind";
 import { beyondOwners, beyondOwnersSlices, type Owners } from "./same-owners";
 import { inChunks, type Slices } from "./slices";
 import { waitBehindWords, type WaitsBehind } from "./waits-behind";
+import { firstTwin } from "./step-twins";
 import { tellsWhenStarted } from "./when-started";
 
+/** Round SE: of the cases that are over, the part at most that ends so for it to be told what brought them there. */
+const SELDOM_END = 0.1;
 /** Cases that are over, and how many of them end each way. */
 export interface EndRow { name: string; over: number; cases: readonly number[]; }
 export interface EndPeriod extends EndRow { id: string; running: number; /** So many of its cases still run, or (round LM-C124) may go on after all, that the quick ends are too large a part. */ unfinished: boolean; }
@@ -45,7 +48,7 @@ export interface EndValue extends EndRow { by: string; column: string; id: strin
 export type ToldEnd = readonly [value: number, end: number, also?: readonly number[]];
 export interface EndBoard {
   /** The ways to end, the most common first; `step` null for the few cases that end elsewhere. */
-  ends: readonly { id: string; name: string; step: number | null; /** Round LM-C209: the step that brought them there, where the others come to that end's step as well (ends-after.ts). */ after?: number; /** The steps done in either order there (same-ends.ts). */ alike?: readonly number[] }[];
+  ends: readonly { id: string; name: string; step: number | null; /** Round LM-C209: the step that brought them there, where the others come to that end's step as well (ends-after.ts). */ after?: number; /** The steps done in either order there (same-ends.ts). */ alike?: readonly number[]; /** Round SE: the first step that the same cases go through on the way there (step-twins.ts). */ through?: number }[];
   all: EndRow;
   running: number;
   /** By when the cases started; empty for a log of one period. */
@@ -375,9 +378,17 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
   const way = yield* leaverSlices(table, running), after = yield* endsAfterSlices(table, of, groups.map(({ given }) => given));
   // Round LM-C278: of cases that last it is asked how many are over by when.
   const leaving = lasting ? yield* leavingSlices(table, (index) => of[index] >= 0 && !stops[of[index]], (index) => running[index] === RUNNING) : null;
+  // Round SE: "22% of the cases with connection min under 50 end with “Delivered to address”" did not say that these bags were left behind, which is what went wrong. Of an end that many come to, it is the way there: “Discharged” after “Discharge letter”.
+  const through = new Map<number, number>();
+  for (const end of new Set(told.map(([, end]) => end))) {
+    if (all[end] > SELDOM_END * over) continue;
+    const { given, alike } = groups[end], first = given === undefined || alike || after[end] !== undefined ? undefined : firstTwin(table, given);
+    if (first !== undefined) through.set(end, first);
+    yield;
+  }
   return {
     ...(leaving && { lasting: leaving }), together, tooLong, ...(closing === undefined ? {} : { closing: table.names[closing] }), ...(way && { goal: way.steps[way.steps.length - 1] }),
-    ends: groups.map(({ id, name, given, alike }, at) => ({ id, name: name.short, step: given ?? null, ...(alike && { alike }), ...(after[at] === undefined ? {} : { after: after[at] }) })), all: { name: "All cases", over, cases: all }, running: still, periods, changes,
+    ends: groups.map(({ id, name, given, alike }, at) => ({ id, name: name.short, step: given ?? null, ...(alike && { alike }), ...(after[at] === undefined ? {} : { after: after[at] }), ...(through.has(at) && { through: through.get(at)! }) })), all: { name: "All cases", over, cases: all }, running: still, periods, changes,
     values: kept.map(({ weights: _, months: __, side: ___, ...value }) => value),
     told: told.filter(([value, end]) => { const { by, id, way, words, cases, over: own, others } = kept[value]; return !together.some((item) => saysAlone(item, way ? id : by, cases[end] / own - others.cases[end] / others.over)
       // Round LM-C168: that one manager wins more in one region left out that another one wins far less.
@@ -413,7 +424,7 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   for (const [value, end, also = []] of told) {
     const { words, over, cases, way } = values[value], others = withoutAlso(values, value, end, also), behind = waitBehindWords(waits, words.replace(/^cases with /, ""), ends[end].step, names, waited.has(ends[end].step));
     if (behind) waited.add(ends[end].step);
-    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${endNamed(ends[end], names)}${ends[end].after === undefined ? "" : ` after ${quoted(names[ends[end].after!])}`}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.${behind}`]);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${endNamed(ends[end], names)}${ends[end].after === undefined ? ends[end].through === undefined || words.includes(quoted(names[ends[end].through!])) ? "" : ` after ${quoted(names[ends[end].through!])}` : ` after ${quoted(names[ends[end].after!])}`}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.${behind}`]);
   }
   for (const item of together) out.push(endTogetherSentence(item, endName(ends[item.end], names), verb(ends[item.end].step)));
   if (tooLong) out.push(openTooLongSentence(tooLong, endName(ends[tooLong.end], names), names));

@@ -427,13 +427,32 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   interface Candidate { best: Best; weight: number; /** Lies over a pause: told only where the others' does not. */ night?: true; asked: Asked; seconds?: Float64Array; /** In the log's working hours. */ office?: boolean; what: { kind: "wait"; from: number; to: number; who: number } | { kind: "work"; step: number; who: number } | { kind: "case" } | { kind: "step"; step: number; at?: number; next?: true; instead?: number }; }
   const found: Candidate[] = [];
   let logsOfWaits: Float64Array | null = null;
+  /**
+   * Round SE: which of the waits are not after the first time the case does the step; null where there are only such, or none. "From “Loaded” to “Departed” it
+   * typically takes 32 minutes where “Loaded” is between 5:00 and 8:00, 18 minutes at other times": bags are loaded at the origin and again at the hub, where it
+   * goes quicker, and nothing is at the hub that early. So a first time is long or short beside the other first ones, a later one beside the later ones.
+   */
+  const laterTurns = ({ at, cases }: Times, from: number): Uint8Array | null => {
+    const turns = new Uint8Array(at.length);
+    let later = 0;
+    for (let place = 0, index = -1, next = 0, did = false; place < at.length; place++) {
+      if (cases[place] !== index) { index = cases[place]; next = offsets[index]; did = false; }
+      for (; next < at[place] && !did; next++) did = steps[next] === from;
+      if (did) { turns[place] = 1; later++; }
+    }
+    return later && later < at.length ? turns : null;
+  };
   /** Times are held against each other by how many are over the middle of all: a few cases of a month each move no typical time. */
-  const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, elapsed: () => Float64Array, until: number, what: Candidate["what"]) => {
+  const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, elapsed: () => Float64Array, until: number, what: Candidate["what"], turns?: Uint8Array | null) => {
     let counted: Float64Array | null | undefined;
     // Round NW: which of the times are over the middle of all is the same for the hours, the days and the months.
     const above = new Map<Float64Array, Uint8Array>(), aboveOf = (seconds: Float64Array) => {
       let does = above.get(seconds);
-      if (!does) { const middle = median(seconds.slice()); above.set(seconds, does = new Uint8Array(seconds.length)); for (let place = 0; place < seconds.length; place++) if (seconds[place] > middle) does[place] = 1; }
+      if (!does) {
+        const all = median(seconds.slice()), each = turns ? [0, 1].map((turn) => median(seconds.filter((_, place) => turns[place] === turn))) : null, middles = each && Math.max(...each) >= LONGER * Math.min(...each) ? each : [all, all];
+        above.set(seconds, does = new Uint8Array(seconds.length));
+        for (let place = 0; place < seconds.length; place++) if (seconds[place] > middles[turns ? turns[place] : 0]) does[place] = 1;
+      }
       return does;
     };
     for (const unit of units) {
@@ -487,7 +506,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   };
   for (const times of longest) {
     const { from, step, who } = times, own = timesOf.get(keyOf(from, step, who))!;
-    timed(own.cases, (unit, place) => (from < 0 ? since! : placeOf)[unit][own.at[place]], (place) => from < 0 ? moment(own.at[place]) : ends[own.at[place]], own.seconds, () => officeTimes(own), () => numbersOf(Float64Array, own.at, (place, index) => Math.max(0, calendarSeconds(from < 0 ? starts![place] : ends[place], from < 0 ? ends[place] : moment(own.done[index])))), step, from < 0 ? { kind: "work", step, who } : { kind: "wait", from, to: step, who });
+    timed(own.cases, (unit, place) => (from < 0 ? since! : placeOf)[unit][own.at[place]], (place) => from < 0 ? moment(own.at[place]) : ends[own.at[place]], own.seconds, () => officeTimes(own), () => numbersOf(Float64Array, own.at, (place, index) => Math.max(0, calendarSeconds(from < 0 ? starts![place] : ends[place], from < 0 ? ends[place] : moment(own.done[index])))), step, from < 0 ? { kind: "work", step, who } : { kind: "wait", from, to: step, who }, from < 0 ? null : laterTurns(own, from));
     yield;
   }
   if (over.length >= 2 * FEWEST) {
