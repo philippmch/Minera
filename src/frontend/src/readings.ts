@@ -58,7 +58,10 @@ const CLEARER = 1.1;
 export function* readingSlices(traces: readonly Trace[], cases: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], beside: readonly BesideReading[] = []): Slices<Reading[]> {
   if (cases.table.ids.length < 2 * FEWEST || caseStarts(traces)[cases.table.ids.length] !== cases.table.offsets[cases.table.ids.length]) return [];
   const single = yield* singleReadingSlices(traces, cases, breakdowns), about = (item: Reading, { beside: { key, other } }: BesideReading) => item.key === key || item.key === other;
-  const clearer = beside.filter((two) => !single.some((item) => about(item, two) && two.beyond < CLEARER * item.beyond));
+  // Round LM-C346: of a column told of in two ways (its value at two steps, how often it changes) the clearer one.
+  const keysOf = ({ beside: { key, other } }: BesideReading) => [key, other ?? key];
+  // That it changed at all says less than at which step it was another one.
+  const clearness = ({ beside: { by, limit }, beyond }: BesideReading) => by === "back" || by === "times" && limit < 2 ? beyond / CLEARER : beyond, clearer = beside.filter((two) => !single.some((item) => about(item, two) && two.beyond < CLEARER * item.beyond)).sort((a, b) => clearness(b) - clearness(a)).filter((two, at, all) => !all.slice(0, at).some((other) => keysOf(other).some((key) => keysOf(two).includes(key))));
   return [...single.filter((item) => !clearer.some((two) => about(item, two))), ...clearer.map((item) => ({ ...item, key: item.beside.key, from: item.beside.limit, above: item.beside.above }))]
     .sort((a, b) => b.beyond - a.beyond).slice(0, TOLD).map(({ beyond: _, ...item }) => item);
 }
@@ -214,5 +217,13 @@ export const saidBeside = (readings: readonly Reading[]): ((key: string, step: n
   const besides = readings.filter(({ beside }) => beside);
   return (key, step) => besides.some((item) => item.step === step && (item.key === key || item.beside!.other === key));
 };
+/** Round LM-C346: the dates held against another one, or against the day the case began, of which something is told: of the month they lie in nothing is. */
+export const datesTold = (items: readonly { beside?: Beside }[]): ReadonlySet<string> => new Set(items.flatMap(({ beside }) => beside?.unit ? [beside.key, ...(beside.other === undefined ? [] : [beside.other])] : []));
+/** What a list of them is about: numbers read at the steps; round LM-C346: or how two dates lie, or how often a value changes. */
+export function readingsHeading(items: readonly { beside?: Beside }[]): string {
+  const dates = items.some(({ beside }) => beside?.unit), often = items.some(({ beside }) => beside?.done !== undefined), changes = items.some(({ beside }) => beside?.done === undefined && (beside?.by === "times" || beside?.by === "back")), numbers = items.some(({ beside }) => !beside?.unit && beside?.by !== "times" && beside?.by !== "back");
+  const parts = [...numbers ? ["a number read at a step"] : [], ...dates ? ["how the dates of a case lie"] : [], ...changes ? ["how often a value changes"] : [], ...often ? ["how often a step is done"] : []];
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} or ${parts.at(-1)}` : parts[0] ?? "";
+}
 /** What goes with one value on a step alone, without that. */
 export const withoutBesideCauses = (combined: readonly CombinedCause[], said: ReturnType<typeof saidBeside>): CombinedCause[] => combined.filter(({ causes: [cause, other], comes }) => other || !comes || cause.kind !== "on" || !said(cause.key, comes.step));

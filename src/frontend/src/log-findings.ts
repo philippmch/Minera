@@ -30,6 +30,7 @@ import { logClock, type LogClock } from "./log-clock";
 import { sharedSlices, type Slices } from "./slices";
 import { readingSlices, type Reading } from "./readings";
 import { besideSlices } from "./two-numbers";
+import { changeSlices } from "./often-changed";
 import { readingWaitSlices, withBesideWaits, type ReadingWait } from "./reading-waits";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
@@ -130,8 +131,8 @@ const readAt = sharedSlices<{ readings: Reading[]; waits: ReadingWait[] }>();
 export const readNumberSlices = (asked: FindingsAsked): Slices<{ readings: Reading[]; waits: ReadingWait[] }> => readAt(asked.traces, keyOf(asked), function* () {
   if (noProcess(asked.traces)) return { readings: [], waits: [] };
   const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null);
-  const measure = asked.measure ?? calendarSeconds, beside = yield* besideSlices(asked.traces, cases, asked.breakdowns, measure);
-  return { readings: yield* readingSlices(asked.traces, cases, asked.breakdowns, beside.readings), waits: withBesideWaits(yield* readingWaitSlices(asked.traces, cases, asked.breakdowns, measure), beside.waits) };
+  const measure = asked.measure ?? calendarSeconds, beside = yield* besideSlices(asked.traces, cases, asked.breakdowns, measure), changes = yield* changeSlices(asked.traces, cases, asked.breakdowns, measure);
+  return { readings: yield* readingSlices(asked.traces, cases, asked.breakdowns, [...beside.readings, ...changes.readings]), waits: withBesideWaits(yield* readingWaitSlices(asked.traces, cases, asked.breakdowns, measure), [...beside.waits, ...changes.waits.filter((item) => !beside.waits.some((other) => other.beside.key === item.beside.key))]) };
 });
 
 /** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers. */

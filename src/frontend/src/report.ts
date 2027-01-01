@@ -16,7 +16,7 @@ import { brokenSentences, earlySentence, ownApprovalSentence, ruleSentence, smal
 import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
 import { plainText } from "./log-parts";
-import { readingCases, readingSentence, saidBeside, withoutBesideCauses, type Reading } from "./readings";
+import { datesTold, readingCases, readingSentence, readingsHeading, saidBeside, withoutBesideCauses, type Reading } from "./readings";
 import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers, type ReadingWait } from "./reading-waits";
 import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
@@ -602,6 +602,12 @@ function withoutReadingParts(f: ReportFindings, ranges: boolean): ReportFindings
   if (f.said?.length) f = { ...f, ...(f.outcomes ? { outcomes: f.outcomes.filter(({ key, row, step }) => row.band || !told(key, step)) } : {}), ...(f.readings ? { readings: f.readings.filter(({ key, step, beside }) => beside || !told(key, step)) } : {}),
     ...(f.combined ? { combined: withoutNumberCauses(f.combined, told) } : {}) };
   if (f.readings?.some(({ beside }) => beside)) { const beside = saidBeside(f.readings); f = { ...f, ...(f.combined ? { combined: withoutBesideCauses(f.combined, beside) } : {}), ...(f.outcomes ? { outcomes: f.outcomes.filter(({ key, step }) => !beside(key, step)) } : {}), ...(f.said ? { said: f.said.filter((item) => !item.next || !beside(item.key, activityNames.indexOf(item.value))) } : {}) }; }
+  // Round LM-C346: a permit that runs out before the works are to end is asked to be longer: how near it was when they began says that less well.
+  const readings = f.readings ?? [], dates = datesTold([...readings, ...(ranges ? readingWaitsTold(f) : f.readingWaits ?? [])]);
+  if (dates.size) {
+    const beside = saidBeside(readings.filter((item) => item.beside?.unit)), notOf = <T extends { key: string }>(items: readonly T[]) => items.filter(({ key }) => !dates.has(key));
+    f = { ...f, longer: notOf(f.longer), waitingLonger: notOf(f.waitingLonger), ...(f.farAhead ? { farAhead: f.farAhead.filter(({ label, late, step }) => late || step === null || !beside(label, step)) } : {}), ...(f.shortBefore ? { shortBefore: f.shortBefore.filter(({ label, said, step }) => said || !beside(label, step)) } : {}) };
+  }
   if (!keys.size) return f;
   const kept = <T extends { key: string; row?: AttributeValueRow }>(items: readonly T[]) => withoutReadNumbers(items, keys, ranges);
   return { ...f, longer: kept(f.longer), waitingLonger: kept(f.waitingLonger), ...(f.atOwnSteps ? { atOwnSteps: kept(f.atOwnSteps) } : {}), ...(ranges && f.stepsLonger ? { stepsLonger: f.stepsLonger.filter(({ reason }) => !(reason.kind === "value" && keys.has(reason.name))) } : {}) };
@@ -719,7 +725,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     isNews = (item: EndBoard, value: number, end: number) => { const step = item.ends[end].step; return step !== null && newly.some((line) => line.includes(item.values[value].words) && line.includes(`“${activityNames[step]}”`)); },
     // Round LM-C182: nor that 85% of the freehold sales are completed, where half of the leasehold ones fall through is told.
     otherWayOut = (item: EndBoard, value: number, end: number) => outcome !== undefined && item.values[value].column === outcome.key && item.ends[end].step !== outcome.step && item.ends.some(({ step }) => step === outcome.step) && tellsMuch(outcome),
-    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome || newly.length) ? { ...all, told: all.told.filter(([value, end]) => !isNews(all, value, end) && !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
+    // Round LM-C346: nor that 3% of the claims for a machine bought in Q3 2023 end with "Claim rejected", where it is told from which age on they do.
+    dated = datesTold([...f.readings ?? [], ...readingWaitsTold(f)]),
+    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome || newly.length || dated.size) ? { ...all, told: all.told.filter(([value, end]) => !dated.has(all.values[value].column) && !isNews(all, value, end) && !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along, f.data));
@@ -1550,8 +1558,8 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   for (const [head, items] of [["Cases that leave a step out go on otherwise than those of the same kind that do it:", f.skippedSteps?.filter((item) => !item.extra && !byEarly(f, item))], ["Cases that take a step only some do go on otherwise than those of the same kind without it:", f.skippedSteps?.filter(({ extra }) => extra)]] as const)
     if (items?.length) differences.push({ kind: "text", text: [head] }, { kind: "list", items: items.map((item) => skippedStepSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
-  if (f.readings?.length) differences.push({ kind: "text", text: ["What comes of cases by what was read on the way:"] }, { kind: "list", items: f.readings.map((item) => readingSentence(item, data.activities.map((activity) => activity.name))) });
-  if (f.readingWaits?.length) differences.push({ kind: "text", text: ["How long it takes by a number read at a step:"] }, { kind: "list", items: f.readingWaits.map((item) => readingWaitSentence(item, data.activities.map((activity) => activity.name), duration)) });
+  if (f.readings?.length) differences.push({ kind: "text", text: [f.readings.some(({ beside }) => beside?.unit || beside?.by === "times" || beside?.by === "back") ? `What comes of cases by ${readingsHeading(f.readings)}:` : "What comes of cases by what was read on the way:"] }, { kind: "list", items: f.readings.map((item) => readingSentence(item, data.activities.map((activity) => activity.name))) });
+  if (f.readingWaits?.length) differences.push({ kind: "text", text: [`How long it takes by ${readingsHeading(f.readingWaits)}:`] }, { kind: "list", items: f.readingWaits.map((item) => readingWaitSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.standstills?.length) differences.push({ kind: "text", text: ["Steps nobody did for some time, while cases waited for them:"] }, { kind: "list", items: f.standstills.map((item) => standstillSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   const begun = newStepsBesides(f.newSteps ?? [], f.changes);
   if (begun.length) differences.push({ kind: "text", text: ["Steps that came in while the log went on:"] }, { kind: "list", items: begun.map((item) => newStepSentence(item, data.activities.map((activity) => activity.name), f.clock)) });

@@ -74,7 +74,9 @@ describe("round LM-C301: what was read on the way", () => {
       list.push({ step: rounds > 20 && next() < 0.9 ? 5 : 3, at: at + 100 * HOUR });
       return trace(id, list);
     });
-    expect(read(traces)).toEqual([]);
+    expect(read(traces).filter((line) => line.includes("Pressure"))).toEqual([]);
+    // Round LM-C346: which is told now.
+    expect(read(traces)).toEqual([expect.stringMatching(/^\d\d% of the cases with “[^”]+” 2\d times or more go on to /u)]);
   });
 });
 

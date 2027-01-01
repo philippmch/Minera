@@ -44,7 +44,7 @@ import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
 import { readNumberSlices } from "../log-findings";
-import { readingCases, readingSentence, saidBeside, withoutBesideCauses } from "../readings";
+import { datesTold, readingCases, readingSentence, readingsHeading, saidBeside, withoutBesideCauses } from "../readings";
 import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers } from "../reading-waits";
 import { bandLimits } from "../number-bands";
 import type { StepsWith } from "../steps-only";
@@ -225,7 +225,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       combined: yield* combinedSlices(asked) };
   }, [asked], false);
   const readKeys = useMemo(() => new Set(slower?.read.waits.filter(({ beside }) => !beside).map(({ key }) => key)), [slower]), nextTold = useMemo(() => nextLimitTold(slower?.said ?? [], activities), [slower, activities]), besideTold = useMemo(() => saidBeside(slower?.read.readings ?? []), [slower]), ownValues = useMemo(() => slower && withoutReadNumbers(slower.own, readKeys), [slower, readKeys]);
-  const longer = useMemo(() => slower && ownValues && withoutReadNumbers(withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), ownValues), readKeys), [slower, ownValues, readKeys]);
+  // Round LM-C346: of a date held against another one, or how old it makes somebody, no month is told.
+  const dateKeys = useMemo(() => datesTold([...slower?.read.readings ?? [], ...slower?.read.waits ?? []]), [slower]);
+  const longer = useMemo(() => slower && ownValues && withoutReadNumbers(withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), ownValues), readKeys).filter(({ key }) => !dateKeys.has(key)), [slower, ownValues, readKeys, dateKeys]);
   const byStep = useMemo(() => slower && withoutOnesOfValues(slower.steps ?? [], slower.items), [slower]);
   const outcomes = useMemo(() => slower && withoutCancelled(slower.outcomes, slower.said).filter(({ key, row, step: next }) => (row.band || !nextTold(key, next)) && !besideTold(key, next)), [slower, nextTold, besideTold]), combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(withoutBesideCauses(withoutNumberCauses(pairsWithoutCancelled(slower.combined, slower.said), nextTold), besideTold), outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
@@ -233,7 +235,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C278: cases that last until something ends them are counted with what they came to so far.
   const last = useSliced(function* () { return asked && slower ? casesLast(yield* caseEndingSlices(traces, activities, logSpan)) : false; }, [asked, slower !== null, traces, activities, logSpan], small) === true;
   const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
-  const waits = useMemo(() => allWaits && withoutWaitParts(withoutSentOn(allWaits, slower?.combined ?? [], activities), slower?.combined ?? []), [allWaits, slower, activities]);
+  const waits = useMemo(() => allWaits && withoutWaitParts(withoutSentOn(allWaits, slower?.combined ?? [], activities), slower?.combined ?? []).filter(({ key }) => !dateKeys.has(key)), [allWaits, slower, activities, dateKeys]);
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
   // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
   const ownTimes = useSliced(() => asked && waits !== null ? longerStepSlices(asked) : known(null), [asked, waits !== null], false);
@@ -559,7 +561,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       ); })}
       {readNumbers.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-read">
-          <p className="filters-hint">What goes with a number read at a step{part ? " (among these cases)" : ""}:</p>
+          <p className="filters-hint">What goes with {readingsHeading([...slower!.read.readings, ...slower!.read.waits])}{part ? " (among these cases)" : ""}:</p>
           <ul>{readNumbers.map(({ line, words, ids }, place) => <li key={place}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
             {ids.length < total && keepCases(words, ids.length, () => Array.from(ids, (index) => traces[index].case_id))}</li>)}</ul>
         </div>
