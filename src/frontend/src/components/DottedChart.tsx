@@ -409,6 +409,8 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
     const from = pressedAt.current;
     pressedAt.current = null;
     release();
+    // Round LM-C351: a finger sees which case it is on only once it has tapped; the line that says so opens it.
+    if (event.pointerType === "touch") { if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) <= 10) setHoverRow(rowAt(event)); return; }
     if (!openCase || !from || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 4) return;
     const row = rowAt(event);
     const trace = row === null ? undefined : traces[chart.rowTraces?.[row] ?? -1];
@@ -432,7 +434,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   const hovered = hoverRow !== null && !pick ? (() => {
     const trace = traces[chart.rowTraces?.[hoverRow] ?? -1];
     if (!trace) return null;
-    return `Case ${trace.case_id}: ${caseLine(trace)}${openCase ? " · click to open it in the Event log" : ""}`;
+    return <>{`Case ${trace.case_id}: ${caseLine(trace)}`}{openCase && <><span className="with-mouse"> · click to open it in the Event log</span><button type="button" className="link-button with-finger" onClick={() => openCase(trace.case_id, "the dotted chart")}>Open it in the Event log</button></>}</>;
   })() : null;
   const by = column.by;
   const valueWord = by.kind === "step" ? "step" : "value";
@@ -485,7 +487,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={() => { pressedAt.current = null; release(); }}
-        onPointerLeave={() => setHoverRow(null)}
+        onPointerLeave={(event) => { if (event.pointerType !== "touch") setHoverRow(null); }}
       >
         {raster
           ? <foreignObject x={0} y={0} width={WIDTH} height={height}><canvas ref={canvasRef} className="dotted-raster" /></foreignObject>
@@ -532,7 +534,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         </div>
       )}
       {hovered && <p className="work-readout dotted-hover-readout" role="status">{hovered}</p>}
-      {!pick && !hovered && (pickable || openCase) && <p className="work-readout">{pickable ? `Press and drag across the dots to keep only that time${openCase ? "; click a case to open it in the Event log" : ""}.` : "Click a case to open it in the Event log."}</p>}
+      {!pick && !hovered && (pickable || openCase) && <p className="work-readout"><span className="with-mouse">{pickable ? `Press and drag across the dots to keep only that time${openCase ? "; click a case to open it in the Event log" : ""}.` : "Click a case to open it in the Event log."}</span><span className="with-finger">{pickable ? `Draw a finger sideways across the dots to keep only that time${openCase ? "; tap a case to see which one it is" : ""}.` : "Tap a case to see which one it is."}</span></p>}
       {pick && pickable && (
         <div className="work-pick" role="region" aria-label="Picked time frame">
           <p>

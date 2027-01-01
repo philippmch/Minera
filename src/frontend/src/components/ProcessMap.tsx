@@ -4,6 +4,9 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { StepRenameAction } from "./StepRenameFields";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, readableViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
+import { useMapFingers } from "../map-fingers";
+import { useWholePicture } from "../whole-picture";
+import { MapHint } from "./MapHint";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
 import { FOLDED_WHOLE } from "../model-layouts";
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
@@ -341,6 +344,8 @@ export function ProcessMap({
   }, [view, layout]);
 
   const panRef = useRef<{ x: number; y: number } | null>(null);
+  useMapFingers(svgRef, setView, 120, layout.fit.w * 4);
+  useWholePicture(svgRef, layout.fit);
   const [panning, setPanning] = useState(false);
 
   const highlight: Highlight | null = useMemo(() => {
@@ -485,7 +490,7 @@ export function ProcessMap({
             />
             <span className="threshold-value">{threshold}</span>
           </label>}
-          {onTurn && <div className="map-mode" role="group" aria-label="Direction of the map">{([[false, "↓", "From top to bottom"], [true, "→", "From left to right"]] as const).map(([across, sign, words]) =>
+          {onTurn && <div className="map-mode" role="group" aria-label="Direction of the map" data-export-ignore>{([[false, "↓", "From top to bottom"], [true, "→", "From left to right"]] as const).map(([across, sign, words]) =>
             <button key={sign} type="button" className={across === Boolean(layout.across) ? "mode-btn active" : "mode-btn"} aria-pressed={across === Boolean(layout.across)} aria-label={words} title={words} onClick={() => onTurn(across, svgRef.current?.clientWidth ?? 0)}>{sign}</button>)}</div>}
           <button className="btn-ghost" onClick={() => setView(layout.fit)}>
             Fit
@@ -514,6 +519,7 @@ export function ProcessMap({
               target: node != null ? { kind: "node", id: Number(node) }
                 : edge != null ? { kind: "edge", source: Number(edge.split(">")[0]), target: Number(edge.split(">")[1]) } : null,
             };
+            if (event.pointerType === "touch") return; // one finger scrolls the page (map-fingers.ts)
             panRef.current = { x: event.clientX, y: event.clientY };
             setPanning(true);
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -618,7 +624,7 @@ export function ProcessMap({
         <div className="map-hint">
           {activities?.leftOff && <span className="map-hidden">{activities.leftOff.text} {activities.leftOff.all && <button type="button" onClick={() => activities.onChange(100)}>Show them</button>}</span>}
           {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole map</button></span>}
-          <span>scroll to zoom · drag to pan{pickable ? ` · click ${thing} or an arrow for details` : ""}</span>
+          <MapHint mouse={pickable ? `click ${thing} or an arrow for details` : undefined} finger={pickable ? `tap ${thing} or an arrow for details` : undefined} />
         </div>
         {card && pickedShown && card(pickedShown, () => setPicked(null))}
         {details && pickedShown && <DetailsCard picked={pickedShown} source={waits ? {...details, path: (from, to) => {

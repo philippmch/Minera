@@ -129,7 +129,7 @@ describe("round LM-C256: more rows, and a case, with a key", () => {
     expect(html).toMatch(/<button type="button" class="case-toggle" aria-expanded="false" aria-label="Events of case RMA-1">/);
   });
   it("has a main part with one heading on the start page, also while columns are checked", () => {
-    const start = (more: object) => renderToStaticMarkup(createElement(Landing, { error: null, mining: false, onOpenFile() {}, onLoadSample() {}, onLoadOcelSample() {}, onLoadResourceSample() {}, ...more } as never));
+    const start = (more: object) => renderToStaticMarkup(createElement(Landing, { error: null, mining: false, onOpenFile() {}, onLoadSample() {}, onLoadOcelSample() {}, onLoadClaimsSample() {}, ...more } as never));
     for (const html of [start({}), start({ columnPicker: createElement("p", null, "Columns") }), start({ mining: true })]) { expect(html.split("<main").length).toBe(2); expect(html.split("<h1").length).toBe(2); }
   });
 });

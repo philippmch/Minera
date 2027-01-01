@@ -87,6 +87,7 @@
 // Settings in a form's body: the groups of an organization of 10,000 people (round PM; 8 KiB ended at about 300).
 #define CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH (4 * 1024 * 1024)
 #include "httplib.h"
+#include "app_folder.hpp"  // after httplib.h: windows.h must not come before winsock2.h
 #include "../alignment_variant_search.hpp"
 #include "../secure_temp.hpp"
 #include "../gzip_codec.hpp"
@@ -22790,7 +22791,8 @@ int usage(const char* program) {
             << " [options]\n"
                "  --port <port>      Listen port (default: 8484)\n"
                "  --frontend <dir>   Static frontend directory"
-               " (default: src/frontend/dist, relative to the working directory)\n"
+               " (default: src/frontend/dist under the working directory,\n"
+               "                     or the one this program was built with)\n"
                "  --embedding-runtime-url <url> HTTP transformer runtime (POST /embed)\n"
                "  --llm-runtime-url <url> Optional language-model runtime (POST /complete)\n"
                "  --query-runtime-url <url> Optional DuckDB query runtime (POST /query)\n"
@@ -22834,6 +22836,25 @@ bool loopback_port_in_use(int port) {
   return in_use;
 }
 
+// Round LM-C351: whether what holds the port is Minera itself, started before.
+bool minera_answers_on(int port) {
+  httplib::Client client("127.0.0.1", port);
+  client.set_connection_timeout(1);
+  client.set_read_timeout(2);
+  const auto answer = client.Get("/api/version");
+  return answer && answer->status == 200 && answer->body.find("\"generator\": \"minera ") != std::string::npos;
+}
+
+// --frontend with the app's sources (src/frontend) in place of what was built
+// of them: their index.html opens as an empty page, the built one is in dist/.
+std::filesystem::path built_app(const std::filesystem::path& given) {
+  std::error_code ignored;
+  return std::filesystem::is_regular_file(given / "package.json", ignored) &&
+                 minera::app_folder::holds_app(given / "dist")
+             ? given / "dist"
+             : given;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -22859,7 +22880,7 @@ int main(int argc, char** argv) {
   watch_memory_from_now_on(physical_memory_bytes(), minera_release_free_memory, out_of_watched_memory);
   minera::set_analysis_trace_run_id(new_analysis_trace_run_id());
   int port = 8484;
-  std::filesystem::path frontend_dir = "src/frontend/dist";
+  std::optional<std::filesystem::path> frontend_dir;
   std::string embedding_runtime_url;
 
   for (int i = 1; i < argc; ++i) {
@@ -22883,7 +22904,7 @@ int main(int argc, char** argv) {
     } else if (arg == "--frontend") {
       const auto* value = next();
       if (!value) return usage(argv[0]);
-      frontend_dir = value;
+      frontend_dir = built_app(value);
     } else if (arg == "--embedding-runtime-url") {
       const auto* value = next();
       if (!value) return usage(argv[0]);
@@ -23448,9 +23469,19 @@ int main(int argc, char** argv) {
     response.set_content(out.str(), "application/json");
   });
 
-  const bool has_frontend = std::filesystem::is_directory(frontend_dir);
+  if (!frontend_dir) {
+    std::error_code ignored;
+    frontend_dir = minera::app_folder::find_app(std::filesystem::current_path(ignored),
+                                                minera::app_folder::program_folder());
+  }
+  const bool has_frontend = frontend_dir && std::filesystem::is_directory(*frontend_dir);
   if (has_frontend) {
-    server.set_mount_point("/", frontend_dir.string());
+    server.set_mount_point("/", frontend_dir->string());
+  } else {
+    server.Get("/", [port](const httplib::Request&, httplib::Response& response) {
+      response.status = 404;
+      response.set_content(minera::app_folder::missing_app_page(port), "text/html; charset=utf-8");
+    });
   }
 
   // The port belongs to this server alone (the vendored httplib binds without
@@ -23458,6 +23489,12 @@ int main(int argc, char** argv) {
   // sharing its connections with the first.
   if (!server.bind_to_port("127.0.0.1", port)) {
     if (loopback_port_in_use(port)) {
+      if (minera_answers_on(port)) {
+        std::cerr << "error: port " << port << " is already in use: Minera is running there,"
+                  << " open http://localhost:" << port
+                  << " in a browser (for a second one pass --port)\n";
+        return 1;
+      }
       std::cerr << "error: port " << port
                 << " is already in use; stop the other server or pass --port\n";
 #ifdef _WIN32
@@ -23473,11 +23510,13 @@ int main(int argc, char** argv) {
   }
   std::cout << "minera " << minera::version_major << '.' << minera::version_minor
             << '.' << minera::version_patch << " - listening on http://localhost:"
-            << port << '\n';
+            << port << " (open it in a browser, Ctrl+C stops Minera)\n";
   if (!has_frontend) {
-    std::cout << "note: frontend directory not found (" << frontend_dir.string()
-              << "); serving the API only\n";
+    std::cout << "note: no built app found"
+              << (frontend_dir ? " in " + frontend_dir->string() : std::string())
+              << "; serving the API only. Build it with: cd src/frontend && npm ci && npm run build\n";
   }
+  std::cout.flush();
 
   // SIGTERM/SIGINT remove in-flight temporary uploads, then end the process
   // as the default action would.

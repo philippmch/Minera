@@ -2,6 +2,9 @@ import { BoxName } from "./NodeName";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
+import { useMapFingers } from "../map-fingers";
+import { choosePart, useWholePicture } from "../whole-picture";
+import { MapHint } from "./MapHint";
 import { ROWS_WHOLE, type PetriLayout } from "../petri-layout";
 import {
   decorationCoverage,
@@ -58,6 +61,7 @@ export function PetriNet({ layout: net, title, actions, decoration, annotations,
   const timed = hasTimedDecoration(decorated);
   const showCounts = mode === "frequency" && decorated !== null;
   const showWaits = mode === "performance" && decorated !== null && timed;
+  const zoomBy = (factor: number) => { choosePart(svgRef.current); zoom(factor); };
   const zoom = (factor: number) => setView(current => {
     const w = Math.min(Math.max(current.w * factor, 120), layout.fit.w * 4);
     const h = current.h * w / current.w;
@@ -102,6 +106,8 @@ export function PetriNet({ layout: net, title, actions, decoration, annotations,
   }, [view, layout]);
 
   const panRef = useRef<{ x: number; y: number } | null>(null);
+  useMapFingers(svgRef, setView, 160, layout.fit.w * 4);
+  useWholePicture(svgRef, layout.fit);
   const [panning, setPanning] = useState(false);
 
   return (
@@ -155,8 +161,8 @@ export function PetriNet({ layout: net, title, actions, decoration, annotations,
             {layout.transitions.some(({ silent }) => silent) && <span title="The model goes on here without a step of the log: a way around, a way back, or where ways part and meet"><i className="petri-legend-silent" /> moves on, no step done</span>}
           </div>
           {actions}
-          <button className="btn-ghost" aria-label="Zoom in" onClick={() => zoom(.72)}>+</button>
-          <button className="btn-ghost" aria-label="Zoom out" onClick={() => zoom(1/.72)}>−</button>
+          <button className="btn-ghost" aria-label="Zoom in" onClick={() => zoomBy(.72)}>+</button>
+          <button className="btn-ghost" aria-label="Zoom out" onClick={() => zoomBy(1/.72)}>−</button>
           <button className="btn-ghost" onClick={() => setView(layout.fit)}>
             Fit
           </button>
@@ -171,6 +177,7 @@ export function PetriNet({ layout: net, title, actions, decoration, annotations,
           aria-label={heading}
           tabIndex={0}
           onPointerDown={(event) => {
+            if (event.pointerType === "touch") return; // one finger scrolls the page (map-fingers.ts)
             panRef.current = { x: event.clientX, y: event.clientY };
             setPanning(true);
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -335,7 +342,7 @@ export function PetriNet({ layout: net, title, actions, decoration, annotations,
         </svg>
         <div className="map-hint">
           {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole net</button></span>}
-          <span>scroll to zoom · drag to pan</span>
+          <MapHint />
         </div>
       </div>
     </section>

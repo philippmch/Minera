@@ -116,9 +116,9 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
   off?: ReadonlyMap<number, string[]>;
   hover: number | null; onHover: (index: number | null) => void;
   /** Round LM-C5: the periods picked for a time frame (first and last index), and how a press or a drag picks them. */
-  selected?: readonly [number, number] | null; onPick?: (index: number, phase: "down" | "over") => void;
+  selected?: readonly [number, number] | null; onPick?: (index: number, phase: "down" | "over" | "tap") => void;
 }) {
-  const count = work.buckets.length;
+  const count = work.buckets.length, finger = useRef(false);
   const step = (WIDTH - LEFT - RIGHT) / count;
   // Round LM-C96: more going out than coming in ends below nothing; of a split period, the parts of each sign from nothing on.
   const reach = (i: number, sign: 1 | -1) => { let sum = 0; for (let p = 0; p < (stack?.parts ?? 0); p++) sum += Math.max(0, sign * stack!.value(i, p)); return sum; };
@@ -175,8 +175,10 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
       {/* Hit targets: the whole column of each period, wider than its bar. */}
       {work.buckets.map((bucket, i) => (
         <rect key={i} x={x(i)} y={0} width={step} height={HEIGHT} className={onPick ? "work-hit work-hit-pick" : "work-hit"}
-          onMouseEnter={() => { onHover(i); onPick?.(i, "over"); }}
-          onPointerDown={onPick ? (event) => { event.preventDefault(); onPick(i, "down"); } : undefined}>
+          onMouseEnter={() => { onHover(i); if (!finger.current) onPick?.(i, "over"); }}
+          // Round LM-C351: a finger that comes down here mostly scrolls the page: only its tap picks.
+          onPointerDown={onPick ? (event) => { finger.current = event.pointerType === "touch"; if (finger.current) return; event.preventDefault(); onPick(i, "down"); } : undefined}
+          onClick={onPick ? () => { if (finger.current) onPick(i, "tap"); } : undefined}>
           <title>{`${workLabel(work, bucket.start)}: ${format(value(i))} ${label.charAt(0).toLowerCase()}${label.slice(1)}${onPick ? " (press and drag to pick a time frame)" : ""}`}</title>
         </rect>
       ))}
@@ -344,8 +346,10 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
     window.addEventListener("pointercancel", stop);
     return () => { window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); };
   }, [dragging]);
-  const pick = onKeep ? (index: number, phase: "down" | "over") => {
-    if (phase === "down") {
+  const pick = onKeep ? (index: number, phase: "down" | "over" | "tap") => {
+    // With a finger the second tap is the other end of the time.
+    if (phase === "tap") setSelected(current => !current || current[0] !== current[1] ? [index, index] : current[0] === index ? null : [current[0], index]);
+    else if (phase === "down") {
       // A press on the only picked period lets it go; any other press starts a new pick there.
       setSelected(current => current && current[0] === index && current[1] === index ? null : [index, index]);
       setDragging(true);
@@ -363,7 +367,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const { buckets, period } = work;
   const busiest = buckets[work.busiest], mostOpen = buckets[work.mostOpen];
   const shown = hover !== null ? buckets[hover] : null;
-  const per: string = period, madeUp = isMadeUp(work.first, work.last);
+  const per: string = period, aPeriod = per === "10 minutes" ? "a bar" : per === "hour" ? "an hour" : `a ${per}`, madeUp = isMadeUp(work.first, work.last);
   const columnLabel = column ? column.by.kind === "step" ? "step" : column.by.kind === "resource" ? "resource" : column.label : "";
   const fileBase = `${exportBaseName(data.dataset, false)} - work per ${per}${split ? ` by ${columnLabel}` : ""}`;
   const splitColumns = split && column ? { split, label: column.by.kind === "step" ? "Step" : column.by.kind === "resource" ? "Resource" : column.label } : null;
@@ -462,7 +466,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
         {shown && worth && amount && hover !== null ? <> {amount.label}{worthPart}: {amountText(worthOf("started", hover))} started, {amountText(worthOf("open", hover))} in progress.</> : null}
         {shown && hover !== null && off?.has(hover) ? period === "day" ? " Nobody worked, as on a public holiday." : ` Nobody worked on ${daysOffWords(off.get(hover)!)}.` : null}
         {shown ? null
-          : <>{period === "day" && off?.size ? "Shaded are working days on which nobody worked, as on public holidays. " : ""}Point at {per === "10 minutes" ? "a bar" : per === "hour" ? "an hour" : `a ${per}`} to read its figures{onKeep ? <>; press and drag across {per === "10 minutes" ? "bars" : `${per}s`} to keep only that time</> : null}.</>}
+          : <>{period === "day" && off?.size ? "Shaded are working days on which nobody worked, as on public holidays. " : ""}<span className="with-mouse">Point at {aPeriod} to read its figures{onKeep ? <>; press and drag across {per === "10 minutes" ? "bars" : `${per}s`} to keep only that time</> : null}.</span><span className="with-finger">Tap {aPeriod} to read its figures{onKeep ? <>; tap another one to keep only the time between them</> : null}.</span></>}
       </p>
       {split && by && (
         <LookalikeStepsNote key={splitId(by)} kind={by.kind === "step" ? "step" : by.kind === "resource" ? "resource" : "value"} column={by.kind === "step" || by.kind === "resource" ? undefined : by.key}

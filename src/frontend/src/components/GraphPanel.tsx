@@ -1,6 +1,9 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, zoomViewBoxAt, type ViewportRect } from "../graph-viewport";
+import { useMapFingers } from "../map-fingers";
+import { useWholePicture } from "../whole-picture";
+import { MapHint } from "./MapHint";
 
 interface GraphPanelProps {
   heading: string;
@@ -54,6 +57,8 @@ export function GraphPanel({ heading, title, legend, actions, fit, opens, steps,
   }, [view, steps]);
 
   const panRef = useRef<{ x: number; y: number } | null>(null);
+  useMapFingers(svgRef, setView, 160, fit.w * 4);
+  useWholePicture(svgRef, fit);
   const [panning, setPanning] = useState(false);
 
   return (
@@ -78,6 +83,7 @@ export function GraphPanel({ heading, title, legend, actions, fit, opens, steps,
           role="img"
           aria-label={heading}
           onPointerDown={(event) => {
+            if (event.pointerType === "touch") return; // one finger scrolls the page (map-fingers.ts)
             panRef.current = { x: event.clientX, y: event.clientY };
             setPanning(true);
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -103,7 +109,7 @@ export function GraphPanel({ heading, title, legend, actions, fit, opens, steps,
         </svg>
         <div className="map-hint">
           {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(fit)}>Show the whole {whole}</button></span>}
-          <span>scroll to zoom · drag to pan</span>
+          <MapHint />
         </div>
       </div>
     </section>

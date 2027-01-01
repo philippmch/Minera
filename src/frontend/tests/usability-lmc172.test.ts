@@ -14,7 +14,7 @@ import type { MineraExport, Trace } from "../src/types";
 
 const nothing = () => {};
 const landing = (more: Partial<Parameters<typeof Landing>[0]> = {}) => renderToStaticMarkup(createElement(Landing, {
-  onOpenFile: nothing, onOpenFolder: nothing, onPasteText: nothing, onLoadSample: nothing, onLoadOcelSample: nothing, onLoadResourceSample: nothing, onOpenTool: nothing, error: null, mining: false, ...more }));
+  onOpenFile: nothing, onOpenFolder: nothing, onPasteText: nothing, onLoadSample: nothing, onLoadOcelSample: nothing, onLoadClaimsSample: nothing, onOpenTool: nothing, error: null, mining: false, ...more }));
 
 describe("round LM-C172: checking a file's columns", () => {
   it("shows the columns first, with one line to drop another file", () => {

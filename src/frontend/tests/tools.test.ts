@@ -42,7 +42,7 @@ describe("tool registry", () => {
   });
 
   it("lists every tool on the landing page and in the sidebar", () => {
-    const landing = renderToStaticMarkup(createElement(Landing, { onOpenFile: noop, onLoadSample: noop, onLoadOcelSample: noop, onLoadResourceSample: noop, onOpenTool: noop, error: null, mining: false }));
+    const landing = renderToStaticMarkup(createElement(Landing, { onOpenFile: noop, onLoadSample: noop, onLoadOcelSample: noop, onLoadClaimsSample: noop, onOpenTool: noop, error: null, mining: false }));
     const sidebar = renderToStaticMarkup(createElement(Sidebar, { dataset: { kind: "Event log", name: "orders.csv", detail: "3 cases" }, views: VIEWS, activeView: "dfg", activeTool: "log-skeleton", onOpenTool: noop, onHome: noop, onOpenFile: noop, onOpenPalette: noop }));
     for (const tool of TOOLS) {
       expect(landing).toContain(`<span class="tool-card-title">${tool.title}</span>`);

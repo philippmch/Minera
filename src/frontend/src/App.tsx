@@ -1572,13 +1572,16 @@ export default function App() {
   };
 
   const loadOcelSample = () => {
-    loadSampleFile("sample-ocel.json", "application/json");
+    loadSampleFile("sample-shop.json", "application/json");
   };
 
-  const loadResourceSample = () => {
-    loadSampleFile("sample-resource-log.csv", "text/csv");
+  // Round LM-C351: a log with something wrong in it, so that the first one opened has something to say
+  // (scripts/make-start-samples.py makes it and the shop's).
+  const loadClaimsSample = () => {
+    // Its columns are known: a sample that asks about them first is no quick look.
+    loadSampleFile("sample-claims.csv", "text/csv", { caseColumn: "Claim", activityColumn: "Step", timestampColumn: "Time", resourceColumn: "Done by" });
   };
-  const loadSampleFile = (name: string, type: string) => {setMiningLabel("Opening the sample…"); const {ticket, controller} = beginSourceLoad(); backendFetch(`${import.meta.env.BASE_URL}${name}`, {signal: controller.signal}).then(response => {if (!response.ok) throw new Error("sample not found"); return response.arrayBuffer();}).then(bytes => {if (sourceGate.current.accepts(ticket, controller.signal)) loadFile(new File([bytes], name, {type}));}).catch(cause => {if (sourceGate.current.accepts(ticket, controller.signal)) setError(`Could not load ${name}: ${cause instanceof Error ? cause.message : String(cause)}`);}).finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; setMining(false);}});};
+  const loadSampleFile = (name: string, type: string, columns?: MineOptions) => {setMiningLabel("Opening the sample…"); const {ticket, controller} = beginSourceLoad(); backendFetch(`${import.meta.env.BASE_URL}${name}`, {signal: controller.signal}).then(response => {if (!response.ok) throw new Error("sample not found"); return response.arrayBuffer();}).then(bytes => {if (sourceGate.current.accepts(ticket, controller.signal)) loadFile(new File([bytes], name, {type}), undefined, undefined, columns);}).catch(cause => {if (sourceGate.current.accepts(ticket, controller.signal)) setError(`Could not load ${name}: ${cause instanceof Error ? cause.message : String(cause)}`);}).finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; setMining(false);}});};
 
   // Re-mines the original upload with the given filters and miner settings,
   // keeping the active tab. Always mines from source.file so nothing compounds.
@@ -2231,8 +2234,9 @@ export default function App() {
     onOpenTool: openTool,
     extra: [
       ...(data || ocelResult ? [] : [
-        { id: "action:sample", title: "Open the sample log", section: "Samples", detail: "Order-to-cash sample with 320 cases.", run: loadSample },
-        { id: "action:ocel-sample", title: "Open the object-centric sample", section: "Samples", detail: "Orders and items.", run: loadOcelSample },
+        { id: "action:claims-sample", title: "Open the sample of insurance claims", section: "Samples", detail: "900 claims of a year, with delays and objections to find.", run: loadClaimsSample },
+        { id: "action:ocel-sample", title: "Open the object-centric sample", section: "Samples", detail: "A web shop's orders, items and packages.", run: loadOcelSample },
+        { id: "action:sample", title: "Open the order-to-cash sample", section: "Samples", detail: "320 orders with only a case, a step, a time and a department.", run: loadSample },
       ]),
       ...(source && data && !mining && !tool ? [{ id: "action:add-column", title: "Add a column", section: "Navigate" as const, detail: "Late or not, a margin, a group, the time between two steps: worked out for every case.", run: () => setColumnForm({}) }] : []),
     ],
@@ -2535,7 +2539,7 @@ export default function App() {
           onPasteText={(text) => pasteLog(pastedLogFile(text))}
           onLoadSample={loadSample}
           onLoadOcelSample={loadOcelSample}
-          onLoadResourceSample={loadResourceSample}
+          onLoadClaimsSample={loadClaimsSample}
           onOpenTool={openTool}
           onOpenPalette={() => setPaletteOpen(true)}
           error={error}

@@ -12,7 +12,7 @@ interface LandingProps {
   onPasteText?: (text: string) => void;
   onLoadSample: () => void;
   onLoadOcelSample: () => void;
-  onLoadResourceSample: () => void;
+  onLoadClaimsSample: () => void;
   onOpenTool?: (tool: ToolId) => void;
   onOpenPalette?: () => void;
   error: string | null;
@@ -40,17 +40,17 @@ interface LandingProps {
 }
 
 const SAMPLES = [
-  { key: "sample", title: "Order-to-cash log", detail: "320 cases · 13 activities", text: "Explore the sample log" },
-  { key: "ocel", title: "Orders and items", detail: "Object-centric", text: "Explore object-centric orders and items" },
-  { key: "resource", title: "Resource handovers", detail: "Small log with resources", text: "Mine a sample with resource relationships" },
+  { key: "claims", title: "Insurance claims", detail: "900 claims · 4,578 steps", text: "Some take far too long: see which, and why" },
+  { key: "ocel", title: "A web shop", detail: "240 orders · items, packages, invoices", text: "Follow several things at once (object-centric)" },
+  { key: "sample", title: "Order to cash", detail: "320 orders · 13 steps", text: "A plain log: case, step, time, department" },
 ] as const;
 
-export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, miningLabel = "Mining the event log…", onCancel, progress, stopping, columnPicker, reopen, earlier = [], onReopenEarlier, onForgetEarlier }: LandingProps) {
+export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, onLoadOcelSample, onLoadClaimsSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, miningLabel = "Mining the event log…", onCancel, progress, stopping, columnPicker, reopen, earlier = [], onReopenEarlier, onForgetEarlier }: LandingProps) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupTools(searchTools(query, EVERYDAY_TOOLS)), [query]);
   const reference = useMemo(() => groupTools(searchTools(query, REFERENCE_TOOLS)), [query]);
   const searching = query.trim().length > 0;
-  const loaders = { sample: onLoadSample, ocel: onLoadOcelSample, resource: onLoadResourceSample };
+  const loaders = { sample: onLoadSample, ocel: onLoadOcelSample, claims: onLoadClaimsSample };
   // The Cancel button (and the disabled pickers) leave focus on the body when a
   // load stops on this page; the drop zone takes it back.
   const dropInput = useRef<HTMLInputElement>(null);
@@ -91,8 +91,8 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
         {!alone && <div className="landing-copy reveal">
           <h1 className="landing-title">Mine your processes locally.</h1>
           <p className="landing-lede">
-            Open a CSV, Excel or XES event log, an OCEL file or a Minera export. The native core
-            discovers models, checks conformance and analyses performance on your machine.
+            Open what your ticket system, ERP or spreadsheet recorded and see how the work really runs: the ways
+            cases take, where they wait and what goes wrong. Your files stay on this computer.
           </p>
         </div>}
 
@@ -118,7 +118,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
             <span className="with-finger">{picking ? "Choose another file" : "Choose an event log"}</span>
           </span>
           {!picking && <span className="landing-drop-sub">
-            <span className="with-mouse">or click to browse · </span>CSV, Excel, .ods, Parquet, XES, MXML, JSON, databases (SQLite, .sql dumps), program and web server logs, mailboxes (.mbox) and calendars (.ics), OCEL, or a .zip of them · several exports of one log (a file a month, say) open as one
+            <span className="with-mouse">or click to browse · </span>CSV, Excel, XES, JSON and more, also several files of one log at once
           </span>}
         </label>
         {!picking && (onOpenFolder || onPasteText) && <div className="landing-other-ways">
@@ -168,6 +168,8 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
         </div>}
       </section>
 
+      {!alone && <WhatToOpen />}
+
       {onOpenTool && !alone && (
         <section className="landing-tools reveal" aria-labelledby="landing-tools-title">
           <div className="landing-tools-head">
@@ -199,15 +201,56 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
       )}
       </main>
 
-      {!alone && <footer className="landing-note">
-        CSV logs need a case, an activity and ideally a timestamp column. Common names are recognised
-        (<code>case_id</code>, <code>Case ID</code>, <code>case:concept:name</code>, <code>Activity</code>,{" "}
-        <code>Timestamp</code>, also in German, Dutch, Spanish and French), as are comma, semicolon and tab
-        separators and European dates. JSON exports from <code>minera_export</code> open here too.
-      </footer>}
     </div>
   );
 }
+
+/**
+ * Round LM-C351: what a file must hold, shown instead of told: the words "event log" say nothing to who opens one for
+ * the first time, and what stood here was a line of column names at the very end of the page.
+ */
+function WhatToOpen() {
+  return (
+    <section className="landing-what reveal" aria-labelledby="landing-what-title">
+      <div>
+        <h2 id="landing-what-title">What to open</h2>
+        <p>
+          A table with <b>a row for each step</b>: which case it belongs to, what was done and when. A case is whatever
+          goes through the process: an order, a ticket, a patient. Who did it, amounts, regions and any other column
+          help to find causes.
+        </p>
+        <p>
+          The columns can have any name and order: you check them before the log opens. Lists with a row for each case
+          and a date for each step open too.{" "}
+          <a href={`${import.meta.env.BASE_URL}sample_event_log.csv`} download="minera-example.csv">Download an example (CSV)</a>
+        </p>
+        <details>
+          <summary>All kinds of files</summary>
+          <p>
+            Tables: CSV and text with any separator, Excel (.xlsx, .xls), .ods, Parquet, JSON, databases (SQLite, .sql dumps). Event
+            logs: XES, MXML, OCEL, exports of <code>minera_export</code>. Also program and web server logs, mailboxes (.mbox) and
+            calendars (.ics), and a .zip of any of them. Several exports of one log, a file a month, say, open as one.
+          </p>
+        </details>
+      </div>
+      <table className="landing-example">
+        <caption className="visually-hidden">An example of such a table</caption>
+        <thead><tr><th>Order</th><th>Step</th><th>Time</th><th className="landing-example-more">Region</th></tr></thead>
+        <tbody>
+          {EXAMPLE_ROWS.map(([order, step, time, region]) => <tr key={order + step}><td>{order}</td><td>{step}</td><td>{time}</td><td className="landing-example-more">{region}</td></tr>)}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+const EXAMPLE_ROWS = [
+  ["1041", "Order received", "2026-03-02 09:14", "North"],
+  ["1041", "Payment checked", "2026-03-02 15:40", "North"],
+  ["1042", "Order received", "2026-03-03 08:05", "South"],
+  ["1041", "Shipped", "2026-03-04 11:30", "North"],
+  ["1042", "Cancelled", "2026-03-06 16:20", "South"],
+] as const;
 
 /**
  * Round LM-C27: a folder of exports (a file a month, an unpacked download)

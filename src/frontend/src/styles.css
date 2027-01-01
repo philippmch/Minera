@@ -142,7 +142,7 @@
 .model-graph-controls label { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-70); }
 .model-graph-controls input { width: 80px; padding: 4px 6px; border: 1px solid var(--line); background: var(--paper-raised); color: var(--ink); }
 .model-graph-wrap { height: 510px; overflow: hidden; background: var(--paper-raised); border-block: 1px solid var(--line-soft); }
-.model-graph-wrap svg { width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.model-graph-wrap svg { width: 100%; height: 100%; touch-action: pan-x pan-y; cursor: grab; }
 .model-graph-edge { color: var(--ink-70); }
 .model-graph-edge path { stroke: currentColor; }
 .model-graph-edge.negative path { stroke-dasharray: 6 4; }
@@ -539,6 +539,14 @@ body {
   .kpis { grid-auto-flow: row; grid-template-columns: repeat(2, 1fr); column-gap: 20px; }
   /* Two columns: every figure starts at its column edge, so none is indented. */
   .kpi, .kpi + .kpi { border-left: none !important; padding-left: 0; }
+}
+/* Round LM-C351: on a phone they filled the first screen, and what stands out in the log began below it. */
+@media (max-width: 600px) {
+  .kpis, .kpis.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 12px; padding-block: 4px; }
+  .kpi, .kpis.compact .kpi { padding: 6px 0; }
+  .kpi-value, .kpis.compact .kpi-value { font-size: min(20px, calc(100cqi / (var(--kpi-chars, 1) * 0.62))); line-height: 26px; }
+  .kpi-label, .kpis.compact .kpi-label { margin-top: 0; letter-spacing: 0.04em; }
+  .kpi-label.dates, .kpis.compact .kpi-label.dates { font-size: 11px; }
 }
 
 .panel { padding: 20px 0 28px; }
@@ -956,6 +964,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
+  /* One finger scrolls the page past it, two move and zoom it (map-fingers.ts). */
+  touch-action: pan-x pan-y;
 }
 .map-wrap svg.panning { cursor: grabbing; }
 
@@ -2971,7 +2981,9 @@ main .simple-tool > fieldset.query-fields { display: block; padding-inline: 0; }
 /* Round LM-C172: in even columns; each list was as wide as its longest name, so the rows broke anywhere. */
 .csv-picker-roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px 16px; align-items: start; }
 fieldset.csv-picker-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
-.csv-more-roles { display: none; }
+/* Round LM-C351: what few logs need stands behind a button, on a wide screen too. */
+.csv-picker-roles.few > .csv-seldom { display: none; }
+.csv-more-roles { justify-self: start; margin: 0; font-size: 13px; }
 .csv-picker-roles .filters-field select { width: 100%; }
 .csv-column-picker .filters-field small { color: var(--ink-45); font-size: 11.5px; }
 .csv-column-picker .table-scroll { overflow-x: auto; margin: 12px 0; }
@@ -3953,8 +3965,6 @@ a.btn-ghost { text-decoration: none; }
   .csv-picker-roles { gap: 10px; }
   .csv-picker-roles > label.filters-field, .csv-picker-roles > .csv-case-join { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 2px 10px; align-items: center; min-width: 0; }
   .csv-picker-roles > label.filters-field > small, .csv-picker-roles > .csv-case-join > :not(span) { grid-column: 2; }
-  .csv-picker-roles.few > .csv-seldom { display: none; }
-  .csv-picker-roles.few > .csv-more-roles { display: block; justify-self: start; margin: 0; font-size: 13px; }
   .csv-column-picker .query-actions { flex-wrap: wrap; }
 }
 .with-finger { display: none; }
@@ -4015,3 +4025,13 @@ a.btn-ghost { text-decoration: none; }
 .ocel-preparation-workspace fieldset.ocel-type-choice { flex-direction: row; margin: 0; gap: 8px 20px; }
 .ocel-preparation-workspace .ocel-type-choice legend { padding: 0; }
 .ocel-preparation-workspace .ocel-type-choice input { margin-left: 0; }
+
+/* Round LM-C351: under a finger. Small buttons grow to be hit, links in a line of text are hit beside their letters too,
+   and a phone does not zoom into the page for a field whose letters are smaller than 16px (Safari does, and stays there). */
+@media (hover: none) and (pointer: coarse) {
+  .btn-ghost, .mode-btn, .btn-open, .table-export .btn-ghost { min-height: 34px; }
+  .link-button { position: relative; }
+  .link-button::after { content: ""; position: absolute; inset: -8px -4px; }
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea { font-size: 16px !important; }
+  input:is([type="checkbox"], [type="radio"]) { width: 18px; height: 18px; }
+}

@@ -18,7 +18,7 @@ import type { MineraExport, Trace } from "../src/types";
 
 const nothing = () => {};
 const landing = (more: Partial<Parameters<typeof Landing>[0]> = {}) => renderToStaticMarkup(createElement(Landing, {
-  onOpenFile: nothing, onOpenFolder: nothing, onPasteText: nothing, onLoadSample: nothing, onLoadOcelSample: nothing, onLoadResourceSample: nothing, onOpenTool: nothing, error: null, mining: false, ...more }));
+  onOpenFile: nothing, onOpenFolder: nothing, onPasteText: nothing, onLoadSample: nothing, onLoadOcelSample: nothing, onLoadClaimsSample: nothing, onOpenTool: nothing, error: null, mining: false, ...more }));
 
 describe("round LM-C173: while a log is read", () => {
   it("says which one, how far it is, and nothing else", () => {

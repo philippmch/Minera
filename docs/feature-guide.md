@@ -389,7 +389,7 @@ cmake -S . -B build && cmake --build build
 ```
 
 The launch screen takes a CSV event log (`case_id`, `activity`, `timestamp`
-columns; a bundled order-to-cash sample is one click away) or an `.xes` file.
+columns; three samples are one click away, made by `scripts/make-start-samples.py` and `minera_generate_sample`) or an `.xes` file.
 A SQLite database (`.db`, `.sqlite`) or a SQL dump (`.sql` from MySQL, PostgreSQL,
 SQL Server or SQLite) opens too: the table with the log, or tables that each hold
 a step (orders, deliveries, payments) put together. A view of a SQLite database that is

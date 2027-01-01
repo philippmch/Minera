@@ -1,6 +1,9 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { objectTypeColors } from "../object-type-colors";
 import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
+import { useMapFingers } from "../map-fingers";
+import { useWholePicture } from "../whole-picture";
+import { MapHint } from "./MapHint";
 import { formatDuration } from "../types";
 import {
   aggregateOcdfgPerformance,
@@ -137,6 +140,8 @@ export function OcdfgModel({
   const [view, setView] = useState<ViewBox>(layout.fit);
   const svgRef = useRef<SVGSVGElement>(null);
   const panRef = useRef<{ x: number; y: number } | null>(null);
+  useMapFingers(svgRef, setView, 120, layout.fit.w * 4);
+  useWholePicture(svgRef, layout.fit);
   const [panning, setPanning] = useState(false);
   const [hoverNode, setHoverNode] = useState<number | null>(null);
   const performanceComputed = inputPerformanceComputed(result);
@@ -347,6 +352,7 @@ export function OcdfgModel({
           aria-label={title}
           tabIndex={0}
           onPointerDown={(event) => {
+            if (event.pointerType === "touch") return; // one finger scrolls the page (map-fingers.ts)
             panRef.current = { x: event.clientX, y: event.clientY };
             setPanning(true);
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -457,7 +463,7 @@ export function OcdfgModel({
             })}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan · {layout.showLabels ? `edge labels show ${layout.edgeMetricLabel}` : "hover an edge for its value"}</div>
+        <div className="map-hint"><MapHint more={layout.showLabels ? `edge labels show ${layout.edgeMetricLabel}` : undefined} mouse="hover an edge for its value" /></div>
       </div>
     </section>
   );

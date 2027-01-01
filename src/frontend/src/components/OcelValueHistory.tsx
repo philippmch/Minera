@@ -78,7 +78,7 @@ function Values({ history, reasons, busy, onOpen }: { history: History; reasons?
       <Strip history={history} places={places} high={amount(top)} label={`Number of ${history.object_type} objects by ${history.attribute} over time`} hover={hover} onHover={setHover}>
         {paths.map((path, index) => <path key={index} d={path} style={{ fill: colorOf(series[index], index) }} />)}
       </Strip>
-      <p className="work-readout" role="status">{hover === null ? <>{countedFrom(history)} Point at the chart to read its figures.</>
+      <p className="work-readout" role="status">{hover === null ? <>{countedFrom(history)} <span className="with-mouse">Point at</span><span className="with-finger">Tap</span> the chart to read its figures.</>
         : <>{periodName(history.starts_ms[hover], history.step_ms, true)}: {rows.length ? rows.slice(0, 6).map(({ name, at }) => `${amount(at)} ${name}`).join(", ") : "none"}{rows.length > 6 ? ` and ${amount(rows.slice(6).reduce((sum, { at }) => sum + at, 0))} more` : ""}.</>}</p>
     </div>
     <div className="query-table-wrap"><table className="activity-table ocel-value-table"><thead><tr><th>{history.attribute}</th><th>Usually lasts</th><th>9 of 10 at most</th>{stepsTold && <th>Begins with</th>}{reasons && <th>Then</th>}{ends && <th>When the log ends</th>}{onOpen && <th><span className="visually-hidden">Open</span></th>}</tr></thead>
@@ -116,7 +116,7 @@ function Numbers({ history }: { history: History }) {
           <path className="ocel-value-line" d={linePath(all, places, BOX, allRange)} style={{ stroke: "var(--ink)" }} />
         </Strip>
       </>}
-      <p className="work-readout" role="status">{hover === null ? <>{countedFrom(history)} Point at the chart to read its figures.</>
+      <p className="work-readout" role="status">{hover === null ? <>{countedFrom(history)} <span className="with-mouse">Point at</span><span className="with-finger">Tap</span> the chart to read its figures.</>
         : all[hover] === null ? `${at}: none.`
         : each ? <>{at}: {lines.map((line) => `${line.object} ${amount(line.average[hover])}`).join(", ")}{lines.length > 1 ? `; together ${amount(all[hover])}` : ""}.</>
         : <>{at}: {amount(mean[hover])} on average, {amount(all[hover])} together, {amount(having[hover])} {history.object_type} objects.</>}</p>

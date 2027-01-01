@@ -1,3 +1,5 @@
+import { COLOUR_STYLES, ownStyles, pictureStyles, plainColours } from "./svg-styles";
+import { drawWhole } from "./whole-picture";
 import { type LlmImage } from "./llm";
 
 export interface VisualizationDraft {id:string;title:string;dataset:string;image:LlmImage;prompt:string;width:number;height:number;}
@@ -16,6 +18,12 @@ export function visualizationRasterDimensions(width:number,height:number):{width
   if(w>32767||h>32767||w*h>32000000)throw new Error("This view is too large for a reliable local image export (32 million pixels or 32767 pixels on one side). Reduce the displayed view or export its data instead.");
   return{width:w,height:h,scale:1};
 }
+/** Round LM-C351: a saved picture has twice the pixels of the screen, so it stays sharp on a slide or in print, as far as every browser can paint it. */
+export function downloadScale(width:number,height:number):number{return Math.max(1,Math.min(2,Math.sqrt(16000000/(width*height)),32767/Math.max(width,height)));}
+/** The margin around a saved picture, in pixels of the screen. */
+export const PICTURE_MARGIN=20;
+/** What the controls above a diagram say (which steps, which numbers) stays in a saved picture as plain words; the controls themselves go. */
+export const PICTURE_CONTROLS=".map-controls button, .map-controls .map-mode, .map-controls .threshold";
 export function visualizationTargets(root:HTMLElement):VisualizationTarget[] {
   const candidates=Array.from(root.querySelectorAll<HTMLElement>(".panel")).filter(element=>{
     const box=element.getBoundingClientRect();return box.width>0&&box.height>0&&!!element.querySelector("svg,canvas,table")&&!element.closest(".ask-model-panel");
@@ -32,33 +40,70 @@ export function watchVisualizationTargets(onChange:(targets:VisualizationTarget[
 }
 /** Controls hidden from captured images (they keep their space so the layout does not shift). */
 export const VISUALIZATION_CHROME=".map-hint, [data-export-ignore], .map-controls button:not(.active):not([aria-pressed=\"true\"]), .map-controls input, .map-controls select";
-/** The LLM preview has a size budget; local downloads keep the displayed CSS-pixel size. */
-export async function renderVisualizationCanvas(target:VisualizationTarget,signal?:AbortSignal,forLlm=true):Promise<HTMLCanvasElement> {
+/** Once what moves in a view has come to rest. Round LM-C351: Chrome leaves the promise of an animation that ended out of sight open for good, and the picture of a long page was never done. */
+export async function animationsOver(view:Element):Promise<void>{
+  const moving=view.getAnimations({subtree:true}).filter(animation=>animation.playState!=="finished"&&Number.isFinite(animation.effect?.getComputedTiming().endTime));
+  if(moving.length)await Promise.race([Promise.all(moving.map(animation=>animation.finished.catch(()=>{}))),new Promise(resolve=>setTimeout(resolve,1500))]);
+}
+/** What a view stands on: in the dark a picture was laid on the light page's paper, and its title and words could not be read. */
+export function paperUnder(view:Element):string{
+  for(let element:Element|null=view;element;element=element.parentElement){const colour=getComputedStyle(element).backgroundColor;if(colour&&colour!=="transparent"&&!/^rgba\([^)]*,\s*0\s*\)$/.test(colour))return plainColours(colour);}
+  return "#f4f1e9";
+}
+/** The renderer knows no folded parts: it painted what they hold over what comes below them, and a number in place of their triangle. */
+export function foldedAway(view:HTMLElement):void{
+  for(const fold of view.querySelectorAll<HTMLDetailsElement>("details")){
+    const [head,...rest]=fold.children as unknown as Iterable<HTMLElement>;
+    if(head?.localName==="summary"){head.style.listStyle="none";if(!head.style.display&&head.ownerDocument.defaultView?.getComputedStyle(head).display==="list-item")head.style.display="block";}
+    if(!fold.open)for(const part of head?.localName==="summary"?rest:fold.children as unknown as Iterable<HTMLElement>)part.style.display="none";
+  }
+}
+/** The LLM preview has a size budget; local downloads show the view as large as the screen does, in `pixels` per pixel of it. */
+export async function renderVisualizationCanvas(target:VisualizationTarget,signal?:AbortSignal,forLlm=true):Promise<HTMLCanvasElement> {return(await paintVisualization(target,signal,forLlm)).canvas;}
+export async function paintVisualization(target:VisualizationTarget,signal?:AbortSignal,forLlm=false):Promise<{canvas:HTMLCanvasElement;pixels:number}> {
   const check=()=>{if(signal?.aborted)throw new DOMException("Capture cancelled","AbortError");if(!target.element.isConnected)throw new Error("The visualization changed; select the current view again.");};
   check();await document.fonts.ready;check();
-  await Promise.all(target.element.getAnimations({subtree:true}).filter(animation=>Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation=>animation.finished.catch(()=>{})));check();
+  await animationsOver(target.element);check();
   const elements=[target.element,...target.element.querySelectorAll("*")];
-  const styles=elements.map(element=>{const style=getComputedStyle(element);return {opacity:style.opacity,transform:style.transform,svg:element instanceof SVGElement?Array.from(style).map(name=>[name,style.getPropertyValue(name)] as const):null};});
+  // An element inside a drawing says only what it does not have of the one it is in.
+  const drawn=new Map<Element,Map<string,string>>();
+  const inDrawing=(element:Element,style:CSSStyleDeclaration)=>{const own=pictureStyles(element,style);drawn.set(element,own);return ownStyles(element,own,element.parentElement?drawn.get(element.parentElement):undefined);};
+  const styles=elements.map(element=>{const style=getComputedStyle(element);return {opacity:style.opacity,transform:style.transform,svg:element instanceof SVGElement?element.localName==="svg"?Array.from(style).map(name=>[name,plainColours(style.getPropertyValue(name))] as const):inDrawing(element,style):null,mixed:element instanceof SVGElement?[]:COLOUR_STYLES.flatMap(name=>{const value=style.getPropertyValue?.(name);return value?.includes("color(")?[[name,plainColours(value)] as const]:[];})};});
   const box=target.element.getBoundingClientRect();if(!Number.isFinite(box.width)||!Number.isFinite(box.height)||box.width<=0||box.height<=0)throw new Error("The selected view has no visible size.");
   const size=forLlm?visualizationSize(box.width,box.height):visualizationRasterDimensions(box.width,box.height);
+  const framed=(width:number,height:number)=>({width:Math.ceil(width)+2*PICTURE_MARGIN,height:Math.ceil(height)+2*PICTURE_MARGIN});
+  const frame=framed(size.width,size.height);
+  // html2canvas reads the size after the copy of the page is ready: without its controls the view can be lower.
+  const options:{width?:number;height?:number;x?:number;y?:number;scale:number}=forLlm?{scale:size.scale}:{scale:downloadScale(frame.width,frame.height),...frame,x:-PICTURE_MARGIN,y:-PICTURE_MARGIN};
   const {default:render}=await import("html2canvas");check();
-  const canvas=await render(target.element,{backgroundColor:"#f4f1e9",scale:size.scale,...(!forLlm?{width:size.width,height:size.height}:{}),logging:false,imageTimeout:10000,allowTaint:false,
-    onclone:(_document,element)=>{
-      [element,...element.querySelectorAll("*")].forEach((node,index)=>{
+  const canvas=await render(target.element,Object.assign(options,{backgroundColor:paperUnder(target.element),logging:false,imageTimeout:10000,allowTaint:false,
+    // The renderer copies the whole page first: what the other parts of it hold is left out, and the picture keeps its width.
+    ignoreElements:(element:Element)=>{const panel=element.parentElement?.closest(".panel");return !!panel&&!panel.contains(target.element)&&!target.element.contains(panel);},
+    onclone:(_document:Document,element:HTMLElement)=>{
+      // Round LM-C351: the copy has an element more for each ::before and ::after; counted along, every style after one went to its neighbour (a model's picture had no boxes).
+      element.style.boxSizing="border-box";element.style.width=`${box.width}px`;
+      for(const made of element.querySelectorAll<HTMLElement>("html2canvaspseudoelement"))for(const name of COLOUR_STYLES){const value=made.style.getPropertyValue(name);if(value.includes("color("))made.style.setProperty(name,plainColours(value));}
+      [element,...element.querySelectorAll("*")].filter(node=>node.localName!=="html2canvaspseudoelement").forEach((node,index)=>{
         const captured=styles[index];if(!captured||!("style" in node))return;
         const styled=node as HTMLElement|SVGElement;
         // html2canvas paints box-shadow as a translucent fill over part of the box, so shadows are dropped from captures.
-        styled.style.animation="none";styled.style.transition="none";styled.style.boxShadow="none";styled.style.opacity=captured.opacity;styled.style.transform=captured.transform;
+        if(node.localName==="svg"||!captured.svg){styled.style.animation="none";styled.style.transition="none";styled.style.boxShadow="none";styled.style.opacity=captured.opacity;styled.style.transform=captured.transform;}
+        for(const [name,value] of captured.mixed)styled.style.setProperty(name,value);
         if(captured.svg)for(const [name,value] of captured.svg)styled.style.setProperty(name,value.replace(/url\(["']?[^#)"']*#([^)"']+)["']?\)/g,"url(#$1)"));
       });
+      foldedAway(element);
       // Interactive chrome (zoom hints, sliders, mode buttons) is not part of the picture.
-      element.querySelectorAll<HTMLElement>(VISUALIZATION_CHROME).forEach(node=>{node.style.visibility="hidden";});
-    }});
+      element.querySelectorAll<HTMLElement>(VISUALIZATION_CHROME).forEach(node=>{if(forLlm)node.style.visibility="hidden";else node.style.display="none";});
+      if(forLlm)return;
+      element.querySelectorAll<HTMLElement>(PICTURE_CONTROLS).forEach(node=>{node.style.border="0";node.style.background="none";node.style.padding="0";});
+      drawWhole(element);
+      const left=element.getBoundingClientRect();if(left.height>0){Object.assign(options,framed(left.width,left.height));options.scale=downloadScale(options.width!,options.height!);}
+    }}));
   check();
-  if(!forLlm&&(canvas.width!==size.width||canvas.height!==size.height))throw new Error("The browser could not render the complete view at its requested size. Reduce the displayed view and try again.");
+  if(!forLlm&&(Math.abs(canvas.width-options.width!*options.scale)>1||Math.abs(canvas.height-options.height!*options.scale)>1))throw new Error("The browser could not render the complete view at its requested size. Reduce the displayed view and try again.");
   const pixels=canvas.getContext("2d")?.getImageData(0,0,canvas.width,canvas.height).data;
   if(!pixels||!pixels.some((value,index)=>value!==pixels[index%4]))throw new Error("The selected view rendered blank. Wait for its data and capture it again.");
-  return canvas;
+  return {canvas,pixels:options.scale};
 }
 export async function captureVisualization(target:VisualizationTarget,dataset:string,signal?:AbortSignal):Promise<VisualizationDraft> {
   const canvas=await renderVisualizationCanvas(target,signal,true);

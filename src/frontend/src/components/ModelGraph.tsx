@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
+import { useMapFingers } from "../map-fingers";
+import { choosePart, useWholePicture } from "../whole-picture";
 import { modelGraphLayout, strongTieMinimum, type ModelGraph as Graph } from "../model-graph";
 import { oneLine } from "../display-label";
 
@@ -20,6 +22,8 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
   const [view, setView] = useState(layout.fit);
   const svg = useRef<SVGSVGElement>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
+  useMapFingers(svg, setView, 100, layout.fit.w * 4);
+  useWholePicture(svg, layout.fit);
   const arrow = useId().replace(/:/g, "") + "arrow";
   // A large model opens on its start at a readable size; Fit shows all of it.
   useLayoutEffect(() => {
@@ -36,11 +40,12 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
     };
     element.addEventListener("wheel", wheel, { passive: false }); return () => element.removeEventListener("wheel", wheel);
   }, [layout.fit]);
+  const zoomBy = (factor: number) => { choosePart(svg.current); zoom(factor); };
   const zoom = (factor: number) => setView(current => { const w = Math.min(layout.fit.w*4, Math.max(100, current.w*factor)); const h = current.h*w/current.w; return { x: current.x+(current.w-w)/2, y: current.y+(current.h-h)/2, w, h }; });
   return <section className="panel model-graph-panel">
     <div className="panel-head"><Heading>{title}</Heading><div className="model-graph-toolbar">
-      <button className="btn-ghost" aria-label={`Zoom in ${title}`} onClick={() => zoom(0.8)}>+</button>
-      <button className="btn-ghost" aria-label={`Zoom out ${title}`} onClick={() => zoom(1.25)}>−</button>
+      <button className="btn-ghost" aria-label={`Zoom in ${title}`} onClick={() => zoomBy(0.8)}>+</button>
+      <button className="btn-ghost" aria-label={`Zoom out ${title}`} onClick={() => zoomBy(1.25)}>−</button>
       <button className="btn-ghost" onClick={() => setView(layout.fit)}>Fit graph</button>{actions}
     </div></div>
     <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length < layout.totalNodes ? `${layout.nodes.length} of ${layout.totalNodes}` : layout.totalNodes} {style === "network" ? "people or teams" : "nodes"} · {layout.edges.length < layout.totalEdges ? `${layout.edges.length} of ${layout.totalEdges}` : layout.totalEdges} {style === "network" ? "ties" : "arrows"}</span>
@@ -50,7 +55,7 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
     {(layout.edges.length < layout.qualifiedEdges || (minimum === 0 && layout.nodes.length < layout.totalNodes)) && <p className="model-graph-note">The drawing shows a selection. The tables and the JSON hold everything; picking a node brings its neighbours into view.</p>}
     {!layout.nodes.length ? <p className="model-empty">No nodes in this model.</p> : <div className="model-graph-wrap">
       <svg ref={svg} role="group" aria-label={`${title} diagram`} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-        onPointerDown={event => { if (event.button !== 0 || (event.target as Element).closest(".model-graph-node")) return; pan.current = {x:event.clientX,y:event.clientY}; event.currentTarget.setPointerCapture(event.pointerId); }}
+        onPointerDown={event => { if (event.button !== 0 || event.pointerType === "touch" || (event.target as Element).closest(".model-graph-node")) return; pan.current = {x:event.clientX,y:event.clientY}; event.currentTarget.setPointerCapture(event.pointerId); }}
         onPointerMove={event => { const p = pan.current; if (!p) return; const rect = event.currentTarget.getBoundingClientRect(); if (!rect.width) return; setView(current => ({...current,x:current.x-(event.clientX-p.x)*current.w/rect.width,y:current.y-(event.clientY-p.y)*current.w/rect.width})); pan.current = {x:event.clientX,y:event.clientY}; }}
         onPointerUp={() => {pan.current=null;}} onPointerCancel={() => {pan.current=null;}} onDoubleClick={() => setView(layout.fit)}>
         <defs><marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 Z" fill="currentColor" /></marker></defs>
@@ -65,6 +70,6 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
         </g>)}
       </svg>
     </div>}
-    <p className="model-graph-note">Scroll to zoom, drag the background to pan.{graph.edges.some(edge=>edge.value<0) ? " Dashed ties have negative weights." : ""}{graph.nodes.some(node=>node.outsideRoot) ? " Dashed nodes are outside the root state set." : ""}</p>
+    <p className="model-graph-note"><span className="with-mouse">Scroll to zoom, drag the background to pan.</span><span className="with-finger">Two fingers move and zoom it.</span>{graph.edges.some(edge=>edge.value<0) ? " Dashed ties have negative weights." : ""}{graph.nodes.some(node=>node.outsideRoot) ? " Dashed nodes are outside the root state set." : ""}</p>
   </section>;
 }

@@ -149,4 +149,6 @@ export async function workflowReportBlob(run:WorkflowRun,signal?:AbortSignal):Pr
  if(!run.casesLeftOut)return new Blob([run.report],{type:'application/json'});
  const q=new URLSearchParams(run.query??'');return new Blob([workflowReportPrefix(q),await completeWorkflowDiscoveryBlob(run,signal),'}'],{type:'application/json'});
 }
+/** Round LM-C351: a downloaded model is named after its log, as every other download is. */
+export function workflowDownloadName(run:WorkflowRun,format:'pnml'|'bpmn'|'ptml',dataset:string):string {const {method,variant}=run.value,log=dataset.replace(/\.[^.]+$/,'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-')||'log';return `${log} - ${run.fileName?run.fileName.replace(/^minera-/,'').replace(/-/g,' '):`${method}${variant==='log'||variant==='classic'?'':' '+variant} model`}.${format}`;}
 export function workflowModelFile(run:WorkflowRun,format:'pnml'|'bpmn'|'ptml'):File {const raw=run.value[format];if(!raw)throw new Error(run.value[(format+'_error')as 'pnml_error']??'This discovery result has no '+format+' export.');return new File([raw],`${run.fileName??`minera-${run.value.method}-${run.value.variant}`}.${format}`,{type:'application/xml'});}

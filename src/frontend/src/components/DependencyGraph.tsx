@@ -2,6 +2,9 @@ import { NodeName } from "./NodeName";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { panViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { useMapFingers } from "../map-fingers";
+import { useWholePicture } from "../whole-picture";
+import { MapHint } from "./MapHint";
 import { computeDependencyLayout } from "../dependency-layout";
 import { placeMapLabels } from "../edge-labels";
 import { discoverHeuristicsNet } from "../heuristic-miner";
@@ -66,6 +69,8 @@ export function DependencyGraph({ data, title, actions }: DependencyGraphProps) 
   }, [graph]);
 
   const panRef = useRef<{ x: number; y: number } | null>(null);
+  useMapFingers(svgRef, setView, 120, graph.fit.w * 4);
+  useWholePicture(svgRef, graph.fit);
   const [panning, setPanning] = useState(false);
 
   const highlight = useMemo(() => {
@@ -140,6 +145,7 @@ export function DependencyGraph({ data, title, actions }: DependencyGraphProps) 
           role="group"
           aria-label="Heuristics net"
           onPointerDown={(event) => {
+            if (event.pointerType === "touch") return; // one finger scrolls the page (map-fingers.ts)
             panRef.current = { x: event.clientX, y: event.clientY };
             setPanning(true);
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -231,7 +237,7 @@ export function DependencyGraph({ data, title, actions }: DependencyGraphProps) 
             ))}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan · edge labels show dependency</div>
+        <div className="map-hint"><MapHint more="edge labels show dependency" /></div>
       </div>
     </section>
   );

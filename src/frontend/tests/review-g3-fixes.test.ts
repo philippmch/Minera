@@ -219,7 +219,7 @@ describe("confirmation before discarding data", () => {
     expect(html).toMatch(/role="alertdialog"[^>]*tabindex="-1"/);
   });
   it("offers Cancel on the start page while a log is loading", () => {
-    const props = { onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadResourceSample: () => {}, error: null, mining: true, onCancel: () => {} };
+    const props = { onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadClaimsSample: () => {}, error: null, mining: true, onCancel: () => {} };
     expect(renderToStaticMarkup(createElement(Landing, props))).toMatch(/role="status"[^>]*>Mining the event log… <button[^>]*>Cancel<\/button>/);
     expect(renderToStaticMarkup(createElement(Landing, { ...props, mining: false }))).not.toContain(">Cancel<");
   });

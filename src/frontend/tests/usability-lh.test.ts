@@ -76,7 +76,7 @@ describe("the last log is kept for a reload (round LH)", () => {
     expect(fileSizeText(4_300_000)).toBe("4.1 MB");
     expect(fileSizeText(52 * 1024 * 1024)).toBe("52 MB");
     expect(fileSizeText(2048)).toBe("2 KB");
-    const props = { onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadResourceSample: () => {}, error: null, mining: false };
+    const props = { onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadClaimsSample: () => {}, error: null, mining: false };
     const html = renderToStaticMarkup(createElement(Landing, { ...props, reopen: { name: "receipt.xes", detail: "4.1 MB · opened 5 minutes ago", onReopen: () => {}, onForget: () => {} } }));
     expect(html).toContain("Pick up where you left off");
     expect(html).toContain("receipt.xes");

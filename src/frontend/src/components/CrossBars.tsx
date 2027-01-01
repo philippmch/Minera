@@ -3,18 +3,19 @@ import { barPlaces, barTicks, type CrossBars as Bars } from "../cross-bars";
 import { cellText, tickText } from "../cross-table";
 import { cutName, oneLine } from "../display-label";
 import { onPhone } from "./on-phone";
+import { useFirstTap } from "../first-tap";
 
 const STEP = 24, GAP = 26;
 
 /** Round LM-C231: a table of one's own whose rows are no periods: a bar (or the dots of its columns) a row, a field a figure. */
 export function CrossBars({ chart, title, duration, onPick }: { chart: Bars; title: string; duration: (seconds: number) => string; /** A row and a column of the table. */ onPick: (row: number, column: number) => void }) {
-  const [hover, setHover] = useState<number | null>(null), [phone] = useState(onPhone);
+  const [hover, setHover] = useState<number | null>(null), [phone] = useState(onPhone), tap = useFirstTap(hover);
   const { rows, fields, series, left } = chart, several = fields.length > 1, slim = phone && fields.length < 3, WIDTH = slim ? 360 : 1000, NAMES = slim ? 120 : 210, head = several ? 24 : 6, floor = head + rows.length * STEP, wide = (WIDTH - NAMES - GAP * (fields.length - 1)) / fields.length;
   const readout = hover === null ? null : `${rows[hover].name}: ${fields.flatMap(({ figure, marks, words }) => { const own = marks.filter(({ row }) => row === hover); return series.length ? own.map(({ column, color, cell }) => `${series.find((item) => item.color === color && (column >= 0 || item.name.startsWith("The other")))?.name ?? ""} ${cellText(figure, cell, duration)}`) : [`${several ? `${figure.label} ` : ""}${words[hover] ?? "–"}`]; }).join(", ")}`;
   return (
     <div className="period-chart cross-bars">
       {series.length > 0 && <div className="compare-legend">{series.map((item) => <span key={item.name}><i style={{ background: item.color }} />{item.name}</span>)}</div>}
-      <svg className={`period-strip${slim ? " period-phone" : ""}`} viewBox={`0 0 ${WIDTH} ${floor + (several || !barTicks(fields[0]).length ? 6 : 22)}`} role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
+      <svg className={`period-strip${slim ? " period-phone" : ""}`} viewBox={`0 0 ${WIDTH} ${floor + (several || !barTicks(fields[0]).length ? 6 : 22)}`} role="img" aria-label={title} onMouseLeave={() => { if (tap.left()) setHover(null); }} onPointerDown={tap.down}>
         {rows.map(({ name, line }, row) => <text key={line} x={NAMES - 10} y={head + row * STEP + STEP / 2 + 4} textAnchor="end" className="cross-name">{cutName(oneLine(name), slim ? 17 : 32)}</text>)}
         {fields.map((field, at) => {
           const from = NAMES + at * (wide + GAP), place = barPlaces(field, from, from + wide, 8), zero = place(0), ticks = barTicks(field);
@@ -28,9 +29,9 @@ export function CrossBars({ chart, title, duration, onPick }: { chart: Bars; tit
             <line x1={zero} x2={zero} y1={head} y2={floor} className="cross-floor" />
           </g>;
         })}
-        {rows.map(({ name, line }, row) => <rect key={line} x={0} y={head + row * STEP} width={WIDTH} height={STEP} className="work-hit" onMouseEnter={() => setHover(row)} onClick={() => onPick(line, -1)}><title>{name}</title></rect>)}
+        {rows.map(({ name, line }, row) => <rect key={line} x={0} y={head + row * STEP} width={WIDTH} height={STEP} className="work-hit" onMouseEnter={() => setHover(row)} onClick={() => { if (tap.acts(row)) onPick(line, -1); }}><title>{name}</title></rect>)}
       </svg>
-      <p className="work-readout" role="status">{readout ?? (left ? `The ${rows.length} rows with the most; the ${left === 1 ? "other is" : `other ${left.toLocaleString("en-US")} are`} in the table.` : "Point at a row to read its figures.")}</p>
+      <p className="work-readout" role="status">{readout ?? (left ? `The ${rows.length} rows with the most; the ${left === 1 ? "other is" : `other ${left.toLocaleString("en-US")} are`} in the table.` : <><span className="with-mouse">Point at a row to read its figures.</span><span className="with-finger">Tap a row to read its figures, again to open its cases.</span></>)}</p>
     </div>
   );
 }

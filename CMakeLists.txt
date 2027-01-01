@@ -4873,6 +4873,14 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_po_tests minera_server)
     add_test(NAME minera_server_review_po_tests
              COMMAND minera_server_review_po_tests $<TARGET_FILE:minera_server>)
+    add_executable(minera_server_review_lmc351_tests
+      src/backend/tests/test_server_review_lmc351.cpp)
+    target_include_directories(minera_server_review_lmc351_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc351_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_lmc351_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc351_tests minera_server)
+    add_test(NAME minera_server_review_lmc351_tests
+             COMMAND minera_server_review_lmc351_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_review_pp_tests
       src/backend/tests/test_server_review_pp.cpp)
     target_include_directories(minera_server_review_pp_tests PRIVATE third_party)
@@ -5280,6 +5288,16 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_port_exclusive_tests minera_server)
     add_test(NAME minera_server_port_exclusive_tests
              COMMAND minera_server_port_exclusive_tests $<TARGET_FILE:minera_server>)
+    # Round RU: the server finds the built app from any working directory, and
+    # shows how to build it where there is none.
+    add_executable(minera_server_app_folder_tests
+      src/backend/tests/test_server_app_folder.cpp)
+    target_include_directories(minera_server_app_folder_tests PRIVATE third_party src/backend/tools)
+    target_link_libraries(minera_server_app_folder_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_app_folder_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_app_folder_tests minera_server)
+    add_test(NAME minera_server_app_folder_tests
+             COMMAND minera_server_app_folder_tests $<TARGET_FILE:minera_server>)
     # Review W2: GET /api/dfg and minera_dfg filter through the reference
     # port (algo.filtering.dfg.dfg_filtering); expected bodies are the
     # reference's results on the same logs and .dfg files.

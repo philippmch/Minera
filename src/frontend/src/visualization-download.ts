@@ -1,4 +1,6 @@
-import {renderVisualizationCanvas,type VisualizationTarget} from "./visualization-explanation";
+import {animationsOver,paperUnder,paintVisualization,type VisualizationTarget} from "./visualization-explanation";
+import {wholePictureOf} from "./whole-picture";
+import {SVG_INHERITED_STYLES,SVG_OWN_STYLES,SVG_ROOT_BOX_STYLES} from "./svg-styles";
 
 export type VisualizationDownloadFormat="png"|"svg"|"pdf";
 export interface VisualizationDownload {blob:Blob;name:string;width:number;height:number;}
@@ -44,12 +46,6 @@ export function serializeStyledSvg(root:StyledSvgNode,width:number,height:number
  }
  return parts.join("");
 }
-/** Inherited presentation properties: a child repeats one only where its value differs from its parent's. */
-export const SVG_INHERITED_STYLES:readonly string[]=["fill","fill-opacity","fill-rule","stroke","stroke-width","stroke-opacity","stroke-dasharray","stroke-dashoffset","stroke-linecap","stroke-linejoin","stroke-miterlimit","marker-start","marker-mid","marker-end","paint-order","clip-rule","color","color-interpolation","color-interpolation-filters","visibility","font-family","font-size","font-style","font-weight","font-variant","font-stretch","font-kerning","font-feature-settings","font-variation-settings","letter-spacing","word-spacing","text-anchor","dominant-baseline","direction","writing-mode","white-space","shape-rendering","text-rendering","image-rendering"];
-/** Non-inherited presentation properties: kept only where they differ from the element's default. */
-export const SVG_OWN_STYLES:readonly string[]=["display","opacity","transform","transform-origin","transform-box","clip-path","mask","filter","mix-blend-mode","isolation","overflow","stop-color","stop-opacity","flood-color","flood-opacity","lighting-color","vector-effect","baseline-shift","alignment-baseline","text-decoration-line","text-decoration-color","text-decoration-style","unicode-bidi"];
-/** The root's own box: its border and padding are part of the displayed size the export reproduces. */
-export const SVG_ROOT_BOX_STYLES:readonly string[]=["box-sizing","padding-top","padding-right","padding-bottom","padding-left","border-top-width","border-right-width","border-bottom-width","border-left-width","border-top-style","border-right-style","border-bottom-style","border-left-style","border-top-color","border-right-color","border-bottom-color","border-left-color","border-top-left-radius","border-top-right-radius","border-bottom-right-radius","border-bottom-left-radius","background-color"];
 /** The presentation styles one exported element needs: the root carries every inherited property (the file has no
  * page around it); a child repeats an inherited property only where it differs from its parent and a non-inherited one
  * only where it differs from a default element of its tag. Layout, animation and interaction properties are left out. */
@@ -82,9 +78,9 @@ function jpegDimensions(bytes:Uint8Array):{width:number;height:number;components
 export function visualizationPdfPageSize(width:number,height:number):{width:number;height:number}{
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0)throw new Error("PDF dimensions must be positive pixels.");const scale=Math.min(1,14400/(Math.max(width,height)*0.75));return{width:width*0.75*scale,height:height*0.75*scale};
 }
-export function visualizationPdf(jpeg:Uint8Array,width:number,height:number):Uint8Array<ArrayBuffer>{
+export function visualizationPdf(jpeg:Uint8Array,width:number,height:number,/** Pixels of the picture for one of the screen: the page stays as large as the view. */pixels=1):Uint8Array<ArrayBuffer>{
  const actual=jpegDimensions(jpeg);if(actual.width!==width||actual.height!==height||![1,3].includes(actual.components)||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0)throw new Error("PDF JPEG dimensions or color format do not match the captured view.");
- const {width:w,height:h}=visualizationPdfPageSize(width,height),chunks:Uint8Array[]=[encoder.encode("%PDF-1.4\n%"),new Uint8Array([226,227,207,211,10])],offsets=[0];let length=chunks.reduce((n,c)=>n+c.length,0);
+ const {width:w,height:h}=visualizationPdfPageSize(Math.max(1,Math.round(width/pixels)),Math.max(1,Math.round(height/pixels))),chunks:Uint8Array[]=[encoder.encode("%PDF-1.4\n%"),new Uint8Array([226,227,207,211,10])],offsets=[0];let length=chunks.reduce((n,c)=>n+c.length,0);
  const append=(value:string|Uint8Array)=>{const b=typeof value==="string"?encoder.encode(value):value;chunks.push(b);length+=b.length;};
  const object=(id:number,body:string|Uint8Array[])=>{offsets[id]=length;append(`${id} 0 obj\n`);if(typeof body==="string")append(body);else for(const part of body)append(part);append("\nendobj\n");};
  object(1,"<< /Type /Catalog /Pages 2 0 R >>");object(2,"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");object(3,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Image 4 0 R >> >> /Contents 5 0 R >>`);
@@ -94,6 +90,6 @@ export function visualizationPdf(jpeg:Uint8Array,width:number,height:number):Uin
 function canvasBlob(canvas:HTMLCanvasElement,type:string):Promise<Blob>{return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("The browser could not encode this view. Try a smaller displayed view.")),type,0.95));}
 export async function prepareVisualizationDownload(target:VisualizationTarget,format:VisualizationDownloadFormat,signal?:AbortSignal):Promise<VisualizationDownload>{
  const check=()=>{signal?.throwIfAborted();if(!target.element.isConnected)throw new Error("The visualization changed; select the current view again.");};check();const name=visualizationDownloadName(target.title,format);
- if(format==="svg"){await document.fonts.ready;check();await Promise.all(target.element.getAnimations({subtree:true}).filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished.catch(()=>{})));check();const diagrams=target.element.querySelectorAll<SVGSVGElement>("svg");if(diagrams.length!==1)throw new Error("Select a view containing one SVG diagram. PNG and PDF also support charts and tables.");const svg=diagrams[0],box=svg.getBoundingClientRect();let background="#f4f1e9";for(let e:Element|null=svg;e;e=e.parentElement){const color=getComputedStyle(e).backgroundColor;if(color&&color!=="transparent"&&!/^rgba\([^)]*,\s*0\s*\)$/.test(color)){background=color;break;}}const raw=serializeStyledSvg(snapshotSvg(svg),box.width,box.height,background,target.title,document.baseURI);check();return{blob:new Blob([raw],{type:"image/svg+xml;charset=utf-8"}),name,width:box.width,height:box.height};}
- const canvas=await renderVisualizationCanvas(target,signal,false);check();const image=await canvasBlob(canvas,format==="pdf"?"image/jpeg":"image/png");check();const blob=format==="pdf"?new Blob([visualizationPdf(new Uint8Array(await image.arrayBuffer()),canvas.width,canvas.height)],{type:"application/pdf"}):image;check();return{blob,name,width:canvas.width,height:canvas.height};
+ if(format==="svg"){await document.fonts.ready;check();await animationsOver(target.element);check();const diagrams=target.element.querySelectorAll<SVGSVGElement>("svg");if(diagrams.length!==1)throw new Error("Select a view containing one SVG diagram. PNG and PDF also support charts and tables.");const svg=diagrams[0],all=wholePictureOf(svg),box=all??svg.getBoundingClientRect(),shown=snapshotSvg(svg);if(all)shown.attributes=shown.attributes.map(([name,value])=>[name,name==="viewBox"?all.viewBox:value]);const background=paperUnder(svg);const raw=serializeStyledSvg(shown,box.width,box.height,background,target.title,document.baseURI);check();return{blob:new Blob([raw],{type:"image/svg+xml;charset=utf-8"}),name,width:box.width,height:box.height};}
+ const {canvas,pixels}=await paintVisualization(target,signal,false);check();const image=await canvasBlob(canvas,format==="pdf"?"image/jpeg":"image/png");check();const blob=format==="pdf"?new Blob([visualizationPdf(new Uint8Array(await image.arrayBuffer()),canvas.width,canvas.height,pixels)],{type:"application/pdf"}):image;check();return{blob,name,width:canvas.width,height:canvas.height};
 }

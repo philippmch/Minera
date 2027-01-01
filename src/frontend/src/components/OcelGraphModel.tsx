@@ -1,5 +1,8 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readableViewBox, readableViewBoxAt, unmagnifiedViewBox } from "../graph-viewport";
+import { useMapFingers } from "../map-fingers";
+import { useWholePicture } from "../whole-picture";
+import { MapHint } from "./MapHint";
 import {
   computeOcelGraphLayout,
   ocelGraphRelations,
@@ -93,6 +96,8 @@ export function OcelGraphModel({
   const [view, setView] = useState<ViewBox>(layout.fit);
   const svgRef = useRef<SVGSVGElement>(null);
   const panRef = useRef<{ x: number; y: number } | null>(null);
+  useMapFingers(svgRef, setView, 120, layout.fit.w * 4);
+  useWholePicture(svgRef, layout.fit);
   const [panning, setPanning] = useState(false);
   const [hoverNode, setHoverNode] = useState<number | null>(null);
 
@@ -231,6 +236,7 @@ export function OcelGraphModel({
           aria-label={title}
           tabIndex={0}
           onPointerDown={(event) => {
+            if (event.pointerType === "touch") return; // one finger scrolls the page (map-fingers.ts)
             panRef.current = { x: event.clientX, y: event.clientY };
             setPanning(true);
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -322,7 +328,7 @@ export function OcelGraphModel({
             })}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan · labels show edge frequencies</div>
+        <div className="map-hint"><MapHint more="labels show edge frequencies" /></div>
       </div>
     </section>
   );

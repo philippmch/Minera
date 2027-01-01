@@ -63,8 +63,12 @@ cmake --build build -j4
 The start screen takes a CSV, Excel (.xlsx or .xls) or XES log. A change history (one
 row for each field changed, as Jira, ServiceNow or SAP change documents export
 it) opens with a field's new values as the steps, and a time-in-status report
-with the time in each status. `data/sample_event_log.csv` is a
-small order-to-cash sample to try first.
+with the time in each status. To try it first, the start screen offers three
+samples; the insurance claims have delays and objections to find.
+
+The server can be started from any folder: it looks for the built app in
+`src/frontend/dist` there, then beside the program and in the folders above it.
+Where the app is not built yet, the address says what to run.
 
 **Report** puts the main findings on one page for Word or PDF, and **Compare**
 sets groups of cases side by side (one customer group and the others, every region
@@ -74,7 +78,7 @@ cases take longer or shorter. A target ("cases should finish within 5 days") set
 on Timing or Compare counts there and in the report.
 
 <p align="center">
-  <img src="docs/images/minera-start.png" alt="Minera's start screen with a drop zone for event logs, three sample logs and the tool catalogue" width="900">
+  <img src="docs/images/minera-start.png" alt="Minera's start screen with a drop zone for event logs, three sample logs and what a file must hold" width="900">
 </p>
 
 ## Build and test

@@ -77,7 +77,7 @@ describe("polling", () => {
 
 describe("mining overlay", () => {
   const render = (progress: unknown) => renderToStaticMarkup(createElement(Landing, {
-    onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadResourceSample: () => {},
+    onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadClaimsSample: () => {},
     error: null, mining: true, onCancel: () => {}, progress: progress as never,
   }));
   it("shows the stage, the stage count and the elapsed time next to Cancel", () => {

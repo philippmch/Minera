@@ -104,7 +104,7 @@ describe("mining status while a log is open", () => {
     expect(stopping).not.toContain("Cancel</button>");
   });
   it("says on the landing page that a canceled mine is still stopping", () => {
-    const markup = renderToStaticMarkup(createElement(Landing, {onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadResourceSample: () => {}, error: null, mining: false, stopping: true}));
+    const markup = renderToStaticMarkup(createElement(Landing, {onOpenFile: () => {}, onLoadSample: () => {}, onLoadOcelSample: () => {}, onLoadClaimsSample: () => {}, error: null, mining: false, stopping: true}));
     expect(markup).toContain("Stopping the canceled mine…");
   });
 });
