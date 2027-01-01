@@ -5,15 +5,22 @@
 // “less often (13% of the times) than after the others (19%)”, which could be anything, and skipped-steps.ts asks only
 // about steps that most cases do. So the cases a step is meant for are found first, by a column's values or the amount
 // from which on it is done, and those who take a case on to the next step are held against each other among them.
+//
+// Round SS: which cases leave it out, not only by whose work. An insurer's claims of 10,000 or more need a second approval; the six adjusters of one team send a third
+// of theirs on without, those of the others none, and as no one of the six stands out nothing was said. Nor was it known whom the step is for, as a third of the
+// large claims are refused and never come to where it is asked for: where no kind of case is found among all, it is looked for among those that came that far.
 import { errorsAmong } from "./chance";
 import { kindColumns, NO_VALUE, saysOpinion } from "./case-columns";
 import { sharesApart } from "./compare";
 import type { FlatCases } from "./flat-cases";
+import { givenAfter } from "./given-late";
 import type { HandsNext } from "./hands-next";
 import { bandWords, digits, fromWords, roundest } from "./number-bands";
 import { caseKindSlices, leftOnKinds } from "./same-kinds";
 import { inChunks, type Slices } from "./slices";
 import { orderOf } from "./sorted";
+import { casesOfTable } from "./step-columns";
+import type { Trace } from "./types";
 
 /** Cases that do the step, those of the kind it is meant for and the others, and those one person has, at least. */
 const FEWEST = 30, OF_ONE = 20;
@@ -28,34 +35,56 @@ const MORE = 0.1, TIMES = 2;
 /** Of the cases that went on without the step, how many may do it later all the same. */
 const STILL_COMES = 0.5;
 const MOST_STEPS = 100, MOST_PEOPLE = 400, TOLD = 2;
+/** Round SS: the part of a step's cases that come to it from one other step, for that to be where it is decided. */
+const COMES_FROM = 0.6;
+/** Round SS: how much surer a kind of case must be than the person who leaves it out most, for it to be told instead. */
+const SURER = 1.15;
+/** Round SS: a kind of case that leaves it out in more than this part is one it is not meant for. */
+const MOSTLY = 0.85;
 
-interface Kind { words: string; holds: Uint8Array; apart: number; }
+interface Kind { label: string; words: string; holds: Uint8Array; apart: number; }
+
+const amountGivenAfter = (traces: readonly Trace[], id: string) => { const [level, key] = id.split(/:(.*)/su); return level === "case" || level === "event" ? givenAfter(traces, { level, key }) : null; };
 
 /** `apart`: the systems and those outside, by their names in small letters. */
 export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: ReadonlySet<string>): Slices<HandsNext[]> {
   const { names, offsets, steps, ids, people, columns, amounts } = table, width = names.length, size = ids.length;
-  if (!people || width < 3 || width > MOST_STEPS || people.names.length > MOST_PEOPLE || size < 4 * FEWEST) return [];
+  if (width < 3 || width > MOST_STEPS || size < 4 * FEWEST) return [];
+  const staffed = people && people.names.length <= MOST_PEOPLE ? people : null;
   const often = new Float64Array(width), seen = new Int32Array(width), over = Uint8Array.from(running, (state) => state ? 0 : 1);
   let finished = 0;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (over[index]) { finished++; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index + 1) { seen[steps[at]] = index + 1; often[steps[at]]++; } } });
   const asked = names.map((_, step) => step).filter((step) => often[step] >= FEWEST && often[step] < SOME_ONLY * finished);
   if (!asked.length) return [];
-  const values = kindColumns(columns, people.names).filter((column) => column.values.length <= MOST_VALUES && !column.late && !saysOpinion(column.label));
+  const values = kindColumns(columns, people?.names ?? []).filter((column) => column.values.length <= MOST_VALUES && !column.late && !saysOpinion(column.label));
   // The cases by each amount, from the lowest up.
-  const numbers: { label: string; last: Float64Array; order: ReturnType<typeof orderOf> }[] = [];
-  for (const { label, last, likely, running: balance } of amounts?.columns ?? []) if (likely !== null && !balance) { numbers.push({ label, last, order: orderOf(last).filter((index) => over[index] && !Number.isNaN(last[index])) }); yield; }
-  const found: (HandsNext & { weight: number })[] = [], staff = people.names.map((name) => !apart.has(name));
+  const traces = casesOfTable(table), numbers: { label: string; /** Round SS: whether it is known only after a step: what is paid in the end is not what its approval was asked for. */ after: (step: number) => boolean; last: Float64Array; order: ReturnType<typeof orderOf> }[] = [];
+  // Round SS: and by a number that each case has one of, whatever its name says ("Estimate").
+  for (const { id, label, last, likely, added, running: balance } of amounts?.columns ?? []) if ((likely !== null || added === null) && !balance) { numbers.push({ label, after: (traces && amountGivenAfter(traces, id)) ?? (() => false), last, order: orderOf(last).filter((index) => over[index] && !Number.isNaN(last[index])) }); yield; }
+  const found: (HandsNext & { weight: number })[] = [], staff = (staffed?.names ?? []).map((name) => !apart.has(name));
   for (const step of asked) {
     const does = new Uint8Array(size);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { does[index] = 1; break; } });
-    const kind = meantFor(does);
+    const came = comeThere(step, does), kind = [meantFor(step, does, over, finished), came && meantFor(step, does, came.cases, came.count)].reduce((best, item) => item && !(best && best.apart >= item.apart) ? item : best, null);
     if (kind) { const item = yield* leftOutBy(step, does, kind); if (item) found.push(item); }
     yield;
   }
   return found.sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ weight: _, ...item }) => item);
 
-  /** Which cases do the step, and hardly any others. */
-  function meantFor(does: Uint8Array): Kind | null {
+  /** Round SS: the finished cases that came to the step it mostly follows; null where that says nothing new. */
+  function comeThere(step: number, does: Uint8Array): { cases: Uint8Array; count: number } | null {
+    const before = new Float64Array(width);
+    let all = 0, count = 0;
+    for (let index = 0; index < size; index++) if (does[index] && over[index]) { let at = offsets[index]; while (steps[at] !== step) at++; all++; if (at > offsets[index]) before[steps[at - 1]]++; }
+    const from = before.indexOf(Math.max(...before));
+    if (before[from] < COMES_FROM * all || often[from] > 0.98 * finished) return null;
+    const cases = new Uint8Array(size);
+    for (let index = 0; index < size; index++) if (over[index]) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === from) { cases[index] = 1; count++; break; }
+    return { cases, count };
+  }
+
+  /** Which of these cases do the step, and hardly any others. */
+  function meantFor(step: number, does: Uint8Array, over: Uint8Array, finished: number): Kind | null {
     let best: Kind | null = null;
     const total = does.reduce((sum, own, index) => sum + (over[index] ? own : 0), 0);
     for (const { label, values: texts, of } of values) {
@@ -64,15 +93,17 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
       const own = texts.map((_, value) => value).filter((value) => all[value] > 0 && held[value] >= MEANT * all[value]);
       if (!own.length || own.length > NAMED) continue;
       const cases = own.reduce((sum, value) => sum + all[value], 0), done = own.reduce((sum, value) => sum + held[value], 0), others = finished - cases;
-      take(done, cases, total - done, others, () => ({ words: `${label} ${own.map((value) => `“${texts[value]}”`).join(" or ")}`, holds: Uint8Array.from(of, (value) => own.includes(value) ? 1 : 0) }));
+      take(done, cases, total - done, others, () => ({ label, words: `${label} ${own.map((value) => `“${texts[value]}”`).join(" or ")}`, holds: Uint8Array.from(of, (value) => own.includes(value) ? 1 : 0) }));
     }
-    for (const { label, last, order } of numbers) {
-      const done = order.reduce((sum, index) => sum + does[index], 0);
+    for (const { label, last, after, order: every } of numbers) {
+      if (after(step)) continue;
+      const order = every.filter((index) => over[index] === 1), done = order.reduce((sum, index) => sum + does[index], 0);
       let below = 0, place = -1, widest = 0;
       for (let at = 1; at < order.length; at++) {
         below += does[order[at - 1]];
         if (last[order[at]] === last[order[at - 1]]) continue;
-        const gap = (done - below) / (order.length - at) - below / at;
+        // Round SS: how sure it is, not how wide alone: of 120,000 claims the 34 dearest had it in 94%, by luck, and all of 10,000 or more in 89%.
+        const gap = ((done - below) / (order.length - at) - below / at) * Math.sqrt(at * (order.length - at));
         if (order.length - at >= FEWEST && gap > widest) { widest = gap; place = at; }
       }
       if (place < 0) continue;
@@ -81,7 +112,7 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
       const from = digits(round) <= digits(near) - 2 ? round : near;
       while (place > 0 && last[order[place - 1]] >= from) place--;
       const held = order.subarray(place).reduce((sum, index) => sum + does[index], 0);
-      take(held, order.length - place, total - held, finished - order.length + place, () => ({ words: `${label} ${bandWords(fromWords(from))}`, holds: Uint8Array.from(last, (value) => value >= from ? 1 : 0) }));
+      take(held, order.length - place, total - held, finished - order.length + place, () => ({ label, words: `${label} ${bandWords(fromWords(from))}`, holds: Uint8Array.from(last, (value) => value >= from ? 1 : 0) }));
     }
     return best;
 
@@ -91,8 +122,8 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
     }
   }
 
-  /** Who goes on without it among them more often than the others do. */
-  function* leftOutBy(step: number, does: Uint8Array, { words, holds }: Kind): Slices<(HandsNext & { weight: number }) | null> {
+  /** Who goes on without it among them more often than the others do, or which of the cases do. */
+  function* leftOutBy(step: number, does: Uint8Array, { label: meant, words, holds }: Kind): Slices<(HandsNext & { weight: number }) | null> {
     // What stands right before and after it the first time.
     const before = new Float64Array(width), after = new Float64Array(width), most = (counts: Float64Array) => counts.reduce((best, count, at) => at !== step && count > (best < 0 ? 0 : counts[best]) ? at : best, -1);
     yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) if (does[index] && holds[index] && over[index]) {
@@ -114,21 +145,38 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
     } });
     const left = without.reduce((sum, own) => sum + own, 0);
     if (!left || later > STILL_COMES * left) return null;
-    const errors = errorsAmong(2 * people!.names.length * asked.length), likely: (HandsNext & { weight: number; told: Uint8Array })[] = [];
+    const errors = errorsAmong(2 * (staffed?.names.length ?? 0) * asked.length), likely: (HandsNext & { weight: number; told: Uint8Array })[] = [];
     // By whoever takes the case on, or did the step before.
-    for (const at of places) {
-      const doers = at.map((place) => people!.of[place]), all = new Float64Array(people!.names.length), lacking = new Float64Array(all.length);
+    for (const at of staffed ? places : []) {
+      const doers = at.map((place) => staffed!.of[place]), all = new Float64Array(staffed!.names.length), lacking = new Float64Array(all.length);
       let every = 0, none = 0;
       doers.forEach((who, place) => { if (who < 0 || !staff[who]) return; every++; all[who]++; none += without[place]; lacking[who] += without[place]; });
       for (const [who, of] of all.entries()) {
         const times = lacking[who], others = { times: none - times, of: every - of }, gap = times / of - others.times / others.of;
         if (of < OF_ONE || others.of < OF_ONE || !(gap >= MORE && times / of >= TIMES * others.times / others.of) || !sharesApart(times, of, others.times, others.of, errors)) continue;
-        likely.push({ step: from, then: to, skips: step, among: words, people: [{ name: people!.names[who], times, of }], others, weight: gap * of, told: Uint8Array.from(doers, (own) => own === who ? 1 : 0) });
+        likely.push({ step: from, then: to, skips: step, among: words, people: [{ name: staffed!.names[who], times, of }], others, weight: gap * of, told: Uint8Array.from(doers, (own) => own === who ? 1 : 0) });
       }
     }
-    if (!likely.length) return null;
-    const { told, ...first } = likely.reduce((best, item) => item.weight > best.weight ? item : best), did = Uint8Array.from(without), [{ times, of }] = first.people;
-    for (const { count, of: kindOf } of yield* caseKindSlices(table, null)) { yield; if (leftOnKinds(told, did, times / of - first.others.times / first.others.of, { count, of: (at) => kindOf(cases[at]) }) === false) return null; }
+    const surely = ({ people: [{ times, of }], others }: HandsNext) => { const angle = (held: number, all: number) => 2 * Math.asin(Math.sqrt(held / all)); return (angle(times, of) - angle(others.times, others.of)) * Math.sqrt(of * others.of / (of + others.of)); };
+    const byKind: (typeof likely[number] & { sure: number; label: string })[] = [], looked = values.reduce((sum, { values: texts }) => sum + texts.length, 0) * asked.length;
+    for (const { label, values: texts, of: valueOf } of values) {
+      if (label === meant) continue;
+      const all = new Float64Array(texts.length), lacking = new Float64Array(texts.length);
+      let every = 0, none = 0;
+      cases.forEach((index, place) => { const value = valueOf[index]; if (value >= texts.length) return; every++; all[value]++; none += without[place]; lacking[value] += without[place]; });
+      for (const [value, of] of all.entries()) {
+        const times = lacking[value], others = { times: none - times, of: every - of }, gap = times / of - others.times / others.of;
+        // A kind that (nearly) never has it is none the step is meant for: no stolen car is appraised.
+        if (times > MOSTLY * of || of < OF_ONE || others.of < OF_ONE || !(gap >= MORE && times / of >= TIMES * others.times / others.of) || !sharesApart(times, of, others.times, others.of, errorsAmong(Math.max(1, looked)))) continue;
+        const item = { step: from, then: to, skips: step, among: words, group: true as const, people: [{ name: `${label} “${texts[value]}”`, times, of }], others, weight: gap * of, told: Uint8Array.from(cases, (index) => valueOf[index] === value ? 1 : 0), label };
+        byKind.push({ ...item, sure: surely(item) });
+      }
+      yield;
+    }
+    const person = likely.length ? likely.reduce((best, item) => item.weight > best.weight ? item : best) : null, kind = byKind.length ? byKind.reduce((best, item) => item.sure > best.sure ? item : best) : null, ofKind = kind !== null && (person === null || kind.sure >= SURER * surely(person));
+    if (!person && !kind) return null;
+    const { told, label: _, sure: __, ...first } = { label: undefined, sure: 0, ...(ofKind ? kind! : person!) }, did = Uint8Array.from(without), [{ times, of }] = first.people;
+    for (const { label, count, of: kindOf } of yield* caseKindSlices(table, null)) { yield; if (ofKind && label === kind!.label) continue; if (leftOnKinds(told, did, times / of - first.others.times / first.others.of, { count, of: (at) => kindOf(cases[at]) }) === false) return null; }
     return { ...first, ids: Int32Array.from(cases.filter((_, place) => told[place] && did[place])).sort() };
   }
 }

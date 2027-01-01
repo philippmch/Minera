@@ -14,7 +14,7 @@ const SURE = 3;
 const MOST_KINDS = 60;
 
 /** One thing that tells cases apart: how many kinds it makes, and which one a case is of. */
-export interface CaseKind { count: number; of: (index: number) => number; }
+export interface CaseKind { /** Round SS: the column it is of. */ label?: string; count: number; of: (index: number) => number; }
 
 /** Round OZ: whether a column holds what customers thought of it, which comes after the last step wherever it stands. */
 export const saysWhatTheyThought = ({ label, of }: CaseColumn): boolean => givesOpinion(label, of.reduce((count, value) => count + Number(value !== NO_VALUE), 0), of.length);
@@ -23,7 +23,7 @@ export const saysWhatTheyThought = ({ label, of }: CaseColumn): boolean => gives
 export function* caseKindSlices({ columns, amounts }: Pick<FlatCases, "columns" | "amounts">, when: CasePeriods | null): Slices<CaseKind[]> {
   const kinds: CaseKind[] = [];
   if (when) kinds.push({ count: when.periods.length + 1, of: (index) => when.of[index] + 1 });
-  for (const column of columns?.values() ?? []) if (column.values.length > 1 && column.values.length <= MOST_KINDS && !saysOutcome(column.label) && !saysWhatTheyThought(column) && !saysWhether(column.label, column.values) && !column.late) kinds.push({ count: column.values.length + 1, of: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 });
+  for (const column of columns?.values() ?? []) if (column.values.length > 1 && column.values.length <= MOST_KINDS && !saysOutcome(column.label) && !saysWhatTheyThought(column) && !saysWhether(column.label, column.values) && !column.late) kinds.push({ label: column.label, count: column.values.length + 1, of: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 });
   const amount = chosenAmount(amounts);
   if (amount) {
     const sorted = Float64Array.from(amount.values).filter((value) => !Number.isNaN(value)).sort(), bounds = sorted.length ? [0.2, 0.4, 0.6, 0.8].map((share) => quantile(sorted, share)) : [];

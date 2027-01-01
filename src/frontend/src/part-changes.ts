@@ -60,6 +60,8 @@ const ERRORS = 4.5, TOLD = 3;
 const SAME_ONES = 0.85;
 /** Round SR: how much of what a part changed beyond the others must be left without the period that speaks for it most. */
 const STAYS_BESIDE = 0.35;
+/** Round SS: how far from its usual a period of all others must be to be taken for a spell. */
+const A_SPELL = 0.2;
 /** Of one kind the others there must be in each period, and the part of its cases that must be of such kinds. */
 const BESIDE = 5, SHARED = 0.8;
 /** Of a step's change, how much there may be among the cases outside a column's part for it to lie in that part. */
@@ -120,6 +122,20 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     }
     return true;
   }
+  /**
+   * Round SS: a hailstorm in March brought claims that take a week more, in every workshop. One of them has needed nine days more since June, and as its cases of March had
+   * taken as long nothing was told of it, but that "cases with Claim type “Collision” take 2.8 days longer". So where the others had such a month, it is looked for beside them.
+   */
+  function withoutSpell(own: Sums, rest: Sums, usable: readonly number[]): ReturnType<typeof changePoint> {
+    const shown = usable.filter((at) => rest.timed[at] >= BESIDE), usual = middleOf(ascending(shown.map((at) => rest.sums[at] / rest.timed[at])));
+    if (shown.length < usable.length || !shown.some((at) => Math.abs(rest.sums[at] / rest.timed[at] - usual) >= A_SPELL * usual)) return null;
+    const less = usable.map((at) => rest.sums[at] / rest.timed[at] - usual), timed = usable.map((at) => own.timed[at]);
+    const split = changePoint(timed, usable.map((at, place) => own.sums[at] - less[place] * own.timed[at]), usable.map((at, place) => own.squares[at] - 2 * less[place] * own.sums[at] + own.timed[at] * less[place] ** 2), ERRORS, undefined, "more");
+    // A spell is over by then: where the others are quicker for good since a month, this part did not get slower. And its own cases must take longer as they are.
+    if (!split || less.some((gap, place) => place >= split.at && Math.abs(gap) >= A_SPELL / 2 * usual)) return null;
+    const beside = split.mean[1] - split.mean[0];
+    return Math.sign(beside) * held(own, rest, usable, usable[split.at]).gap >= 0.5 * Math.abs(beside) ? split : null;
+  }
   const whole = yield* tally(null, every);
   let parts = [...all];
   const found: PartChange[] = [];
@@ -127,7 +143,7 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     const again: LogPart[] = [], likely: Candidate[] = [], left = found.length ? yield* tally(null, told) : whole;
     for (const part of parts) {
       const own = yield* tally(part.cases, told), rest = without(left, own), usable = usableOf(own, rest);
-      const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS, undefined, "more");
+      const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS, undefined, "more") ?? withoutSpell(own, rest, usable);
       if (!split || !enoughFor(split.cases, split.mean)) continue;
       again.push(part);
       const start = usable[split.at], { gap, beside, weight, others } = held(own, rest, usable, start);

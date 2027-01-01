@@ -51,10 +51,10 @@ export function casesTogether(of: readonly (HandsCases | null | undefined)[], to
 }
 
 /** Those that go on as they do more often after somebody's work; null where the sentence is of what comes less often, or of what they do next themselves. */
-export function* handsNextCases({ step, then, less, own, skips, each, later, ids, among, people: whose }: HandsNext, table: FlatCases): Slices<HandsCases | null> {
+export function* handsNextCases({ step, then, less, own, skips, each, later, ids, among, group, people: whose }: HandsNext, table: FlatCases): Slices<HandsCases | null> {
   const { offsets, steps, people, names } = table, doers = listedNames(whose.map(({ name }) => spelled(table, name)));
   if (!people || less || own) return null;
-  if (skips !== undefined && among !== undefined) return ids?.length ? { places: ids, words: `cases with ${among} by ${doers} without “${names[skips]}”` } : null;
+  if (skips !== undefined && among !== undefined) return ids?.length ? { places: ids, words: group ? `cases with ${among} and ${whose[0].name} without “${names[skips]}”` : `cases with ${among} by ${doers} without “${names[skips]}”` } : null;
   // "“User confirmed” is left out more often after “Resolved” by P. Taylor": theirs that go straight on to what comes after it.
   const words = skips === undefined ? `cases with “${names[then]}” after “${names[step]}” by ${doers}` : `cases that go straight from “${names[step]}” by ${doers} to “${names[then]}”`;
   const theirs = new Set(whose.map(({ name }) => people.names.indexOf(name))), first = whose.map(({ name }) => followsWork(step, spelled(table, name), then, later === true)({ table, sides: new Uint8Array(), running: null, rules: [], missing: () => [] }));

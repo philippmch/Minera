@@ -133,13 +133,13 @@ export function Standstills({ items, cases, names, clock, duration, busy, onFilt
   if (!items.length) return null;
   return <div className="what-changed queue-waits">
     <h3>When a step stood still</h3>
-    <ul>{items.map((item) => <li key={`${item.step}:${item.where ?? ""}`}><div className="queue-wait">
+    <ul>{items.map((item) => <li key={`${item.step}:${item.where ?? ""}:${item.whose?.label ?? ""}:${item.whose?.value ?? ""}`}><div className="queue-wait">
       <p>{standstillSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${standstillCases(item, names, clock)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, standstillCases(item, names, clock))}>Keep only those {count(item.ids.length)}</button>}
         {/* Round LM-C253: whoever stands in needs to know which ones. */}
         {item.still && fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - waiting for ${fileSafe(item.name ?? names[item.step])}`} label={`the ${count(item.ids.length)} ${standstillCases(item, names, clock)}`} tables={() => list(item.ids)} /></>}</p>
     </div></li>)}</ul>
-    <p className="query-intro">Told of working days in a row on which a step was not done, though it usually is several times by then and the other steps went on. Someone to stand in keeps such cases moving.</p>
+    <p className="query-intro">Told of working days in a row on which a step was not done, though it usually is several times by then and the other steps went on; also by one person or with one machine, while the others went on. Someone to stand in keeps such cases moving.</p>
   </div>;
 }
 

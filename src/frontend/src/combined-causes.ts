@@ -56,7 +56,7 @@ import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./st
 import { saidByWayBefore } from "./way-before";
 import { caseTimesWalk } from "./step-spans";
 import { helpingStepSlices } from "./helping-steps";
-import { undoneStepSlices } from "./undone-steps";
+import { forkedStepSlices, undoneStepSlices } from "./undone-steps";
 import { dayOf, hourOf, overlap, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
 import { givenNumber } from "./zero-unset";
 
@@ -926,9 +926,25 @@ function* ownStepSlices(facets: readonly Facet[], read: Read, table: LogCases["t
     }
   }
   // The same step belongs to the narrowest kind that has it.
-  const taken = new Set<number>(), walk = asked.length ? yield* caseTimesWalk(table, measure) : null;
+  const taken = new Set<number>(), /** Round SS: what comes of leaving it out is told, or was asked where it is decided how a case goes on. */ forked = new Set<number>(), walk = asked.length ? yield* caseTimesWalk(table, measure) : null;
   for (const { kind, pick, own } of asked.sort((a, b) => a.cases - b.cases)) {
     const among = Uint8Array.from(kind.of, (bin) => Number(bin === pick.from)), others = kinds.filter((facet) => facet !== kind);
+    /** What comes of the cases without the step more often; `to`: the step that follows it anyway. */
+    const comesOf = function* (step: number, to: number, side: Int8Array, onward: Uint8Array): Slices<CombinedCause | undefined> {
+      const causes = [pick.cause, { kind: "undone", step }] as const, errors = errorsAmong(Math.max(1, MOST_HANDS * (steps.length + read.ways.length)));
+      let comes: CombinedCause | undefined, wider = 0;
+      for (const [place, then] of steps.entries()) {
+        if (then === step || then === to || !onward[then] || read.again[place] === 1) continue;
+        yield;
+        const does = goThrough(read, place), { cases, held } = countSides(Int8Array.from(side, (own) => own < 0 ? 3 : own), over, does), [own, rest] = [held[0] / cases[0], held[1] / cases[1]];
+        if (Math.min(cases[0], cases[1]) < FEWEST || own <= rest || own - rest <= wider || !wide(own, rest) || rest > 0.5 || !sharesApart(held[0], cases[0], held[1], cases[1], errors)) continue;
+        const sides = side.map((own, index) => own < 0 || !over[index] ? -1 : 1 - own);
+        if (onlyOtherMonths(does, sides, periods) || others.length && onlyItsKind(others, sides, Float64Array.from(does))) continue;
+        wider = own - rest;
+        comes = { causes, ids: idsOf((index) => side[index] === 0, size), comes: { step: then, twin: firstTwin(table, then), ...lastThere(table, then), cases: cases[0], held: held[0], others: cases[1], othersHeld: held[1], ofKind: true } };
+      }
+      return comes;
+    };
     for (const { step, to, of, onward } of yield* undoneStepSlices(table, over, among)) {
       if (!own.has(step) || taken.has(step)) continue;
       taken.add(step);
@@ -952,16 +968,14 @@ function* ownStepSlices(facets: readonly Facet[], read: Read, table: LogCases["t
         if (longer > gap) { gap = longer; wait = { causes, ids: idsOf((index) => side[index] === 0, size), waits: { from, to: until, cases: both.length, median: middle(both), others: rest.length, othersMedian: middle(rest), ofKind: true } }; }
       }
       if (wait) told.push(wait);
-      let comes: CombinedCause | undefined, wider = 0;
-      for (const [place, then] of steps.entries()) {
-        if (then === step || then === to || !onward[then] || read.again[place] === 1) continue;
-        const does = goThrough(read, place), { cases, held } = countSides(Int8Array.from(side, (own) => own < 0 ? 3 : own), over, does), [own, rest] = [held[0] / cases[0], held[1] / cases[1]];
-        if (Math.min(cases[0], cases[1]) < FEWEST || own <= rest || own - rest <= wider || !wide(own, rest) || rest > 0.5 || !sharesApart(held[0], cases[0], held[1], cases[1], errors)) continue;
-        const sides = side.map((own, index) => own < 0 || !over[index] ? -1 : 1 - own);
-        if (onlyOtherMonths(does, sides, periods) || others.length && onlyItsKind(others, sides, Float64Array.from(does))) continue;
-        wider = own - rest;
-        comes = { causes, ids: idsOf((index) => side[index] === 0, size), comes: { step: then, twin: firstTwin(table, then), ...lastThere(table, then), cases: cases[0], held: held[0], others: cases[1], othersHeld: held[1], ofKind: true } };
-      }
+      const comes = yield* comesOf(step, to, side, onward);
+      if (comes) { told.push(comes); forked.add(step); }
+    }
+    for (const step of own) if (!forked.has(step)) {
+      forked.add(step);
+      const fork = yield* forkedStepSlices(table, over, among, step);
+      if (!fork) continue;
+      const comes = yield* comesOf(step, -1, Int8Array.from(fork.of), fork.onward);
       if (comes) told.push(comes);
     }
   }
@@ -1312,7 +1326,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         if (after ? !after[step] : again[step] === 1) continue;
         if (doer?.moment) timed++; else looked += doer?.among ?? 1;
         const [both, one, two, none] = four(heldTo, steps.length, step, own, other).map((count, side) => count / of[side]);
-        if (!together(both, one, two, none) || Math.min(both, 1 - both) <= NEVER && Math.min(Math.max(one, two, none), 1 - Math.min(one, two, none)) <= NEVER) continue;
+        if (!together(both, one, two, none) || laidOutSo(both, one, two, none)) continue;
         const sure = sureOf([both, one, two, none], of);
         if (sure >= 3) candidates.push({ a, b, own, other, step, weight: sure * (both > none ? 1.5 : 1) * (doer?.step === steps[step] ? AGAIN : 1) });
       }
@@ -1322,7 +1336,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         const came = four(heldTo, steps.length, gate, own, other);
         if (Math.min(...came) * every < FEWEST_BOTH) continue;
         looked++;
-        const shares = four(heldTo, steps.length, step, own, other).map((count, side) => Math.min(1, count / came[side])) as [number, number, number, number], sure = together(...shares) ? sureOf(shares, came) : 0;
+        const shares = four(heldTo, steps.length, step, own, other).map((count, side) => Math.min(1, count / came[side])) as [number, number, number, number], sure = together(...shares) && !laidOutSo(...shares) ? sureOf(shares, came) : 0;
         if (sure >= 3) candidates.push({ a, b, own, other, step, gate, weight: sure * (shares[0] > shares[3] ? 1.5 : 1) });
       }
       // When it takes longer, and with whom, is week-times.ts.
@@ -1445,7 +1459,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     if (does) {
       // Most of them end here: by their counts alone, before anything is asked of each case.
       ({ cases, held } = countedSides(a, own, b, other, step!, only, does));
-      if (!together(held[0] / cases[0], held[1] / cases[1], held[2] / cases[2], held[3] / cases[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors))) continue;
+      if (!together(held[0] / cases[0], held[1] / cases[1], held[2] / cases[2], held[3] / cases[3]) || laidOutSo(held[0] / cases[0], held[1] / cases[1], held[2] / cases[2], held[3] / cases[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors))) continue;
       // Round LM-C185: who comes to the step at all is told of the one it comes after.
       const there = before === undefined ? undefined : countedSides(a, own, b, other, step!, before, does);
       if (there && (Math.min(...there.cases) >= FEWEST_BOTH ? !apartThere(there) : onlyComesTo(there.cases, cases))) continue;
@@ -1807,6 +1821,12 @@ function longerAlike(logs: Float64Array, own: { facet: Facet; pick: Facet["picks
   return beside ? (outside ? -longer : longer) / beside : 0;
 }
 
+/**
+ * A step (nearly) all of those with both things go through and (nearly) none of the others, or the other way round: that is the process. Round SS: also of those that came
+ * to the one before, and one that none with both go through and all with only one: a theft has no "Appraisal done", so "None of the cases with Estimate of 2,000 or more
+ * and without “Appraisal done” go through “Repair started”; with only one of the two it is 100%" said that a stolen car is not repaired.
+ */
+export const laidOutSo = (both: number, one: number, two: number, none: number): boolean => Math.min(both, 1 - both) <= NEVER && (Math.min(Math.max(one, two, none), 1 - Math.min(one, two, none)) <= NEVER || Math.abs(both - Math.min(one, two)) >= 1 - NEVER && Math.abs(both - Math.max(one, two)) >= 1 - NEVER);
 /** Whether the share of both is on one side of the shares of either alone, and further from that of neither than the two add up to. */
 function together(both: number, one: number, two: number, none: number): boolean {
   const way = Math.sign(both - none);

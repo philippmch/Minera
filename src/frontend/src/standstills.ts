@@ -13,6 +13,9 @@
 // Round LM-C255: a bank's credit checks, made by a system some fifteen times a day, stood still from a Monday morning to a
 // Thursday: two whole days, too few for a pause of a step anyone might do now and then, and what was said instead is that
 // they were not done "With branch “Essen” … between 8 May and 15 May", where by chance none had come on the days before.
+//
+// Round SS: nor was it said of one of many: an adjuster of eighteen is on holiday for three weeks and the claims in those hands lie, one lathe of four is out of
+// order for five days and its orders wait. All others go on, so no step stands still, and no value a case has from its start tells these cases apart.
 import type { SpanMeasure } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { kindColumns, NO_VALUE } from "./case-columns";
@@ -24,6 +27,7 @@ import type { LogCases } from "./over-time";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { inOrder } from "./sorted";
+import { stepMeansSlices } from "./step-means";
 import { middleOf } from "./timing-overview";
 
 export interface Standstill {
@@ -36,6 +40,11 @@ export interface Standstill {
   last: number; next: number; still?: true;
   /** Who does it (nearly) alone, as the log writes the name, and whether they did nothing else in the log meanwhile. */
   by?: { name: string; always: boolean; away: boolean };
+  /**
+   * Round SS: the one person (no `label`) or machine that did not do it, while the others did. `away`: that person did nothing else in the log either.
+   * `also`: other steps whose cases waited for the same one in these days.
+   */
+  whose?: { label?: string; value: string; away?: true; also?: readonly { step: number; cases: number }[] };
   /** How long the cases that came to it meanwhile typically waited, or have waited so far, and all others. */
   waited: number; usual: number;
   /** Those cases, by their places in the log, and how long each waited. */
@@ -51,6 +60,8 @@ const DAYS = 4, DUE = 8, LONGER = 2.5, NEARLY = 0.98;
 const SHORT_DAYS = 2, SURELY_DUE = 24;
 /** Round LM-C255: what one value's cases did not get was done for the others meanwhile, where it was due for them so many times. */
 const DUE_FOR_OTHERS = 5;
+/** Round SS: persons and machines told of at most, and the share of the others' cases that may lie as long in these days: else it is the step that lags. */
+const PARTS_TOLD = 3, OTHERS_LIE = 0.4;
 /** A weekday with this share of the step's busiest one is a day it is done on; what the other steps must have kept of their pace meanwhile; how much longer the cases wait than usually. */
 const DONE_ON = 0.15, GOES_ON = 0.5, FAR = 2;
 /** Its cases must also have waited so much longer than those that came to it shortly before and after: so many times as long as it rested, and this many cases. */
@@ -102,11 +113,29 @@ export function* standstillsKeptSlices(whole: LogCases["table"], kept: LogCases[
 }
 
 /** The weightiest, without those that say the same. */
-function mostOf(found: readonly Found[]): Standstill[] {
-  const told: Standstill[] = [];
+function mostOf(all: readonly Found[]): Standstill[] {
+  const told: Standstill[] = [], found = all.filter(({ whose }) => !whose);
   // Two steps that nobody does any more are two things to look after, however alike their days are.
   for (const { weight: _, among: __, ...item } of found) if (told.length < TOLD && !told.some((other) => item.still && other.still ? item.step === other.step : Math.min(other.next, item.next) - Math.max(other.last, item.last) >= SAME * Math.min(other.next - other.last, item.next - item.last))) told.push(item);
-  return told;
+  return [...told, ...partsOf(all.filter(({ whose }) => whose), told)];
+}
+
+/** Two pauses on nearly the same days. */
+const together = (a: Standstill, b: Standstill) => Math.min(a.next, b.next) - Math.max(a.last, b.last) >= SAME * Math.min(a.next - a.last, b.next - b.last);
+
+/** Round SS: those of one person or machine: one line for all steps of the same days, without those whose cases are told of already. */
+function partsOf(found: readonly Found[], told: readonly Standstill[]): Standstill[] {
+  const groups: { items: Found[]; weight: number }[] = [];
+  for (const item of found) {
+    const ids = new Set(item.ids);
+    if (told.some((other) => together(other, item) && 2 * other.ids.reduce((sum, index) => sum + Number(ids.has(index)), 0) >= ids.size)) continue;
+    const group = groups.find(({ items: [first] }) => first.whose!.label === item.whose!.label && first.whose!.value === item.whose!.value && together(first, item));
+    if (group) { group.items.push(item); group.weight += item.weight; } else groups.push({ items: [item], weight: item.weight });
+  }
+  // A machine and the one person who works it are the same pause.
+  const kept: typeof groups = [];
+  for (const group of groups.sort((a, b) => b.weight - a.weight)) { const [first] = group.items, ids = new Set(first.ids); if (!kept.some(({ items: [other] }) => other.step === first.step && together(other, first) && 2 * other.ids.reduce((sum, index) => sum + Number(ids.has(index)), 0) >= ids.size)) kept.push(group); }
+  return kept.slice(0, PARTS_TOLD).map(({ items: [{ weight: _, among: __, ...first }, ...others] }) => ({ ...first, ...(others.length ? { whose: { ...first.whose!, also: others.map(({ step, ids }) => ({ step, cases: ids.length })) } } : {}) }));
 }
 
 /**
@@ -185,10 +214,34 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
       yield;
     }
   }
+  if (!notSince) yield* ofEachOne();
   found.sort((a, b) => b.weight - a.weight);
   return found;
 
-  function ofThese(step: number, events: Int32Array, where?: string, among?: (index: number) => boolean): Found[] {
+  /** Round SS: the same of each person, and of each machine, room or team a step was done with, beside the others who do it. */
+  function* ofEachOne(): Slices<void> {
+    for (const { label, values, of } of yield* stepMeansSlices(table, new Set(columns.filter(({ changes }) => !changes).map((column) => column.label)))) {
+      const many = new Int32Array(values.length * width), lists: { step: number; value: number; events: Int32Array }[] = [], list = new Int32Array(many.length).fill(-1);
+      yield* inChunks(steps.length, (from, to) => { for (let at = from; at < to; at++) if (of[at] >= 0) many[of[at] * width + steps[at]]++; });
+      for (let step = 0; step < width; step++) if (wanted[step]) for (let value = 0; value < values.length; value++) {
+        const count = many[value * width + step];
+        if (count >= FEWEST && count < 0.9 * eventsOf[step].length) { list[value * width + step] = lists.length; lists.push({ step, value, events: new Int32Array(count) }); }
+      }
+      if (!lists.length) continue;
+      const put = new Int32Array(lists.length), looked = lists.length;
+      for (let step = 0; step < width; step++) { const events = eventsOf[step]; for (let place = 0; place < events.length; place++) { const at = events[place], own = of[at] < 0 ? -1 : list[of[at] * width + step]; if (own >= 0) lists[own].events[put[own]++] = at; } yield; }
+      let day = -1;
+      for (const { step, value, events } of lists) {
+        if (step !== day) { day = step; ofStep.fill(0); for (const at of eventsOf[step]) ofStep[dayAt[at]]++; }
+        // Events without a time are in no list.
+        found.push(...ofThese(step, events.subarray(0, put[list[value * width + step]]), undefined, undefined, { label, value: values[value], looked, of: (at) => of[at] === value }));
+        yield;
+      }
+    }
+  }
+
+  function ofThese(step: number, events: Int32Array, where?: string, among?: (index: number) => boolean, whose?: { label?: string; value: string; looked: number; of: (at: number) => boolean }): Found[] {
+    if (events.length < FEWEST) return [];
     // Only its days are read here: a log of millions is sorted for the few steps that did rest.
     const done = new Int32Array(days), week = new Float64Array(7);
     for (let place = 0; place < events.length; place++) done[dayAt[events[place]]]++;
@@ -201,7 +254,8 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     const pauses: { after: number; until: number; rested: number }[] = [];
     let after = from, rested = 0, open = 0;
     for (let day = from + 1; day <= to; day++) if (done[day]) { pauses.push({ after, until: day, rested }); after = day; rested = 0; open++; } else if (own(day)) { rested++; open++; }
-    const since = sinceThen();
+    // Whose the cases are that wait for one person when the log ends is not to be seen.
+    const since = whose ? null : sinceThen();
     if (since || notSince) return since ? [since] : [];
     const [longest] = pauses.reduce<{ after: number; until: number; rested: number }[]>((most, pause) => !most.length || pause.rested > most[0].rested ? [pause] : most, []);
     if (!longest || longest.rested < SHORT_DAYS) return [];
@@ -214,6 +268,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     // Nor is it one value's where the step rested for the others too, for some of these days or all of them.
     const dueThem = usually / Math.max(1, outside) * inside;
     if (where && dueThem >= DUE_FOR_OTHERS && forOthers < GOES_ON * dueThem) return [];
+    if (whose && !(dueThem >= DUE_FOR_OTHERS && forOthers >= GOES_ON * dueThem)) return [];
     let last = -Infinity, next = Infinity;
     for (const at of events) { const time = moment(at), day = dayAt[at]; if (day === longest.after && time > last) last = time; if (day === longest.until && time < next) next = time; }
     // Who came to it while it stood still, and how long all others wait.
@@ -238,14 +293,31 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     // Round QB: nor is it one where waits differ widely anyway. "With Machine “M10”, “Work started” was not done between 15 Jan and 22 Jan 2024: 10 cases waited
     // for it, typically 97 days instead of 14 days" was luck, one of thousands of such weeks: whoever still waits then waits long. Each case would have been
     // done by the end of the pause as often as the others are that wait so long; how unlikely it is that none was is what tells.
-    if (due(came, sorted, last, next) < dueAmong((where ? askedOf : asked) * Math.max(1, open / longest.rested))) return [];
+    if (due(came, sorted, last, next) < dueAmong((whose ? whose.looked : where ? askedOf : asked) * Math.max(1, open / longest.rested))) return [];
     // Nor can it be told from a wait that is longer for good while hardly any case has come and gone since.
     if (later.length < SEEN) return [];
     // An appointment is given three weeks ahead from September on, not one: for two weeks nobody comes, and nothing stood still.
     if ([earlier, later].some((own) => own.length >= SEEN && !(waited >= FAR * middleOf(inOrder(Float64Array.from(own)))))) return [];
     if (restedForMost()) return [];
-    const by = doer(events, last, next), each = new Map(held.map((index, place) => [index, waits[place]]));
-    return [{ step, ...(where ? { where, among } : {}), last, next, ...(by ? { by } : {}), waited, usual: typical, ids: Int32Array.from(each.keys()), waits: Float64Array.from(each.values()), weight: held.length * (waited - typical) }];
+    if (whose && !theirs(whose.of)) return [];
+    const by = whose ? undefined : doer(events, last, next), each = new Map(held.map((index, place) => [index, waits[place]]));
+    return [{ step, ...(where ? { where, among } : {}), last, next, ...(by ? { by } : {}), ...(whose ? { whose: { ...(whose.label === undefined ? {} : { label: whose.label }), value: whose.value, ...(whose.label === undefined && didNothing(whose.of, last, next) ? { away: true as const } : {}) } } : {}), waited, usual: typical, ids: Int32Array.from(each.keys()), waits: Float64Array.from(each.values()), weight: held.length * (waited - typical) }];
+
+    /**
+     * Round SS: hardly any of the others' cases that came in these days lay as long. Where theirs do as well, the step lags and not this one; that a second one is on holiday in
+     * the same weeks, or another lathe is broken, makes no such lag.
+     */
+    function theirs(of: (at: number) => boolean): boolean {
+      let long = 0, all = 0;
+      for (const at of eventsOf[step]) {
+        const index = caseOf[at], since = at > offsets[index] ? ends[at - 1] : NaN, until = moment(at);
+        if (of(at) || !(since >= last && since < next && until >= since) || steps[at - 1] === step) continue;
+        all++;
+        // The others were at home on the last weekend too.
+        if (measure(since, until) >= Math.max(FAR * typical, waited / 2)) long++;
+      }
+      return long <= OTHERS_LIE * all;
+    }
 
     /**
      * Round SC: nobody waits for "No access". Where most that come as far go on to another step ("Installed"), and hardly any did in these days either, it
@@ -346,6 +418,13 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
   /** A day's length by the clock the waits are counted on: working hours have fewer. */
   function measureOfDay(): number { return measure(first, first + 7 * DAY) / 7; }
 
+  /** Whoever `of` stands for did nothing in the log on the days between these two times. */
+  function didNothing(of: (at: number) => boolean, last: number, next: number): boolean {
+    const from = dayOf(last) - begin, until = dayOf(next) - begin;
+    for (let at = 0; at < steps.length; at++) if (of(at) && dayAt[at] > from && dayAt[at] < until) return false;
+    return true;
+  }
+
   function doer(events: Int32Array, last: number, next: number): Standstill["by"] | undefined {
     if (!people) return undefined;
     const counts = new Map<number, number>();
@@ -372,16 +451,24 @@ const restedWords = (step: string, { last, next, still }: Standstill, clock: Log
 /** "“Refund approved” was not done between 1 Aug and 25 Aug 2025: 47 cases waited for it, typically 11.3 days instead of 8 hours. Only m.keller does it, and did nothing else in the log then."
  * "“Citizen informed” has not been done since 14 Nov 2025: 214 cases wait where it usually comes next, typically for 9 days so far instead of 6 hours." */
 export function standstillSentence(item: Standstill, names: readonly string[], clock: LogClock, duration: (seconds: number) => string): ComparisonText[] {
-  const { where, still, by, waited, usual, ids } = item, cases = `${ids.length.toLocaleString("en-US")} cases`;
+  const { where, still, by, whose, waited, usual, ids } = item, cases = `${ids.length.toLocaleString("en-US")} cases`;
+  if (whose) {
+    const step = `“${stepOf(item, names)}”`, days = daysBetween(clock, item.last, item.next), { also = [] } = whose;
+    return [
+      { b: whose.label !== undefined ? `${step} was not done with ${whose.label} “${whose.value}” ${days}` : whose.away ? `${whose.value} did nothing ${days}` : `${whose.value} did no ${step} ${days}` },
+      `, while ${whose.away ? `others went on with ${step}` : "others went on"}: ${cases} waited until then, typically ${duration(waited)} instead of ${duration(usual)}.${also.length ? ` So did ${also.slice(0, 2).map(({ step: other, cases }) => `${cases.toLocaleString("en-US")} for “${names[other]}”`).join(also.length > 2 ? ", " : " and ")}${also.length > 2 ? ` and more for ${also.length - 2} other ${also.length === 3 ? "step" : "steps"}` : ""}.` : ""}`,
+    ];
+  }
   return [...(where ? ["With ", { b: where }, ", "] : []), { b: restedWords(stepOf(item, names), item, clock) }, `: ${still ? `${cases} wait where it usually comes next, typically for ${duration(waited)} so far` : `${cases} waited for it, typically ${duration(waited)}`} instead of ${duration(usual)}.${by ? ` ${by.always ? `Only ${by.name} does it` : `It is nearly always ${by.name} who does it`}${by.away ? still ? ", and has done nothing else in the log since" : ", and did nothing else in the log then" : ""}.` : ""}`];
 }
 
 /** Whether months in which cases took longer than before and after are those of a standstill: by their wait for the step, and with most of the
  * cases that waited, or most of the time they took longer by. */
-export function behindStandstill({ step, ids, waited, usual }: Standstill, { reasons, behind, mean, cases }: { reasons: readonly { to: number }[]; behind: Int32Array; mean: readonly [number, number]; cases: readonly [number, number] }): boolean {
+export function behindStandstill({ step, ids, waited, usual, whose }: Standstill, { reasons, behind, mean, cases }: { reasons: readonly { to: number }[]; behind: Int32Array; mean: readonly [number, number]; cases: readonly [number, number] }): boolean {
   if (reasons[0]?.to !== step) return false;
   const started = new Set(behind), both = ids.reduce((sum, index) => sum + Number(started.has(index)), 0);
-  return 2 * both >= ids.length || 2 * both * (waited - usual) >= (mean[1] - mean[0]) * cases[1];
+  // That most of one person's cases are among them does not make it that person's: the others' took longer too.
+  return !whose && 2 * both >= ids.length || 2 * both * (waited - usual) >= (mean[1] - mean[0]) * cases[1];
 }
 
 /**
@@ -396,13 +483,13 @@ export function withoutStandstillSpells<C extends { spells?: readonly Parameters
 }
 
 /** The cases that waited, as a filter names them. */
-export const standstillCases = ({ where, last, next, still, ...item }: Standstill, names: readonly string[], clock: LogClock): string => `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
+export const standstillCases = ({ where, last, next, still, whose, ...item }: Standstill, names: readonly string[], clock: LogClock): string => whose ? `cases that waited for “${stepOf(item, names)}” ${whose.label !== undefined ? `with ${whose.label} “${whose.value}”` : `by ${whose.value}`} ${daysBetween(clock, last, next)}` : `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
 
 export function standstillTable(items: readonly Standstill[], names: readonly string[], working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {
     name: "Steps that stood still",
     columns: [{ header: "Step" }, { header: "Cases" }, { header: "Last done before", kind: "date" }, { header: "First done after", kind: "date" }, { header: "Done by" }, { header: "Cases that waited", kind: "count" }, { header: `Typical wait then (${unit})`, kind: "hours" }, { header: `Typical wait otherwise (${unit})`, kind: "hours" }],
-    rows: items.map(({ where, last, next, still, by, ids, waited, usual, ...item }) => [stepOf(item, names), where ? `with ${where}` : "all", { date: last }, still ? "not done again" : { date: next }, by?.name ?? "", ids.length, hours(waited), hours(usual)]),
+    rows: items.map(({ where, last, next, still, by, whose, ids, waited, usual, ...item }) => [stepOf(item, names), where ? `with ${where}` : whose ? whose.label !== undefined ? `with ${whose.label} “${whose.value}”` : `by ${whose.value}` : "all", { date: last }, still ? "not done again" : { date: next }, by?.name ?? (whose && whose.label === undefined ? whose.value : ""), ids.length, hours(waited), hours(usual)]),
   };
 }

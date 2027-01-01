@@ -70,6 +70,43 @@ export function* undoneStepSlices(table: Pick<LogCases["table"], "names" | "offs
   return out;
 }
 
+/** Round SS: of the cases that leave a step out, the part that goes on to a step which also comes right after it. */
+const SAME_WAY = 0.8;
+/**
+ * Round SS: the same of a step after which it is decided how a case goes on. Thefts without a police report are refused in 55%, those with one in 10%; a claim is approved
+ * or refused next, so of those that came to "Claim approved", the step that usually follows, nothing was to be seen. Here the cases are those that came to the step
+ * it mostly stands after, and went on. `to` is -1.
+ */
+export function* forkedStepSlices({ names, offsets, steps }: Pick<LogCases["table"], "names" | "offsets" | "steps">, over: ArrayLike<number>, among: ArrayLike<number>, step: number): Slices<Pick<UndoneStep, "of" | "onward"> & { from: number } | null> {
+  const width = names.length, size = offsets.length - 1, before = new Int32Array(width), next = new Int32Array(width);
+  let all = 0;
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) if (over[index] && among[index]) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) {
+    all++;
+    if (at > offsets[index]) before[steps[at - 1]]++;
+    let after = at + 1;
+    while (after < offsets[index + 1] && steps[after] === step) after++;
+    if (after < offsets[index + 1]) next[steps[after]]++;
+    break;
+  } });
+  const from = before.indexOf(Math.max(...before)), follows = Array.from(next, (count, other) => other !== from && count >= 0.01 * all);
+  // Where one step nearly always follows nothing is decided there.
+  if (all < FEWEST || before[from] < STANDS * all || Math.max(...next) > NOT_ALL * all) return null;
+  const of = new Int16Array(size).fill(-1), cases = [0, 0], past = new Int32Array(width), later = new Int32Array(width);
+  let same = 0;
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) if (among[index]) {
+    let came = -1, did = false;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) { if (steps[at] === from) came = at; if (steps[at] === step) { did = true; break; } }
+    if (!did && (came < 0 || came + 1 === offsets[index + 1])) continue;
+    of[index] = Number(did);
+    if (!over[index]) continue;
+    cases[Number(did)]++;
+    if (!did && follows[steps[came + 1]]) same++;
+    if (did) { let reached = false; const seen = new Set<number>(); for (let at = offsets[index]; at < offsets[index + 1]; at++) { if (steps[at] === step) reached = true; else if (!seen.has(steps[at])) { seen.add(steps[at]); (reached ? later : past)[steps[at]]++; } } }
+  } });
+  if (Math.min(...cases) < FEWEST || cases[1] < DO_IT * (cases[0] + cases[1]) || cases[1] > NOT_ALL * (cases[0] + cases[1]) || same < SAME_WAY * cases[0]) return null;
+  return { from, of, onward: Uint8Array.from(names, (_, other) => Number(other !== step && later[other] > ONWARD * (later[other] + past[other]))) };
+}
+
 /**
  * Round SI: how long the way past a step takes, from the one before it to the one after it. Large accounts wait 12 days for their approval where nobody
  * reminded the approver, 3 with a reminder: those with one go to the reminder first and from there to the approval, so no wait between two steps
