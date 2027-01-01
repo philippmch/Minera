@@ -76,6 +76,8 @@ export const shownStillOpen = (): StillOpen | null => aside ? shown : byMarks(sh
 export const onlyOpen = (): boolean => shownStillOpen()?.listed === true;
 /** What is so of the cases that are open: "have steps in the file that nobody has done yet", "are still open by their “STATUS_CURRENT”". */
 export const openWords = (one: boolean): string => shown?.stated === undefined ? `${one ? "has" : "have"} steps in the file that nobody has done yet` : `${one ? "is" : "are"} still open by ${one ? "its" : "their"} “${shown.stated}”`;
+/** Round LM-C361: whether this column is what says which cases are open ("InvoiceAmountDue": nothing is due of those paid): it comes of a case, and is no reason for anything. */
+export const saysWhatIsOpen = (label: string): boolean => shown?.stated !== undefined && shown.stated === label;
 /** Round LM-C310: whether none of the cases of the log on the screen is unfinished. */
 export const allComplete = (): boolean => shown?.complete === true;
 

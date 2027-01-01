@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { amountKind, amountText, type ChosenAmount } from "../case-amounts";
 import type { ComparisonText } from "../compare";
-import { AGE_PART, ageChoiceSlices, ageNames, ageSheet, ageTableSlices, ageWords, bandsFrom, begunBeforeText, BY_LAST, BY_STEP, daysPassed, FEWEST_OPEN, firstFrom, olderCases, olderKindSlices, olderText, openAgeSlices, outsideDue, pastDue, pastDueCases, pastDueText, type AgeFrom, type AgeRow } from "../open-ages";
+import { AGE_PART, ageChoiceSlices, ageNames, ageSheet, ageTableSlices, ageWords, bandsFrom, begunBeforeText, BY_LAST, BY_STEP, creditsText, daysPassed, dueSoonCases, dueSoonText, FEWEST_OPEN, firstFrom, olderCases, olderKindSlices, olderText, openAgeSlices, outsideDue, pastDue, pastDueCases, pastDueText, type AgeFrom, type AgeRow } from "../open-ages";
 import type { LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { known } from "../slices";
@@ -42,7 +42,7 @@ export function OpenAges({ open, cases, traces, clock, amount, begunBefore, smal
   const before = useMemo(() => { const ids = new Set(begunBefore); return ids.size ? open.filter((index) => ids.has(table.ids[index])).length : 0; }, [begunBefore, open, table]);
   if (!ages || !bands || !choices || !counted || !own || ages.cases.length < FEWEST_OPEN || !(["began", "touched"] as const).some((way) => bandsFrom(ages, way).length > 1) && !daysPassed(ages).length) return null;
   // A case of one step began with its last one.
-  const steps = ages.began.some((began, at) => began !== ages.touched[at]), past = pastDue(ages, from, counted, adds?.label ?? null), dues = daysPassed(ages), outside = past ? outsideDue(past.due) : "";
+  const steps = ages.began.some((began, at) => began !== ages.touched[at]), past = pastDue(ages, from, counted, adds?.label ?? null), dues = daysPassed(ages), outside = past ? [creditsText(past), outsideDue(past.due)].filter(Boolean).join(" ") : "";
   const { rows, all: every } = counted, shown = all || rows.length <= SHOWN + 2 ? rows : rows.slice(0, SHOWN), money = worth && adds ? adds : null, most = rows.reduce((top, row) => Math.max(top, ...(money ? row.worth! : row.bands.map((held) => held.length))), 0);
   const sum = (row: AgeRow) => money ? row.worth!.reduce((total, one) => total + one, 0) : row.cases, text = (value: number) => value ? money ? amountText(value) : count(value) : "–";
   const picked = cell && (cell[0] === null ? every : rows.find(({ name }) => name === cell[0])), which = picked && cell ? cell[1] < 0 ? picked.bands.flat() : picked.bands[cell[1]] ?? [] : [];
@@ -51,9 +51,12 @@ export function OpenAges({ open, cases, traces, clock, amount, begunBefore, smal
   const line = (row: AgeRow, name: string | null) => <tr key={name ?? "\u0000all"} className={name === null ? "compare-total" : undefined}><td className="compare-label">{row.name}</td>
     {row.bands.map((held, band) => { const value = money ? row.worth![band] : held.length; return <td key={band} className="num" style={name !== null && value > 0 && most > 0 ? { background: `color-mix(in srgb, var(--copper) ${Math.round(4 + value / most * 34)}%, transparent)` } : undefined}>{button(name, band, value, `${count(held.length)} case${held.length === 1 ? "" : "s"}`)}</td>; })}
     <td className="num cross-all">{button(name, -1, sum(row), `${count(row.cases)} case${row.cases === 1 ? "" : "s"}`)}</td></tr>;
+  const soon = past && dueSoonText(past);
+  const keep = (which: readonly number[], said: string) => onFilterCases && which.length < table.ids.length && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${said}, on every view`} onClick={() => onFilterCases(which.map((index) => table.ids[index]), true, said)}>Keep {which.length === 1 ? "it" : `these ${count(which.length)}`}</button></>;
   return <section className="open-ages" aria-label={AGE_PART}>
     <div className="timing-table-head"><h3>{AGE_PART}</h3>{fileBase !== undefined && <TableExport file={`${fileBase} - age of the open cases`} label="the open cases by how old they are" tables={() => [ageSheet(counted, own.head, from, adds?.label ?? null)]} />}</div>
-    {past && <p><Runs said={pastDueText(past)} />{onFilterCases && past.due.ahead > 0 && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${count(past.which.length)} cases past their “${past.due.label}”, on every view`} onClick={() => onFilterCases(past.which.map((index) => table.ids[index]), true, pastDueCases(past))}>Keep {past.which.length === 1 ? "it" : `these ${count(past.which.length)}`}</button></>}</p>}
+    {past && <p><Runs said={pastDueText(past)} />{past.due.over > 0 && past.due.ahead > 0 && keep(past.late.which, pastDueCases(past))}</p>}
+    {soon && <p><Runs said={soon} />{keep(past.soon!.which, dueSoonCases(past))}</p>}
     {older && older.length > 0 && <ul className="split-steps">{older.map((kind) => <li key={`${kind.column}\u0000${kind.value}`}><Runs said={olderText(kind)} />{onFilterCases && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Filter the log to these ${olderCases(kind)}, on every view`} onClick={() => onFilterCases(kind.which.map((index) => table.ids[index]), true, olderCases(kind))}>Keep {kind.which.length === 1 ? "it" : `these ${count(kind.which.length)}`}</button></>}</li>)}</ul>}
     <div className="open-ages-pick">
       <label>A row for each{" "}<select value={own.id} onChange={(event) => { setBy(event.target.value); setCell(null); setAll(false); }}>{choices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>

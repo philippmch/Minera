@@ -15,6 +15,8 @@ import { areDates, areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt, leanLog } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { leftToPay } from "./left-to-pay";
+import { onlyOpen } from "./still-open";
 import { LIFECYCLE_COMPLETE, LIFECYCLE_START, findStartSource, SEEN_UNTIL } from "./step-durations";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
@@ -125,6 +127,12 @@ const STANDING = /^(?:totals?|cumulative|cumulated|accumulated|balance|open|outs
 const TOTAL = /^(?:totals?|gesamt\p{L}*)$/u, RUNNING = /^(?:cumulative|cumulated|accumulated|balance|saldo|kumuliert)$/u;
 const CURRENCY_NAME = /^(?:currency|curr|waers|währung|waehrung|devise|moneda|valuta|divisa)$/u;
 
+/** Round LM-C361: "Amount in local currency", "Amount in doc. curr.": SAP's lists name their amounts so, and it was taken for the column that says which currency it is, its amounts for currencies. */
+const inCurrency = (label: string): boolean => { const words = wordsOf(label), at = words.findIndex((word) => word === "in" || word === "en"); return at > 0 && words.slice(0, at).some((word) => MONEY.test(word) || VALUE.test(word) || /^(?:balance|saldo|amnt)$/u.test(word)); };
+/** And one that is the same for all of a company's bookings, whatever the customers pay in. */
+const IN_ONE = /(?:local|company code|group|house|functional|reporting|base) (?:currency|curr|crcy)|(?:haus|konzern)wahrung/;
+const inOneCurrency = (label: string): boolean => IN_ONE.test(label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]+/g, " ")) && inCurrency(label);
+
 /** Round LM-C315: what a quantity is counted in: 5 pieces and 40 kg are not 45 of anything ("Qty in Un. of Entry: 46,230 in all"). */
 const UNIT_NAME = /^(?:eun|bun|oun|uom|um|me|meins|erfme|meinh|vrkme|bstme|gmein|units?|unit of (?:measure(?:ment)?|entry)|(?:base|order|sales|quantity|qty) unit(?: of measure)?|\p{L}*einheit|unité|unidad(?: de medida)?|unità di misura|eenheid)$/iu,
   UNIT = /^(?:st|stk|stück|pc|pcs|pce|pieces?|ea|each|un|szt|kg|kgs|g|gr|mg|t|to|tons?|lbs?|oz|l|ltr|lt|ml|hl|gal|m|cm|mm|km|m²|m³|m2|m3|qm|cbm|cdm|ft|pal|pallets?|car|kar|ktn|krt|ctn|cartons?|cs|cases?|box|bx|boxes|bag|bt|bottles?|rol|rolls?|set|sets|pak|pack|pa|h|hr|hrs|std|min|dz|doz|kwh)$/iu,
@@ -228,6 +236,8 @@ const PIECES = /^(?:quantity|quantities|qty|units|pieces|pcs|shares|menge|stück
 const priceAlone = (label: string): boolean => PRICE_ALONE.test(wordsOf(label.replace(/[([].*$/u, "")).join(" "));
 /** 2 for money, 1 for a quantity, 0 for another number; null for one that names something or cannot be added up. */
 export function amountKind(label: string): Kind | null {
+  // Round LM-C361: "Open balance", "Outstanding GBP".
+  if (leftToPay(label)) return 2;
   const words = wordsOf(label);
   // Round LM-C114: "is_customer_notified" is yes or no, whatever number says it.
   if (words.some((word) => NO_SUM.test(word) || SAP_KEY.test(word) || POSTAL.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0])) return null;
@@ -337,7 +347,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     if (skipped.has(id)) return;
     let column = seen.get(id);
     if (!column) {
-      if (wordsOf(key).some((word) => CURRENCY_NAME.test(word))) { money.set(id, { level, key }); skipped.add(id); return; }
+      if (wordsOf(key).some((word) => CURRENCY_NAME.test(word)) && !inCurrency(key)) { money.set(id, { level, key }); skipped.add(id); return; }
       const kind = amountKind(key);
       if (kind === null) {
         const own = otherNumbers(key);
@@ -633,8 +643,19 @@ export function chosenAmount(amounts: CaseAmounts | null | undefined, picked: re
     // A step or a side the log does not have: what was picked before, or what the name says.
     if (column && (step === undefined || column.steps?.names.includes(step)) && (how === "last" || how === "added" || column.sides)) return take(column, how, step);
   }
-  const likely = amounts.columns.find((column) => column.likely);
+  // Round LM-C361: of a list of open invoices what is left to pay, not what was billed.
+  const likely = onlyOpen() && amounts.columns.find((column) => column.likely && leftToPay(column.label)) || amounts.columns.find((column) => column.likely);
+  // Round LM-C361: invoices in dollars and in francs, and what each is in the company's own currency.
+  const own = amounts.currencies.length < 2 ? undefined : amounts.columns.find((column) => column.likely && inOneCurrency(column.label));
+  if (own) return take(own, own.likely!);
   return likely && amounts.currencies.length < 2 ? take(likely, likely.likely!) : null;
+}
+
+/** Round LM-C361: the amount to add up of open cases alone: what is left to pay of them, unless another one was picked. */
+export function openAmount(amounts: CaseAmounts | null | undefined, amount: ChosenAmount | null, picked: readonly AmountPick[] = amountPicks()): ChosenAmount | null {
+  const columns = amounts?.columns ?? [], own = picked.some(({ ids }) => columns.some((column) => ids.includes(column.id)));
+  const left = amount && !own && amounts!.currencies.length < 2 ? columns.find((column) => column.likely && leftToPay(column.label)) : undefined;
+  return left && left.id !== amount!.id ? take(left, left.likely!) : amount;
 }
 
 /** What tells one chosen amount from another: each view makes its own object of it (its values are kept). */

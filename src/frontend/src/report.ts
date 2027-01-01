@@ -100,7 +100,8 @@ import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
 import { sinceAges, sinceAgesAbout } from "./since-export";
-import { AGE_PART, ageAbout, begunBeforeText, olderCases, olderText, outsideDue, pastDueCases, pastDueText, type ReportAges } from "./open-ages";
+import { oldCells, oldChoices, oldHeads, oldRows, oldTitle } from "./since-old";
+import { AGE_PART, ageAbout, begunBeforeText, creditsText, dueSoonCases, dueSoonText, olderCases, olderText, outsideDue, pastDueCases, pastDueText, type ReportAges } from "./open-ages";
 import { ALL_STAND, aheadWords, standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { filtersAfterCount } from "./condition-names";
 import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, toldShares, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
@@ -300,6 +301,8 @@ export interface ReportFindings {
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
   standing?: readonly StepStanding[];
+  /** Round LM-C361: what is added up for the open cases, where it is not `amount` (what is left to pay). */
+  owed?: string;
   /** Round LM-C359: and how old they are. */
   openAges?: ReportAges | null;
   /** Round LM-C254: what usually comes next for them, and who does it. */
@@ -811,7 +814,11 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C359: and whose are older than the others'.
   // Round LM-C360: how much of a list of invoices is past its day, unless a target or what is overdue has said so.
   const past = stand ? f.openAges?.past : null;
-  if (past && past.due.ahead && !dues.some((due) => due?.label === past.due.label) && !f.overdue?.some(({ label }) => label === past.due.label)) { tell({ view: "timing", kind: "held", part: AGE_PART }, pastDueText(past)); of(casesAt(Int32Array.from(past.which), pastDueCases(past), total)); }
+  const pastTold = Boolean(past?.due.over && past.due.ahead && !dues.some((due) => due?.label === past.due.label) && !f.overdue?.some(({ label }) => label === past.due.label));
+  if (past && pastTold) { tell({ view: "timing", kind: "held", part: AGE_PART }, pastDueText(past)); of(casesAt(Int32Array.from(past.late.which), pastDueCases(past), total)); }
+  // Round LM-C361: and what is due next, which no target tells.
+  const soon = past && dueSoonText(past, !pastTold);
+  if (past && soon) { tell({ view: "timing", kind: "held", part: AGE_PART }, soon); of(casesAt(Int32Array.from(past.soon!.which), dueSoonCases(past), total)); }
   if (stand) for (const kind of f.openAges?.older ?? []) { tell({ view: "timing", kind: "wait", part: AGE_PART }, olderText(kind)); of(casesAt(kind.which, olderCases(kind), total)); }
   const top = stand ? undefined : data.variants[0];
   // Round LM-C218: calls that are one step each: "66% end with “Answered”" is all there is to say of their paths.
@@ -1732,6 +1739,18 @@ function systemBlocks(f: ReportFindings): ReportBlock[] {
   ];
 }
 
+/** Round LM-C361: whose open cases are past their day, or old, then and now. */
+function oldBlocks({ ages, table: joined, day, later, amount = null }: NonNullable<ReportFindings["since"]>): ReportBlock[] {
+  const old = ages?.old, table = joined as FlatCases, by = old && table.offsets && oldChoices(table, old)[0];
+  if (!old || !by) return [];
+  const { rows, all } = oldRows(table, old, by.id, amount);
+  return [
+    { kind: "subheading", text: oldTitle(old) },
+    { kind: "table", columns: oldHeads(by.label, day, later!, amount).map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: [...rows.slice(0, ROWS), ...(rows.length > 1 ? [all] : [])].map(oldCells) },
+    ...(rows.length > ROWS ? [{ kind: "text" as const, small: true, text: [`The ${ROWS} rows with the most of them, of ${count(rows.length)}.`] }] : []),
+  ];
+}
+
 /** Round LM-C152: what became of the cases of the earlier export, and what is new. */
 function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
   const aged = since ? sinceAges(since) : null;
@@ -1749,6 +1768,7 @@ function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
       { kind: "subheading" as const, text: AGE_PART },
       { kind: "text" as const, small: true, text: [sinceAgesAbout(since)] },
       { kind: "table" as const, columns: aged.heads.map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: aged.rows.map(({ name, cases, change }) => [upper(name), ...cases.map(count), change]) },
+      ...oldBlocks(since!),
     ] : []),
     { kind: "subheading", text: "The two side by side" },
   ] : [];
@@ -1926,7 +1946,9 @@ function standSentence(standing: readonly StepStanding[], cases: number, duratio
   const every = rows.length === 1 && rows[0].cases.length === cases, last = named.length - 1 + Number(others > 0);
   return ["They stand at ", ...named.flatMap(({ activity, cases: own, median }, at): ReportText[] => [at === 0 ? "" : at === last ? " and " : ", ", { b: `“${activity}”` }, ` (${every ? "all" : at ? count(own.length) : counted(own.length, "case")}, ${at ? "" : "typically "}${median < 1 ? "just arrived" : `for ${duration(median)}${at ? "" : " so far"}`})`]), ...(others ? [` and ${count(others)} at other steps`] : []), ".", ...(listed && long ? [" ", { b: count(long) }, ` of them ${long === 1 ? "has" : "have"} been there longer than nearly all others needed to go on.`] : [])];
 }
-function standingBlocks({ standing, amount, duration, data, comesNext, endings }: ReportFindings): ReportBlock[] {
+const openSum = ({ owed, amount }: Pick<ReportFindings, "owed" | "amount">): { label: string } | undefined => owed !== undefined ? { label: owed } : amount;
+function standingBlocks({ standing, owed, amount: whole, duration, data, comesNext, endings }: ReportFindings): ReportBlock[] {
+  const amount = openSum({ owed, amount: whole });
   if (!standing?.length) return [];
   const total = standingTotal(standing), rows = standing.slice(0, ROWS), one = total.cases === 1, turns = comesNext ? turnsOf(standing, comesNext, null) : [];
   // Round LM-C197: what is tied up in them is money; that the parcels on their way weigh 5,323 in all says nothing.
@@ -1948,7 +1970,8 @@ function standingBlocks({ standing, amount, duration, data, comesNext, endings }
 }
 
 /** Round LM-C359: how old the open cases are, a row a step they stand at and a column a range of days; what they are worth below. */
-function ageBlocks({ openAges, standing, amount }: ReportFindings): ReportBlock[] {
+function ageBlocks({ openAges, standing, owed, amount: whole }: ReportFindings): ReportBlock[] {
+  const amount = openSum({ owed, amount: whole });
   if (!openAges || !standing?.length) return [];
   // Round LM-C360: invoices that all stand at one step, by customer.
   const { from, past, steps, kind, older, before } = openAges, [head, { bands, rows, all }] = kind && steps.rows.length < 2 ? [kind.label, kind.table] : ["Step they are at", steps], shown = rows.length > ROWS ? rows.slice(0, ROWS) : rows, cells = (row: typeof all) => [...row.bands.map((cases) => cases.length ? count(cases.length) : "–"), count(row.cases)];
@@ -1956,7 +1979,7 @@ function ageBlocks({ openAges, standing, amount }: ReportFindings): ReportBlock[
   return [
     { kind: "subheading", text: AGE_PART },
     { kind: "text", small: true, text: [ageAbout(from)] },
-    ...(past ? [{ kind: "text" as const, text: [...pastDueText(past), ...(outsideDue(past.due) ? [` ${outsideDue(past.due)}`] : [])] }] : []),
+    ...(past ? [{ kind: "text" as const, text: [...pastDueText(past), ...[dueSoonText(past) ?? []].flatMap((said) => said.length ? [" ", ...said] : []), ...[creditsText(past), outsideDue(past.due)].flatMap((text) => text ? [` ${text}`] : [])] }] : []),
     ...(older.length ? [{ kind: "list" as const, items: older.map(olderText) }] : []),
     { kind: "table", columns: [{ header: head }, ...bands.map(({ label }) => ({ header: label, right: true })), { header: "All", right: true }],
       rows: [...shown.map((row) => [row.name, ...cells(row)]), ...(rows.length > 1 ? [["All", ...cells(all)]] : []), ...(worth ? [[amount!.label, ...worth.map((own) => own ? amountText(own) : "–"), amountText(worth.reduce((sum, own) => sum + own, 0))]] : [])] },

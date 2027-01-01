@@ -44,7 +44,7 @@ import { amongCases } from "./share-words";
 import { renamedMidwaySlices } from "./renamed-midway";
 import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
-import { onlyOpen } from "./still-open";
+import { onlyOpen, saysWhatIsOpen } from "./still-open";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
 import { ascending } from "./sorted";
@@ -160,7 +160,7 @@ function withoutStepsAgain(parts: readonly LogPart[], breakdowns: readonly Attri
 function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], { of, periods }: CasePeriods, amount: ChosenAmount | null) {
   const groupings = yield* partGroupingSlices(traces, table, breakdowns), parts = yield* withSameWorkSlices(withoutStepsAgain(yield* logPartSlices(groupings, traces.length), breakdowns, traces.length), table, of, periods.length, running);
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
-  const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
+  const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(table.amounts, amount)].filter(({ id }) => !saysWhatIsOpen(id.slice(id.indexOf(":") + 1))) : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.
   return { parts, columns: parts.filter((part) => part.column), amounts, ofAmount, groupings };
 }

@@ -10,6 +10,7 @@ import { machineNamed } from "./csv-column-guess";
 import { fileRewrittenInPieces, looksLikeDateOnly } from "./csv-date-time";
 import { mailColumns } from "./csv-mailings";
 import { otherHalfOfName } from "./csv-split-names";
+import { itemBeside, kindOfItem } from "./open-items";
 import { comesBack, pauseStarts, readComings, type VisitColumns } from "./csv-visits";
 
 /** Columns beside the first that can be read with it. */
@@ -100,7 +101,7 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
     // What became of one newsletter at one reader.
     const mails = mailColumns(names, rows);
     if (mails && mails.recipient === caseColumn) return mails.mailing;
-    const other = otherHalfOfName(names, rows, caseColumn!) ?? findingOn(names, rows, caseColumn!, [columns.time].flat()[0]);
+    const other = otherHalfOfName(names, rows, caseColumn!) ?? findingOn(names, rows, caseColumn!, [columns.time].flat()[0]) ?? (kindOfItem(activityColumn!) ? itemBeside(names, rows, caseColumn!) : null);
     if (other) return other;
   }
   const thing = machineNamed(caseColumn!) || comesBack(caseColumn!) || /(^|[^a-z])(charge ?point|charger|evse|station|line|linie|unit|terminal|pump|press|oven|tank)([^a-z]|$)/.test(plain(caseColumn!).replace(/[_-]/g, " "));

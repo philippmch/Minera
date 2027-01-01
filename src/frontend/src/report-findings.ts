@@ -11,7 +11,7 @@ import { shownStillOpen } from "./still-open";
 import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logDaySteps, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues } from "./attribute-breakdown";
 import { comesNextSlices, listedInWorkbook, nextInSheet, turnsOf, turnsTable, workListSlices } from "./work-list";
 import { casesInWholeSlices, keptStateSlices, standingKeptSlices, standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
-import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
+import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, openAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { phaseSheets, phaseStaySlices, type Phase } from "./phases";
@@ -390,9 +390,10 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);
-  const standing = yield* request.whole ? standingKeptSlices(request.whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount);
+  const owed = openAmount(cases.table.amounts, amount);
+  const standing = yield* request.whole ? standingKeptSlices(request.whole, cases, measure, owed) : standingSlices(cases.table, cases.running, cases.end, measure, owed);
   const comesNext = standing.length ? yield* comesNextSlices(standing, cases.table, request.whole ?? null) : null;
-  const openAges = yield* reportAgeSlices(cases, traces, standing.flatMap((row) => row.cases).sort((a, b) => a - b), amount && !amount.difference ? amount : null, endings.open?.start?.ids, clock);
+  const openAges = yield* reportAgeSlices(cases, traces, standing.flatMap((row) => row.cases).sort((a, b) => a - b), owed && !owed.difference ? owed : null, endings.open?.start?.ids, clock);
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -420,7 +421,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const { readings, waits: readingWaits, also } = yield* readNumberSlices({ traces, breakdowns, activities: cases.table.names, logSpan: request.logSpan, measure });
   const found = {
     rules, ownApprovals, ownChecks, early, longTails, readings, readingWaits, also, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext, openAges,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, ...(owed !== amount ? { owed: owed!.label } : {}), comesNext, openAges,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
 }
@@ -465,9 +466,9 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     const durations = (by: Measure) => column ? caseDurationWithStartSlices(traces, column, by) : caseDurationSlices(traces, by);
     tables.push(yield* withCaseColumnSlices(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings, states && { ids: cases!.table.ids, states }), source, findings.targetColumns), traces, { activities, clock: findings.clock, startSource: source }));
     if (findings.standing?.length) {
-      const own = cases ?? (yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null)), amount = findings.amount ? chosenAmount(own.table.amounts) : null;
+      const own = cases ?? (yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null)), amount = findings.amount ? openAmount(own.table.amounts, chosenAmount(own.table.amounts)) : null, label = amount?.label ?? null;
       const next = findings.comesNext ?? (yield* comesNextSlices(findings.standing, own.table, request.whole ?? null)), turns = turnsOf(findings.standing, next, amount);
-      tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, findings.amount?.label ?? null, working)] : []));
+      tables.push(standingTable(findings.standing, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : []));
       if (findings.openAges) tables.push(...ageSheets(findings.openAges, amount && !amount.difference ? amount.label : null));
       if (listedInWorkbook(findings.standing)) {
         tables.push(yield* workListSlices(findings.standing, traces, own.table, request.whole ?? null, { activities, clock: findings.clock, startSource: source, working, amount }));

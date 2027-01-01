@@ -1051,7 +1051,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
     if (over) return { caseColumn: over.caseColumn, dates: dates.map((date) => date.name === over.last ? { name: date.name, filled: date.filled, step: true, ...(date.days ? { days: true } : {}) } : date), dayFirst, ...filler };
     // Round LM-C360: a ledger's open items have the day they were written on and the day they are due, and no status.
     const item = notes.length || common < 1 || suggestCsvColumns(names).activityColumn || names.some((name, at) => STATUS_COLUMN.test(plain(name.trim())) && rows.some((row) => /\p{L}/u.test(row[at] ?? ""))) ? null : openItemColumn(names, rows, dates, ids, dayFirst);
-    if (item) return { caseColumn: item, dates, dayFirst, ...filler };
+    if (item) return { ...item, dates, dayFirst, ...filler };
     // Round LM-C120: a history written into a cell by hand, a line a day, is all of the case.
     if (!notes.length || common < 1 && !notes.some((date) => date.said)) return null;
     for (const date of notes) { date.step = true; delete date.why; }

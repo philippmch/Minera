@@ -52,24 +52,24 @@ describe("round LM-C360: how far the open cases are past the day they are due", 
   it("names the ranges as a ledger does, and puts each case in one", () => {
     const list = invoices(400, 2), ages = agesOf(list), bands = bandsFrom(ages, FROM);
     expect(firstFrom(ages)).toBe(FROM);
-    expect(bands.map(({ label }) => label)).toEqual(["not due yet", "1 to 30 days over", "31 to 60 days over", "61 to 90 days over", "more than 90 days over"]);
+    expect(bands.map(({ label }) => label)).toEqual(["due in over 7 days", "due within 7 days", "1 to 30 days over", "31 to 60 days over", "61 to 90 days over", "more than 90 days over"]);
     const counted = wholly(ageTableSlices(ages, FROM, bands, ageNames("case:Customer", tableOf(list), [], ages), list.map(({ worth }) => worth))), within = (from: number, to: number) => list.filter(({ due }) => due! >= from && due! <= to);
-    expect(counted.all.bands.map((own) => own.length)).toEqual([within(-99, 0), within(1, 30), within(31, 60), within(61, 90), within(91, 999)].map((own) => own.length));
-    expect(counted.all.worth![1]).toBe(within(1, 30).reduce((sum, { worth }) => sum + worth, 0));
+    expect(counted.all.bands.map((own) => own.length)).toEqual([within(-99, -8), within(-7, 0), within(1, 30), within(31, 60), within(61, 90), within(91, 999)].map((own) => own.length));
+    expect(counted.all.worth![2]).toBe(within(1, 30).reduce((sum, { worth }) => sum + worth, 0));
     expect(counted.all.cases).toBe(400);
     // Where none is that late, or most are years late, by what tells them apart.
-    expect(bandsFrom(agesOf(some(1, 2, 3, 9, 12, 25, -3)), FROM).map(({ label }) => label)).toEqual(["not due yet", "1 day over", "2 to 3 days over", "4 to 7 days over", "8 to 14 days over", "more than 14 days over"]);
+    expect(bandsFrom(agesOf(some(1, 2, 3, 9, 12, 25, -3)), FROM).map(({ label }) => label)).toEqual(["due within 7 days", "1 day over", "2 to 3 days over", "4 to 7 days over", "8 to 14 days over", "more than 14 days over"]);
     expect(bandsFrom(agesOf(some(200, 500, 800, 20, -3)), FROM).map(({ label }) => label)).toContain("more than 2 years over");
     // Of a deadline to the minute what is an hour over is over.
     const hours = some(0, 0, 0), timed = dateOf(hours, { days: false, at: Float64Array.from([1, 30, -4], (own) => END - own * 3_600_000) });
     expect(agesOf(hours, tableOf(hours, timed)).due![0]).toMatchObject({ over: 2, ahead: 1 });
-    expect(dueBands({ past: Float64Array.from([3600, 108_000, -14_400]), days: false }).map(({ label }) => label)).toEqual(expect.arrayContaining(["not due yet"]));
+    expect(dueBands({ past: Float64Array.from([3600, 108_000, -14_400]), days: false }).map(({ label }) => label)).toEqual(expect.arrayContaining(["due within 4 hours"]));
   });
   it("says how many are past it, by how far and what they are worth", () => {
     const list = invoices(400, 2), table = tableOf(list), ages = agesOf(list), counted = wholly(ageTableSlices(ages, FROM, bandsFrom(ages, FROM), ageNames(BY_STEP, table, [], ages), list.map(({ worth }) => worth))), past = pastDue(ages, FROM, counted, "Amount (EUR)")!;
     const over = list.filter(({ due }) => due! > 0), far = list.filter(({ due }) => due! > 30), sum = (own: readonly Invoice[]) => own.reduce((all, { worth }) => all + worth, 0).toLocaleString("en-US");
     expect(textOf(pastDueText(past))).toBe(`${over.length} of the 400 open cases are past their “Due date”, ${far.length} of them by over 30 days: ${sum(over)} of the ${sum(list)} in “Amount (EUR)”.`);
-    expect(past.which.map((index) => list[index].id)).toEqual(over.map(({ id }) => id));
+    expect(past.late.which.map((index) => list[index].id)).toEqual(over.map(({ id }) => id));
     expect(pastDueCases(past)).toBe("open cases past their “Due date”");
     const few = (...dues: (number | null)[]) => { const own = some(...dues), all = agesOf(own); return textOf(pastDueText(pastDue(all, FROM, wholly(ageTableSlices(all, FROM, bandsFrom(all, FROM), () => "x")), null)!)); };
     expect(few(40)).toBe("The one open case is past its “Due date”.");
@@ -113,7 +113,7 @@ describe("round LM-C360: how far the open cases are past the day they are due", 
   });
   it("shows the table by that day first, and lets one count from the first step", () => {
     const list = invoices(200, 2), table = tableOf(list), html = renderToStaticMarkup(createElement(OpenAges, { open: everyOne(list), cases: { table, running: new Uint8Array(200).fill(1), end: END }, traces: tracesOf(list), clock: UTC_CLOCK, amount: null, small: true, onFilterCases: () => {} }));
-    expect(html).toContain("not due yet");
+    expect(html).toContain("due within 7 days");
     expect(html).toMatch(/<option value="due:case:Due date" selected="">their “Due date”<\/option>/);
     expect(html).toContain(">their first step</option>");
     expect(html).toContain(`Keep these ${list.filter(({ due }) => due! > 0).length}`);
@@ -123,7 +123,7 @@ describe("round LM-C360: how far the open cases are past the day they are due", 
     const dimensions = wholly(tableDimensionSlices([], spans, running, UTC_CLOCK, { table, end: END })), own = dimensions.find(({ id }) => id === `age:${FROM}`)!;
     expect(own.label).toBe("Days past their “Due date”");
     expect(own.groups.reduce((sum, { cases }) => sum + cases!, 0)).toBe(200);
-    expect(own.groups[0].cases).toBe(list.filter(({ due }) => due! <= 0).length);
+    expect(own.groups.slice(0, 2).map(({ cases }) => cases)).toEqual([list.filter(({ due }) => due! < -7).length, list.filter(({ due }) => due! <= 0 && due! >= -7).length]);
     expect(dimensionName(own.id, [])).toBe("how far they are past their “Due date”");
     expect(startTables(dimensions, { people: false, steps: 2 }).map(({ label }) => label)).toContain("The open cases by how far they are past their “Due date”");
   });
@@ -139,7 +139,7 @@ describe("round LM-C360: how far the open cases are past the day they are due", 
     expect(found.ages!.passed).toEqual({ label: "Due date", then: overThen.length, closed: overThen.filter(({ id }) => !nowIds.has(id)).length, came: overNow.filter(({ id }) => !thenIds.has(id)).length });
     const standing = { ...sinceStanding(found, both.table.names, "13 Jul 2026"), day: "6 Jul 2026" }, told = sinceAges(standing)!;
     expect(told.heads).toEqual(["Past their “Due date”", "6 Jul 2026", "13 Jul 2026", "Change"]);
-    expect(told.rows[0].cases).toEqual([was.length - overThen.length, now.length - overNow.length]);
+    expect([0, 1].map((of) => told.rows[0].cases[of] + told.rows[1].cases[of])).toEqual([was.length - overThen.length, now.length - overNow.length]);
     expect(told.rows.reduce((sum, { cases }) => sum + cases[1], 0)).toBe(now.length);
     expect(sinceAgesAbout(standing)).toMatch(/^By the days from their “Due date” to the end of each export\. Of the \d+ past their “Due date” on 6 Jul 2026, \d+ are open no more; \d+ others have passed it since\.$/);
     expect(sinceTables([{ what: "x", cases: [0], of: null, more: "", keep: null }], both.table, standing).find(({ name }) => name === "Ages of the open cases then")?.about).toContain("have passed it since");

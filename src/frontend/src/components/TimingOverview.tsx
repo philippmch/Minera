@@ -68,7 +68,7 @@ const WHY_LARGE_LOG = 300_000;
 import { withCaseColumnSlices } from "../case-table";
 import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-tables";
 import { stepStaySlices, stepStayTable } from "../step-stays";
-import { amountText } from "../case-amounts";
+import { amountText, openAmount } from "../case-amounts";
 import { roughly } from "../amount-text";
 import { ageSheets, reportAgeSlices } from "../open-ages";
 import { ALL_STAND, casesInWholeSlices, keptStateSlices, standingKeptSlices, standingSlices, standingTable, standingTotal, tiedUpSlices, type StepStanding } from "../case-worth";
@@ -169,7 +169,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   }, [cases, results, measure], small);
   // Round LM-C95: where the unfinished cases are and what they are worth, and how much waits where on an average day.
   const amount = useChosenAmount(cases?.table.amounts);
-  const standing = useSliced(() => !cases ? known(null) : whole ? standingKeptSlices(whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount), [cases, whole, measure, amount?.values], small && smallBeside(whole));
+  // Round LM-C361: what is left to pay of the open invoices, where the list says it beside the whole sum.
+  const owed = useMemo(() => openAmount(cases?.table.amounts, amount), [cases, amount]);
+  const standing = useSliced(() => !cases ? known(null) : whole ? standingKeptSlices(whole, cases, measure, owed) : standingSlices(cases.table, cases.running, cases.end, measure, owed), [cases, whole, measure, owed?.values], small && smallBeside(whole));
   const open = useMemo(() => standing?.length ? standing.flatMap((row) => row.cases).sort((a, b) => a - b) : null, [standing]);
   // Round LM-C254: what comes next for them, and whose turn it is.
   const comesNext = useSliced<ComesNext | null>(() => cases && standing?.length ? comesNextSlices(standing, cases.table, whole) : known(null), [standing, cases, whole], small && smallBeside(whole));
@@ -305,14 +307,14 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       ...(changed.changes ? changeTables(changed.periods, changed.changes, activityNames, shown, Boolean(schedule)) : []),
     ];
   };
-  const standingSheets = (rows: readonly StepStanding[], next: ComesNext): SheetTable[] => { const turns = turnsOf(rows, next, amount), label = amount?.label ?? null, working = Boolean(schedule); return [standingTable(rows, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : [])]; };
+  const standingSheets = (rows: readonly StepStanding[], next: ComesNext): SheetTable[] => { const turns = turnsOf(rows, next, owed), label = owed?.label ?? null, working = Boolean(schedule); return [standingTable(rows, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : [])]; };
   const agesSheets = function* (): Slices<SheetTable[]> {
-    const adds = amount && !amount.difference ? amount : null, ages = cases && open ? yield* reportAgeSlices(cases, traces, open, adds, undefined, clock) : null;
+    const adds = owed && !owed.difference ? owed : null, ages = cases && open ? yield* reportAgeSlices(cases, traces, open, adds, undefined, clock) : null;
     return ages ? ageSheets(ages, adds?.label ?? null) : [];
   };
   // Round LM-C253: unfinished cases, a row each, for whoever sees to them.
   const workList = function* (rows: readonly StepStanding[]): Slices<SheetTable[]> {
-    return cases ? [yield* workListSlices(rows, traces, cases.table, whole, { activities: activityNames, clock, startSource, working: Boolean(schedule), amount })] : [];
+    return cases ? [yield* workListSlices(rows, traces, cases.table, whole, { activities: activityNames, clock, startSource, working: Boolean(schedule), amount: owed })] : [];
   };
   const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;
   if (data.performance && data.performance.timed_traces === 0)
@@ -368,9 +370,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       <CardRows><table className="activity-table timing-lying"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Nine in ten within</th><th>Share of all time lain</th></tr></thead>
         <tbody>{lying.steps.slice(0, 8).map((step) => <tr key={step.step}><td>{activityNames[step.step]}</td><td>{count(step.times)}</td><td title={`${Math.round(step.median)} s`}>{shown(step.median)}</td><td title={`${Math.round(step.mean)} s`}>{shown(step.mean)}</td><td title={`${Math.round(step.p90)} s`}>{shown(step.p90)}</td><td>{Math.round(step.share * 100)}%</td></tr>)}</tbody></table></CardRows>
     </>}
-    {standing && cases && <StandingCases last={last} rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
+    {standing && cases && <StandingCases last={last} rows={standing} cases={cases} amounts={cases.table.amounts} amount={owed} inProgress={owed === amount ? tied?.all ?? null : null} duration={shown} working={Boolean(schedule)}
       endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} next={comesNext} />}
-    {open && cases && <OpenAges open={open} cases={cases} traces={traces} clock={clock} amount={amount} begunBefore={endings?.open?.start?.ids} small={small} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onTable={onAgeTable} />}
+    {open && cases && <OpenAges open={open} cases={cases} traces={traces} clock={clock} amount={owed} begunBefore={endings?.open?.start?.ids} small={small} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onTable={onAgeTable} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

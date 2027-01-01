@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { alikeSidesSlices, stillThere } from "../as-many-steps";
-import { amountKey, chosenAmount } from "../case-amounts";
+import { amountKey, chosenAmount, openAmount } from "../case-amounts";
 import { tellingColumns } from "../attribute-breakdown";
 import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { ruleResultSlices, inTables, type RuleResult } from "../case-rules";
@@ -179,8 +179,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
       older.push({ ...(ages ? { ages } : {}), day: dayWords(clockDay(log.clock, lastTime(group))), at: found.standing.map(({ step }) => { const name = both.table.names[step]; return [name, ...sameSteps(name, choice.same ?? [])].reduce((sum, own) => sum + (counts.get(own) ?? 0), 0); }) });
     }
     const inOrder = found.earlier === 0 ? [a, b] : [b, a], day = dayWords(clockDay(logOf(a).clock, found.at)), partOf = (group: CaseGroup) => group.id === "this" ? filtered : others[Number(group.id.slice(6))].filtered;
-    return { value: { ...sinceStanding(found, both.table.names, dayWords(clockDay(logOf(a).clock, Math.max(lastTime(a), lastTime(b))))), listed: found.bothListed ? "both" : found.listed ? "later" : null, wall: (time) => clockWall(logOf(a).clock, time).getTime(), ...(older.length ? { older } : {}), rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
-  }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered], soon);
+    return { value: { ...sinceStanding(found, both.table.names, dayWords(clockDay(logOf(a).clock, Math.max(lastTime(a), lastTime(b))))), amount: openAmount(both.table.amounts, chosenAmount(both.table.amounts, amountPicks), amountPicks), listed: found.bothListed ? "both" : found.listed ? "later" : null, wall: (time) => clockWall(logOf(a).clock, time).getTime(), ...(older.length ? { older } : {}), rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
+  }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered, amountPicks], soon);
   const renamedBetween = useSliced(() => joined ? renamedIn(joined.table) : known(null), [joined], soon);
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
   const grouped = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);

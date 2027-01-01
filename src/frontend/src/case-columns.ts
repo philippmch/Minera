@@ -15,6 +15,7 @@ import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } fro
 import { codedColumn } from "./event-codes";
 import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
+import { saysWhatIsOpen } from "./still-open";
 import { IS_NOT_SO, IS_SO, repeatsStepsSlices } from "./done-flags";
 import { namesKinds } from "./kind-names";
 import { DONE_WITH, isGivenUp, NOT_DONE, STILL_OPEN, VERDICT, WENT_RIGHT, WENT_WRONG } from "./verdict-words";
@@ -129,7 +130,7 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
 const WHERE_OR_WHO = /^(?:final|decision|decid(?:ing|ed)) (?:destination|customer|consignee|recipient|receiver|user|country|city|port|airport|station|hub|warehouse|assembly(?: .*)?|line|product|market|body|board|committee|panel|maker|level|unit|authority)$/i;
 /** Round LM-C305: by its name alone, whatever its values say (kind-names.ts). */
 export const namedOutcome = (label: string): boolean => !WHERE_OR_WHO.test(spaced(label)) && namesOutcome(label);
-const namesOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || DECIDED_ABROAD.test(unaccented(spaced(label))) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
+const namesOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || DECIDED_ABROAD.test(unaccented(spaced(label))) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label) || saysWhatIsOpen(label);
 export const saysOutcome = (label: string): boolean => !namesKinds(label) && namedOutcome(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values) || saysWhether(key, values);

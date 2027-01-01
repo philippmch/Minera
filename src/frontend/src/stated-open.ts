@@ -9,7 +9,8 @@
 import { csvHeaderNames, csvRecords, type CsvRoleColumns } from "./app-logic";
 import { CellRows } from "./csv-cells";
 import { forEachPieceOf } from "./csv-date-time";
-import { holdsOpenItems } from "./open-items";
+import { leftToPay } from "./left-to-pay";
+import { holdsOpenItems, kindOfItem } from "./open-items";
 import type { StillOpen } from "./still-open";
 import { tableJob } from "./table-jobs";
 import { isBeing, saysItIsOpen, saysItIsOver } from "./verdict-words";
@@ -25,6 +26,8 @@ export const namesHowItStands = (name: string) => HOW_IT_STANDS.test(plain(name.
 const MOST = 30, FEWEST = 3, STEADY = 0.98;
 /** Round LM-C360: steps a list of open items has at most. */
 const FEW_STEPS = 4;
+/** And kinds of bookings. */
+const FEW_KINDS = 20;
 /** The part of the open ones that may stand where most of the others are over: a status nobody keeps up says nothing. */
 const AT_THE_END = 0.1;
 const MOST_BYTES = 64 << 20;
@@ -43,7 +46,10 @@ export async function statedOpenIn(file: File, delimiter: string, { caseColumn, 
     if (found) return { ...found, stated: names[step] };
   }
   // Round LM-C360: nor has a ledger's list of open items anything that is paid.
-  if (holdsOpenItems(names, file.name)) { const items = await allAlike(file, delimiter, [id, step], end); if (items) return items; }
+  // Round LM-C361: unless a column says of some that nothing is left to pay.
+  const left = names.findIndex((name) => leftToPay(name)), paid = left < 0 ? null : await leftOpen(file, delimiter, [id, left], end);
+  if (paid) return { ...paid, stated: names[left] };
+  if (holdsOpenItems(names, file.name)) { const items = await allAlike(file, delimiter, [id, step], end, kindOfItem(names[step])); if (items) return items; }
   for (const [at, name] of names.entries()) {
     if ([caseColumn, activityColumn, timestampColumn, resourceColumn].includes(name) || !namesHowItStands(name) || !steadyIn(sample, id, at)) continue;
     const found = await openBy(file, delimiter, [id, step, at], end);
@@ -60,8 +66,31 @@ function steadyIn(rows: readonly (readonly string[])[], id: number, at: number):
   return same > 0 && other <= (1 - STEADY) * (same + other);
 }
 
-/** The cases of a table, all of them open, where each has the same steps (written, posted) and none of them ends a case; null else. */
-async function allAlike(file: File, delimiter: string, places: readonly [id: number, step: number], end: number): Promise<StillOpen | null> {
+/** An amount that is nothing ("0,00", "€ 0.00"), and one that is something. */
+const IS_NOTHING = /^[^1-9]*0[^1-9]*$/, IS_SOMETHING = /[1-9]/;
+/** Round LM-C361: the cases of which something is left to pay, where that is so of some and not of others (Xero's list of all invoices has 0.00 as "Amount Due" of those paid). */
+async function leftOpen(file: File, delimiter: string, places: readonly [id: number, left: number], end: number): Promise<StillOpen | null> {
+  const asked = [...new Set(places)].sort((a, b) => a - b), cells = places.map((place) => asked.indexOf(place)), cases = new Map<string, boolean>();
+  let rows = 0, told = 0;
+  await forEachPieceOf(file, (text) => {
+    const piece = new CellRows(text, delimiter, asked);
+    piece.next();
+    while (piece.next()) {
+      const own = (piece.cell(cells[0]) ?? "").trim(), left = (piece.cell(cells[1]) ?? "").trim();
+      if (!own) continue;
+      rows++;
+      if (IS_SOMETHING.test(left) || IS_NOTHING.test(left)) told++;
+      // Of several rows the last one says what is left now.
+      cases.set(own, IS_SOMETHING.test(left));
+    }
+    return true;
+  });
+  const open = [...cases].filter(([, left]) => left).map(([own]) => own);
+  return told >= STEADY * rows && open.length >= FEWEST && cases.size - open.length >= FEWEST ? { ids: open, until: open.map(() => null), end } : null;
+}
+
+/** The cases of a table, all of them open, where each has the same steps (written, posted) and none of them ends a case; null else. `kinds`: the step is what kind of booking a row is, and an invoice has parts paid and credits beside it, or is a credit itself. */
+async function allAlike(file: File, delimiter: string, places: readonly [id: number, step: number], end: number, kinds = false): Promise<StillOpen | null> {
   const asked = [...new Set(places)].sort((a, b) => a - b), cells = places.map((place) => asked.indexOf(place)), cases = new Map<string, number>(), steps = new Map<string, number>();
   let over = false;
   await forEachPieceOf(file, (text) => {
@@ -71,13 +100,13 @@ async function allAlike(file: File, delimiter: string, places: readonly [id: num
       const own = (rows.cell(cells[0]) ?? "").trim(), name = (rows.cell(cells[1]) ?? "").trim();
       if (!own || !name) continue;
       let step = steps.get(name);
-      if (step === undefined) { steps.set(name, step = steps.size); if (step >= FEW_STEPS || saysItIsOver(name)) { over = true; return false; } }
+      if (step === undefined) { steps.set(name, step = steps.size); if (step >= (kinds ? FEW_KINDS : FEW_STEPS) || saysItIsOver(name)) { over = true; return false; } }
       cases.set(own, (cases.get(own) ?? 0) | 1 << step);
     }
     return true;
   });
   const every = (1 << steps.size) - 1;
-  return over || cases.size < FEWEST_LISTED || [...cases.values()].some((own) => own !== every) ? null : { ids: [...cases.keys()], until: Array.from(cases, () => null), end, listed: true };
+  return over || cases.size < FEWEST_LISTED || !kinds && [...cases.values()].some((own) => own !== every) ? null : { ids: [...cases.keys()], until: Array.from(cases, () => null), end, listed: true };
 }
 
 interface Standing { status: string; steps: Set<string> }

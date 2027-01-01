@@ -544,6 +544,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       setStatusColumns(initialStatuses ? [...initialStatuses] : inStatus ? inStatus.columns.filter(column => column.step).map(column => column.name) : []);
       if (inStatus && !initial && byFile === undefined) {roles.caseColumn = inStatus.caseColumn; roles.activityColumn = STATUS_ACTIVITY; roles.timestampColumn = inStatus.dateColumn ?? undefined; roles.resourceColumn = peopleColumn(result!.names, rows, [inStatus.caseColumn]);}
       else if (table?.caseColumn && !initial && byFile === undefined) {roles.caseColumn = table.caseColumn; roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME;
+        // Round LM-C361: bill 1042 of one supplier and bill 1042 of another.
+        if (table.beside !== undefined) {setCaseBeside([table.beside]); setBesideFound(table.beside);}
         // Round LM-C87: "Employee ID" names people and is the case (a joiners' list): both at once kept the log from opening.
         if (!table.caseDay && roles.resourceColumn === table.caseColumn) delete roles.resourceColumn;
         if (ofOneStep(roles.resourceColumn, table.caseColumn)) delete roles.resourceColumn;

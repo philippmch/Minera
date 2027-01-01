@@ -9,6 +9,8 @@ import { ageAbout, ageBands, agesFrom, bandOf, dueBands, firstFrom, openAgeSlice
 import type { LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
 import { changeText, leftBehindSlices, STANDING_PART, standingLines, type LeftBehind, type OpenThen, type StandingAt } from "./since-standing";
+import { oldChoices, oldSheet, oldSince, type OldSince } from "./since-old";
+import type { ChosenAmount } from "./case-amounts";
 import { ascending } from "./sorted";
 import { onlyOpen, openOfKept } from "./still-open";
 import type { Measure } from "./timing-overview";
@@ -63,7 +65,7 @@ export interface SinceExport {
 }
 
 /** The open cases of both by their age, in the same ranges. */
-export interface SinceAges { /** Round LM-C360: from where: the day they are due by, where the open cases have one. */ from: AgeFrom; /** Those past that day when the earlier export ends, how many of them are open no more, and how many have passed it since. */ passed: { label: string; then: number; closed: number; came: number } | null; bands: readonly AgeBand[]; then: readonly number[]; now: readonly number[]; }
+export interface SinceAges { /** Round LM-C360: from where: the day they are due by, where the open cases have one. */ from: AgeFrom; /** Those past that day when the earlier export ends, how many of them are open no more, and how many have passed it since. */ passed: { label: string; then: number; closed: number; came: number } | null; bands: readonly AgeBand[]; then: readonly number[]; now: readonly number[]; /** Round LM-C361: and which cases are past that day, or old. */ old: OldSince | null; }
 /** Open cases in both together for their ages to be told. */
 const FEWEST_AGED = 10;
 
@@ -152,9 +154,10 @@ export function* sinceExportSlices({ table, sides }: Pick<JoinedLogs, "table" | 
   function* agesSince(): Slices<SinceAges | null> {
     const then = yield* openAgeSlices(table, aged[0].sort((a, b) => a - b), at, clock), now = yield* openAgeSlices(table, aged[1], end[1 - earlier], clock), from = firstFrom(now);
     const due = now.due?.find((own) => own.from === from), before = then.due?.find((own) => own.from === from), own = (ages: typeof then) => agesFrom(ages, from);
-    const useDue = due !== undefined && before !== undefined, both = useDue ? [...own(then), ...own(now)] : [...then.began, ...now.began], bands = useDue ? dueBands({ past: Float64Array.from(both), days: due.days }) : ageBands(both);
+    const useDue = due !== undefined && before !== undefined, both = useDue ? [...own(then), ...own(now)] : [...then.began, ...now.began], bands = useDue ? dueBands({ past: Float64Array.from(both), days: due.days }, true) : ageBands(both);
     if (bands.length < 2) return null;
-    return { from: useDue ? from : "began", passed: useDue ? passedSince(then.cases, before, now.cases, due) : null, bands, then: inBands(useDue ? before.past : then.began, bands), now: inBands(useDue ? due.past : now.began, bands) };
+    return { from: useDue ? from : "began", passed: useDue ? passedSince(then.cases, before, now.cases, due) : null, bands, then: inBands(useDue ? before.past : then.began, bands), now: inBands(useDue ? due.past : now.began, bands),
+      old: oldSince(useDue ? due.label : null, bands, { cases: then.cases, ages: useDue ? before.past : then.began }, { cases: now.cases, ages: useDue ? due.past : now.began }) };
   }
   function passedSince(casesThen: readonly number[], then: DueAges, casesNow: readonly number[], now: DueAges): SinceAges["passed"] {
     const over = (cases: readonly number[], { past }: DueAges) => new Set(cases.filter((_, place) => past[place] > 0).map((index) => ids[index])), was = over(casesThen, then), is = over(casesNow, now), open = new Set(casesNow.map((index) => ids[index]));
@@ -232,7 +235,7 @@ export const sinceHead = ({ cases, wereOpen, listed }: SinceExport): string => {
 };
 
 /** Round LM-C358: where the open cases stand, and what is to be said of it. */
-export interface SinceStanding { at: readonly (StandingAt & { name: string })[]; lines: ReturnType<typeof standingLines>; /** The day the later export ends. */ later: string; /** Of the exports before these two, the earliest first: the day each ends, and how many of its open cases stand at each of `at`. */ older?: readonly { day: string; at: readonly number[]; /** And by age. */ ages?: readonly number[] }[]; /** Round LM-C359 */ ages?: SinceAges | null; /** A time as the clock of the log shows it, for the workbook. */ wall?: (time: number) => number; }
+export interface SinceStanding { at: readonly (StandingAt & { name: string })[]; lines: ReturnType<typeof standingLines>; /** The day the later export ends. */ later: string; /** Of the exports before these two, the earliest first: the day each ends, and how many of its open cases stand at each of `at`. */ older?: readonly { day: string; at: readonly number[]; /** And by age. */ ages?: readonly number[] }[]; /** Round LM-C359 */ ages?: SinceAges | null; /** Round LM-C361: what the cases of both are worth. */ amount?: ChosenAmount | null; /** A time as the clock of the log shows it, for the workbook. */ wall?: (time: number) => number; }
 export const sinceStanding = ({ standing, behind, ages }: SinceExport, names: readonly string[], later: string): SinceStanding => ({ ages, at: standing.map((at) => ({ ...at, name: names[at.step] })), lines: standingLines(standing, behind, names), later });
 
 /** Round LM-C359: the open cases of each export by their age, a row a range; null where there is nothing to tell. */
@@ -267,6 +270,12 @@ export function* standingInSlices(table: FlatCases, running: Uint8Array): Slices
   return new Map(table.names.map((name, step) => [name, counts[step]]));
 }
 
+/** Round LM-C361: whose are late or old then and now, by what is read first. */
+function oldSheets(table: Partial<FlatCases>, standing: (Partial<SinceStanding> & { day: string }) | undefined): SheetTable[] {
+  const old = standing?.ages?.old, by = old && table.names && table.offsets ? oldChoices(table as FlatCases, old)[0] : undefined;
+  return old && by ? [oldSheet(table as FlatCases, old, by, standing!.day, standing!.later!, standing!.amount ?? null)] : [];
+}
+
 /** For the workbook: the lines, where the open cases stand, and each case with what it did since. */
 export function sinceTables(rows: readonly SinceRow[], table: Pick<FlatCases, "ids"> & Partial<FlatCases>, standing?: Partial<SinceStanding> & { day: string }): SheetTable[] {
   const wall = standing?.wall, aged = standing ? sinceAges(standing) : null;
@@ -274,6 +283,7 @@ export function sinceTables(rows: readonly SinceRow[], table: Pick<FlatCases, "i
     { name: "Since the earlier export", columns: [{ header: "" }, { header: "Cases", kind: "count" }, { header: "Share", kind: "percent" }, { header: "" }], rows: rows.map(({ what, cases, of, more }) => [what, cases.length, of ? cases.length / of : null, more]) },
     ...(standing?.at?.length ? [{ name: STANDING_PART, columns: [{ header: "Step" }, ...(standing.older ?? []).map(({ day }) => ({ header: day, kind: "count" as const })), { header: standing.day, kind: "count" as const }, { header: standing.later!, kind: "count" as const }, { header: "Came since", kind: "count" as const }, { header: "Went on since", kind: "count" as const }], rows: standing.at.map(({ name, then, now, came, left }, row) => [name, ...(standing.older ?? []).map(({ at }) => at[row]), then, now, came, left]) }] : []),
     ...(aged ? [{ name: "Ages of the open cases then", about: sinceAgesAbout(standing!), columns: aged.heads.slice(0, -1).map((header, at) => at ? { header, kind: "count" as const } : { header }), rows: aged.rows.map(({ name, cases }) => [name, ...cases]) }] : []),
+    ...oldSheets(table, standing),
     { name: "Cases since then", columns: [{ header: "Case" }, { header: "Since the earlier export" }, ...(wall ? [{ header: "Last step" }, { header: "On", kind: "date" as const }] : [])],
       rows: rows.flatMap(({ what, cases }) => cases.map((index) => { const at = wall ? lastPlace(table as FlatCases, index) : -1; return [table.ids[index], what, ...(!wall ? [] : at < 0 ? ["", null] : [table.names![table.steps![at]], wall(table.ends![at])])]; })) },
   ] : [];

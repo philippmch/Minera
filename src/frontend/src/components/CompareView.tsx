@@ -21,6 +21,7 @@ import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import { AGE_PART } from "../open-ages";
 import { sinceAges, sinceAgesAbout, sinceTables } from "../since-export";
+import { OLD_BY_STEP, oldCells, oldChoices, oldHeads, oldRows, oldTitle, type OldSince } from "../since-old";
 import { changeText, STANDING_PART, STANDING_ROWS, standingHeads } from "../since-standing";
 import { onlyOpen, saidStillOpen } from "../still-open";
 import { sideCaseWords, type SideCases } from "../side-cases";
@@ -195,6 +196,24 @@ function ModelNote({ model: { own, out }, unknown }: { model: ComparedModel; unk
     <button type="button" className="link-button" onClick={() => leaveModelOut(own, !out)}>{out ? "Hold them against it" : "Leave it out"}</button></p>;
 }
 
+/** Rows before "Show all". */
+const OLD_SHOWN = 12;
+/** Round LM-C361: whose open cases are past their day, or old, when either export ends. */
+function OldThenAndNow({ since: { table, day, later, shown, amount = null }, old, busy, onFilterCases }: { since: SinceState; old: OldSince; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
+  const [by, setBy] = useState<string | null>(null), [every, setEvery] = useState(false), choices = useMemo(() => oldChoices(table, old), [table, old]), own = choices.find(({ id }) => id === by) ?? choices[0];
+  const found = useMemo(() => own ? oldRows(table, old, own.id, amount) : null, [table, old, own?.id, amount]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!own || !found) return null;
+  const { rows, all } = found, told = every || rows.length <= OLD_SHOWN + 2 ? rows : rows.slice(0, OLD_SHOWN), keeps = shown && onFilterCases;
+  return <>
+    <h3>{oldTitle(old)}</h3>
+    <div className="open-ages-pick"><label>A row for each{" "}<select value={own.id} onChange={(event) => { setBy(event.target.value); setEvery(false); }}>{choices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label></div>
+    <div className="activity-table-scroll"><table className="activity-table" aria-label={oldTitle(old)}><thead><tr>{oldHeads(own.label, day, later, amount).map((head, at) => <th key={at} className={at ? "num" : undefined}>{head}</th>)}{keeps && <th aria-label="Keep" />}</tr></thead>
+      <tbody>{[...told, ...(rows.length > 1 ? [all] : [])].map((row) => <tr key={row === all ? "\u0000all" : row.name} className={row === all ? "compare-total" : undefined}>{oldCells(row).map((cell, at) => <td key={at} className={at ? "num" : "compare-label"}>{cell}</td>)}
+        {keeps && <td className="num">{row.cases.length > 0 && row.cases.length < table.ids.length && (() => { const words = `open cases ${row === all ? "" : row.none ? `without a value in “${own.label}” ` : own.id === OLD_BY_STEP ? `at “${row.name}” ` : `with ${own.label} “${row.name}” `}${old.words}`; return <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(row.cases.length)} ${words}, on every view`} onClick={() => onFilterCases!(row.cases.map((index) => table.ids[index]), true, words)}>Keep</button>; })()}</td>}</tr>)}</tbody></table></div>
+    {told.length < rows.length && <button type="button" className="link-button" onClick={() => setEvery(true)}>Show all {count(rows.length)} rows</button>}
+  </>;
+}
+
 /** Round LM-C152: the later export holds the cases of the earlier one again: what became of them, and what is new. */
 function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
   const { rows, head, names, day, shown, table, at: standing, lines, later, listed, older } = since, aged = sinceAges(since);
@@ -217,6 +236,7 @@ function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: b
         <p className="filters-hint">{sinceAgesAbout(since)}</p>
         <div className="activity-table-scroll"><table className="activity-table" aria-label={AGE_PART}><thead><tr>{aged.heads.map((head, at) => <th key={head} className={at ? "num" : undefined}>{head}</th>)}</tr></thead>
           <tbody>{aged.rows.map(({ name, cases, change }) => <tr key={name}><td className="compare-label">{name.charAt(0).toUpperCase() + name.slice(1)}</td>{cases.map((own, at) => <td key={at} className="num">{count(own)}</td>)}<td className="num">{change}</td></tr>)}</tbody></table></div>
+        {since.ages?.old && <OldThenAndNow since={since} old={since.ages.old} busy={busy} onFilterCases={onFilterCases} />}
       </>}
     </section>
   );
