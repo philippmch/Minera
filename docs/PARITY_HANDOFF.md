@@ -17502,6 +17502,46 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SJ, the two-hundred-twelfth usability round: a step that keeps cases from ending badly is told; what comes of cases is told with the place where it does not hold; a part that a column names is called by that column
+(big logs/speed/memory line, on SI). Frontend only.
+
+Walked were the orders of an online shop (100,000 cases, 929,610 events, planted causes; gen_shop.py) and the earlier large logs again.
+
+| | before | now |
+|---|---|---|
+| Shop, failed payments that end as abandoned orders unless the customer is reminded | not found | "61% of the cases without “Payment reminder sent” that come to “Payment failed” go on to “Order abandoned”, 13% of those with it." |
+| Shop, bank transfers fail, but not in the Netherlands | "21% of the cases with payment_method “Bank transfer” go through “Payment failed”, 4% of the others." | the same and: "Not so with country “NL”: there 4% and 3%; elsewhere 24% and 4%." |
+| Shop, one carrier slower since September | "Since Sep 2026 cases “Swift Parcel” worked on take 3.6 days longer" | "Since Sep 2026 cases with carrier “Swift Parcel” take 3.5 days longer" |
+| Aircraft, a cause that was only the hour of the day | "When “Cabin cleaned” comes more than 15 minutes after “Fuelling done”" more go on to “De-iced” | gone: those cases are early ones, and early ones are de-iced anyway |
+| A mailer or a gateway that does steps | counted among the people | counted as a system |
+
+What changed:
+- helping-steps.ts (new): a step that some cases have right after another one, where those with it end less often with a step that went wrong. What follows it must also follow without it, cases that never got as far as its usual time do not count, it must hold among cases of the same kinds and months, and a few with the step must still end so (`STILL_ENDS`), or it is only the way of the process. Told with combined-causes.ts; a richer line on the step left out takes its place (`withoutToldSkips`).
+- outcomes.ts, `except` and `whereItLies`: the value with which a difference in what comes of cases is not there, while it is there with every other value (`EACH_ELSE`). Not beside a finding that already has a place, a further step or an "after".
+- where-longer.ts: the same `EACH_ELSE` for SI's exceptions in durations.
+- late-outcomes.ts: late cases are held against others of the same hour.
+- part-changes.ts, `byItsColumn`: "cases with carrier “Swift Parcel”" where a column names at least 85% of the same cases.
+- system-work.ts: mailer, gateway, autoresponder. slow-where.ts: a sentence starts with a capital.
+
+Timed on a quiet machine, in the browser, one run each: the shop (929,610 events) has the first lines of "In short" after 0.6 to 0.8 s and all of them after 10.7 s before and 8.6 to 8.9 s now; single runs, so read it as "not slower". All 18 views settle within 2.5 s, the longest stop of the page is 0.25 s.
+
+Checked: 53 logs of the harness, before and with a first version: the 8 that differed or were doubtful were run again on the final code, and 2 differ (a gateway is a system now; one exception is no longer told, see below). The other 45 were the same with the first version and were not run again after the rules were tightened. Of the large logs the accounts, cars, food and internet line are the same, the aircraft lose the false line and the shop gains what is above.
+Each of this round's twelve rules was broken on purpose once and makes a test fail; `EACH_ELSE` had none at first, in either file, and got one in both (after the full run; tests only).
+The whole frontend test run in six shards on the final code: 17,648 of 17,648 (without the one test that `EACH_ELSE` got afterwards, which passes). Type check clean. No C++ changed, so no backend tests or replay.
+
+With the import/export line: LM-C349 (1fbf164, claude/project-thread-v9v691), theirs merged into ours: round-si/resolve_si.py, then round-sf/resolve_sf.py, round-se/resolve_se.py, round-sd/resolve_sd.py, round-sb/resolve_sb.py, and round-sj/resolve_sj.py LAST (four more conflicts, and two sentences in report.ts where the earlier scripts take their side). Tried in a copy: type check clean, 191 tests in 11 files pass.
+
+Known: an access-request log no longer says "Not so with System “Snowflake”", which was true: SAP is an exception as well, and only one is told. Kept cases can still be called "“Swift Parcel” worked on" where too few of the filter's cases have it in the column.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only. There has been no CI run for RO to SJ.
+
+Lessons:
+- A merge that type checks can still lose a sentence: run the newest round's own tests in the merged copy.
+- A step without which cases end badly is often only a step further along the way. Ask what follows it, and whether cases without it waited long enough to have had it.
+- A true exception needs the difference in every other value, not only in the rest taken together.
+
+Ideas for SK, biggest first: failed payments and abandoned orders are one story in several lines (bank transfer 21% fail; 3% are abandoned, all after “Payment failed”; the reminder helps); two exceptions at once; exceptions beside a finding with a further step, an "after" or a "more"; aircraft de-iced between 0:00 and 10:00 and the months without any as one story; changes of endings and order dated by the start; who does the step after one left out; "of 1,000 or more" where 1,000 is the largest; raw column names ("order_value, total") in the report's figures.
+
 Round SI, the two-hundred-eleventh usability round: a step left out is told where it belongs inside the wait it makes longer, also where it does so for all kinds of cases; a cause is told with the place where it does not hold; filtered cases say what they all have in common
 (big logs/speed/memory line, on SH). Frontend only.
 
