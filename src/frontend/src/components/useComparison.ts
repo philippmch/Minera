@@ -27,7 +27,8 @@ import { missingInTable, missingValueSlices, type MissingValues } from "../missi
 import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { renamedMidwaySlices } from "../renamed-midway";
-import { agesFrom, openAgeSlices } from "../open-ages";
+import { shownEndMarks } from "../end-marks";
+import { agesFrom, openAgeSlices, unsaidDueSlices, type UnsaidDue } from "../open-ages";
 import { inBands, sinceExportSlices, sinceHead, sinceRows, sinceStanding, standingInSlices, type SinceRow, type SinceStanding } from "../since-export";
 import { sideCaseIds, type SideCases } from "../side-cases";
 import { known, sharedSlices, SLICED_EVENTS, wholly, type Slices } from "../slices";
@@ -79,7 +80,7 @@ export interface ComparisonState {
 function* renamedIn(table: FlatCases): Slices<[string, string][]> { return (yield* renamedMidwaySlices(table)).map(({ from, to }): [string, string] => [table.names[from], table.names[to]]); }
 
 /** What happened since the export `names[0]`, which ends on `day`; `names[1]` is the later one, and `shown` when it is the log open. */
-export interface SinceState extends SinceStanding { /** Round LM-C358: whether both exports, or the later one, hold open cases alone. */ listed: "both" | "later" | null; rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; shown: boolean; table: FlatCases; }
+export interface SinceState extends SinceStanding { /** Round LM-C358: whether both exports, or the later one, hold open cases alone. */ listed: "both" | "later" | null; /** Round LM-C363: neither file says whether it holds the open ones alone, of cases that have a day they are due by. */ unsaid: UnsaidDue | null; rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; shown: boolean; table: FlatCases; }
 
 /**
  * Round NA: what was found of a log's cases, for the next visit and for the report beside Compare: every group of a
@@ -178,8 +179,10 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
       const ended = lastTime(group), running = yield* runningIn(log), ages = found.ages && inBands(agesFrom(yield* openAgeSlices(log.table, log.table.ids.flatMap((_, index) => running[index] ? [index] : []), ended, log.clock), found.ages.from), found.ages.bands);
       older.push({ ...(ages ? { ages } : {}), day: dayWords(clockDay(log.clock, lastTime(group))), at: found.standing.map(({ step }) => { const name = both.table.names[step]; return [name, ...sameSteps(name, choice.same ?? [])].reduce((sum, own) => sum + (counts.get(own) ?? 0), 0); }) });
     }
+    const unsaidIn = function* (group: CaseGroup): Slices<UnsaidDue | null> { const { table, clock: own } = logOf(group), end = flatSpan(table)?.[1]; return end === undefined ? null : yield* unsaidDueSlices(table, end, own); };
+    const earlierUnsaid = found.listed || shownEndMarks().length ? null : yield* unsaidIn(found.earlier === 0 ? a : b), unsaid = earlierUnsaid && (yield* unsaidIn(found.earlier === 0 ? b : a));
     const inOrder = found.earlier === 0 ? [a, b] : [b, a], day = dayWords(clockDay(logOf(a).clock, found.at)), partOf = (group: CaseGroup) => group.id === "this" ? filtered : others[Number(group.id.slice(6))].filtered;
-    return { value: { ...sinceStanding(found, both.table.names, dayWords(clockDay(logOf(a).clock, Math.max(lastTime(a), lastTime(b))))), amount: openAmount(both.table.amounts, chosenAmount(both.table.amounts, amountPicks), amountPicks), listed: found.bothListed ? "both" : found.listed ? "later" : null, wall: (time) => clockWall(logOf(a).clock, time).getTime(), ...(older.length ? { older } : {}), rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
+    return { value: { ...sinceStanding(found, both.table.names, dayWords(clockDay(logOf(a).clock, Math.max(lastTime(a), lastTime(b))))), amount: openAmount(both.table.amounts, chosenAmount(both.table.amounts, amountPicks), amountPicks), listed: found.bothListed ? "both" : found.listed ? "later" : null, unsaid, wall: (time) => clockWall(logOf(a).clock, time).getTime(), ...(older.length ? { older } : {}), rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
   }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered, amountPicks], soon);
   const renamedBetween = useSliced(() => joined ? renamedIn(joined.table) : known(null), [joined], soon);
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;

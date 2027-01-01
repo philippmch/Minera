@@ -100,6 +100,7 @@ import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
 import { sinceAges, sinceAgesAbout } from "./since-export";
+import { DUE_BY_DAY, DUE_SINCE_PART, dueSinceCells, dueSinceHeads, dueSinceRows, dueSinceText } from "./since-due";
 import { oldCells, oldChoices, oldHeads, oldRows, oldTitle } from "./since-old";
 import { DUE_PART, dueMostText, type DuePlan } from "./due-plan";
 import { AGE_PART, ageAbout, begunBeforeText, creditsText, dueSoonCases, dueSoonText, olderCases, olderText, outsideDue, pastDueCases, pastDueText, type ReportAges } from "./open-ages";
@@ -1752,6 +1753,18 @@ function oldBlocks({ ages, table: joined, day, later, amount = null }: NonNullab
   ];
 }
 
+/** Round LM-C363: what was paid, or done, of what was due by the later export's day. */
+function dueSinceBlocks({ ages, table: joined, day, later, amount = null }: NonNullable<ReportFindings["since"]>): ReportBlock[] {
+  const due = ages?.due, table = joined as FlatCases;
+  if (!due) return [];
+  const { rows, all } = dueSinceRows(table, due, DUE_BY_DAY, day, amount);
+  return [
+    { kind: "subheading", text: DUE_SINCE_PART },
+    { kind: "text", text: dueSinceText(due, day, amount) },
+    { kind: "table", columns: dueSinceHeads(all, "Due", day, later!, amount).map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: [...rows, ...(rows.length > 1 ? [all] : [])].map((row) => dueSinceCells(row, all, amount)) },
+  ];
+}
+
 /** Round LM-C152: what became of the cases of the earlier export, and what is new. */
 function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
   const aged = since ? sinceAges(since) : null;
@@ -1760,6 +1773,7 @@ function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
     { kind: "text", text: [{ b: since.names[1] }, " goes on from ", { b: since.names[0] }, `, which ends on ${since.day}: ${since.head}.`] },
     { kind: "table", columns: [{ header: "What the cases did" }, { header: "Cases", right: true }, { header: "Of those open then", right: true }, { header: "" }],
       rows: since.rows.map(({ what, cases, of, more }) => [what, count(cases.length), of ? shareCell(cases.length, of) : "", more]) },
+    ...dueSinceBlocks(since),
     ...((since.at?.length ?? 0) > 1 ? [
       { kind: "subheading" as const, text: STANDING_PART },
       ...(since.lines!.length ? [{ kind: "list" as const, items: since.lines!.map(({ text }) => [text]) }] : []),

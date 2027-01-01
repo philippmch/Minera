@@ -1,3 +1,4 @@
+import { openDealsDay } from "../csv-deals";
 import {columnsToCheck} from "../picker-columns";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
@@ -254,12 +255,12 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   }
   // Round LM-C98: a task's "Close Date" beside its "Create Date" (claims systems): the row is the task done, begun when it was made.
   const made = picked.timestampColumn, caseAt = picked.caseColumn ? names.indexOf(picked.caseColumn) : -1;
-  if (made && !named.timestampColumn && /creat|open|activat|assign/i.test(made) && !milestoneColumns(names, rows)?.caseColumn) picked.timestampColumn = names.find((name, at) => name !== made && /(?:^|[^a-z])(?:clos|complet|finish|resolv|approv|decision|decided)/i.test(name) && !plannedColumnName(name) && !(caseAt >= 0 && caseLevelDate(rows, caseAt, at)) &&
+  if (made && !named.timestampColumn && /creat|open|activat|assign/i.test(made) && !milestoneColumns(names, rows)?.caseColumn) picked.timestampColumn = names.find((name, at) => name !== made && /(?:^|[^a-z])(?:clos|complet|finish|resolv|approv|decision|decided)/i.test(name) && !plannedColumnName(name) && !openDealsDay(names, rows, name) && !(caseAt >= 0 && caseLevelDate(rows, caseAt, at)) &&
     2 * rows.filter(row => (row[at] ?? "").trim() !== "").length >= rows.length && sampleStartColumn(names, rows, name, picked.caseColumn) === made) ?? made;
   // Round LM-C134: "StartTime" is a usual name for the time and "StopTime" is none, so steps with both opened without how long they took.
   const until = picked.timestampColumn === undefined || picked.timestampColumn === COMBINED_TIMESTAMP || milestoneColumns(names, rows)?.caseColumn ? null : sampleEndColumn(names, rows, picked.timestampColumn, picked.caseColumn);
   // Round LM-C140: nor is a booking's "Check-In" the end of what was recorded as "Created At": it stays the same through each case.
-  if (until !== null && !(caseAt >= 0 && caseLevelDate(rows, caseAt, names.indexOf(until))) && !plannedColumnName(until) && !Object.values(picked).includes(until) && 2 * rows.filter(row => (row[names.indexOf(until)] ?? "").trim() !== "").length >= rows.length) picked.timestampColumn = until;
+  if (until !== null && !(caseAt >= 0 && caseLevelDate(rows, caseAt, names.indexOf(until))) && !plannedColumnName(until) && !openDealsDay(names, rows, until) && !Object.values(picked).includes(until) && 2 * rows.filter(row => (row[names.indexOf(until)] ?? "").trim() !== "").length >= rows.length) picked.timestampColumn = until;
   // Round LM-C244: nor is a call over when it is answered.
   picked.timestampColumn = callTime(names, rows, picked.timestampColumn) ?? picked.timestampColumn;
   // Round LM-C148: of two columns of one name ("status" and "status (2)" of a query over orders and their history) the one that changes within the cases tells their steps.
@@ -735,7 +736,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const startCalled = startShown && !startNamed(startShown) ? startTitle(startShown, preview.names) : null;
   // Round LM-C90: steps with a start and no end yet stand at their start.
   const openEnds = hasOpenEnds(preview.names, sampleRows, startColumn, picked.timestampColumn);
-  const endColumn = !combined && !stepsFromDates && !stepsFromStatuses && !startColumn ? sampleEndColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null;
+  const endFound = !combined && !stepsFromDates && !stepsFromStatuses && !startColumn ? sampleEndColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null, endColumn = endFound !== null && openDealsDay(preview.names, sampleRows, endFound) ? null : endFound;
   // Round LM-C64: a start (or an end) with how long the step took beside it, the date and time joined where they are apart.
   const joinedTime = combined && split && !split.start;
   const timedNames = joinedTime ? [...preview.names, split.name] : preview.names;

@@ -309,10 +309,10 @@ export function CarriedCasesNote({ ids, of = 0, by, mostly, day, typical, onFilt
 }
 
 /** Round LM-C360: a list of invoices with the day each is due by and nothing of which are paid: only its people can say so, and how long they are overdue is told then. */
-function UnsaidNote({ unsaid: { label, over, cases } }: { unsaid: UnsaidDue }) {
+export function UnsaidNote({ unsaid: { label, over, cases }, both = false }: { unsaid: UnsaidDue; /** Round LM-C363: asked of two lists that are compared. */ both?: boolean }) {
   return (
     <div className="lifecycle-steps-notice open-cases-note reveal" role="note" aria-label="Open or done">
-      <p><strong>The “{label}” of {numberFormat.format(over)} of the {numberFormat.format(cases)} cases has passed</strong>, and the file does not say which of them are done. Is it a list of open ones, such as unpaid invoices?</p>
+      <p><strong>The “{label}” of {numberFormat.format(over)} of the {numberFormat.format(cases)} cases has passed</strong>, and {both ? "neither file says" : "the file does not say"} which of them are done. {both ? "Are these lists of open ones, such as unpaid invoices? One that is no longer in the later list is done then." : "Is it a list of open ones, such as unpaid invoices?"}</p>
       <span className="carried-filters-actions">
         <button type="button" className="lifecycle-steps-action" onClick={markAllOpen} title="Every case then counts as still open, and how far each is past its day is told. You can take it back here">Yes, all are open</button>
         <button type="button" className="btn-ghost" onClick={() => markEnd(SOME_OVER)} title="Does not ask again. You can take it back here">No, some are done</button>

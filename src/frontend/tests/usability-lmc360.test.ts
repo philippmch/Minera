@@ -141,8 +141,11 @@ describe("round LM-C360: how far the open cases are past the day they are due", 
     expect(told.heads).toEqual(["Past their “Due date”", "6 Jul 2026", "13 Jul 2026", "Change"]);
     expect([0, 1].map((of) => told.rows[0].cases[of] + told.rows[1].cases[of])).toEqual([was.length - overThen.length, now.length - overNow.length]);
     expect(told.rows.reduce((sum, { cases }) => sum + cases[1], 0)).toBe(now.length);
-    expect(sinceAgesAbout(standing)).toMatch(/^By the days from their “Due date” to the end of each export\. Of the \d+ past their “Due date” on 6 Jul 2026, \d+ are open no more; \d+ others have passed it since\.$/);
-    expect(sinceTables([{ what: "x", cases: [0], of: null, more: "", keep: null }], both.table, standing).find(({ name }) => name === "Ages of the open cases then")?.about).toContain("have passed it since");
+    // Round LM-C363: said of lists without the table of what was due only.
+    const plain = { ...standing, ages: { ...standing.ages!, due: null } };
+    expect(sinceAgesAbout(standing)).toBe("By the days from their “Due date” to the end of each export.");
+    expect(sinceAgesAbout(plain)).toMatch(/^By the days from their “Due date” to the end of each export\. Of the \d+ past their “Due date” on 6 Jul 2026, \d+ are open no more; \d+ others have passed it since\.$/);
+    expect(sinceTables([{ what: "x", cases: [0], of: null, more: "", keep: null }], both.table, plain).find(({ name }) => name === "Ages of the open cases then")?.about).toContain("have passed it since");
   });
 });
 

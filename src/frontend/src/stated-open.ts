@@ -9,8 +9,9 @@
 import { csvHeaderNames, csvRecords, type CsvRoleColumns } from "./app-logic";
 import { CellRows } from "./csv-cells";
 import { forEachPieceOf } from "./csv-date-time";
+import { closesDeal, dealOver, dealStage, isStageOfDeal } from "./csv-deals";
 import { leftToPay } from "./left-to-pay";
-import { holdsOpenItems, kindOfItem } from "./open-items";
+import { holdsOpenItems, kindOfItem, namedOfOpen } from "./open-items";
 import type { StillOpen } from "./still-open";
 import { tableJob } from "./table-jobs";
 import { isBeing, saysItIsOpen, saysItIsOver } from "./verdict-words";
@@ -42,9 +43,13 @@ export async function statedOpenIn(file: File, delimiter: string, { caseColumn, 
   if (id < 0 || step < 0) return null;
   // Round LM-C359: a list with a single date has its status for the step: each ticket is "Open", "Pending" or "Waiting on customer" since it came in.
   if (namesHowItStands(names[step]) && new Set(sample.map((row) => row[id])).size === sample.length) {
-    const found = await openBy(file, delimiter, [id, step, step], end, true);
+    const found = await openBy(file, delimiter, [id, step, step], end, true, namedOfOpen(file.name));
     if (found) return { ...found, stated: names[step] };
   }
+  // Round LM-C363: a list of open deals with the day each is to be closed by, and the stages of deals some of which are won or lost.
+  if (isStageOfDeal(names[step]) && names.some(closesDeal) && new Set(sample.map((row) => row[id])).size === sample.length) { const found = await openBy(file, delimiter, [id, step, step], end, true, true); if (found) return { ...found, stated: names[step] }; }
+  const stage = dealStage(names, sample);
+  if (stage >= 0 && stage !== step) { const found = await openBy(file, delimiter, [id, step, stage], end, false, false, (value) => !dealOver(value)); if (found) return { ...found, stated: names[stage] }; }
   // Round LM-C360: nor has a ledger's list of open items anything that is paid.
   // Round LM-C361: unless a column says of some that nothing is left to pay.
   const left = names.findIndex((name) => leftToPay(name)), paid = left < 0 ? null : await leftOpen(file, delimiter, [id, left], end);
@@ -110,7 +115,7 @@ async function allAlike(file: File, delimiter: string, places: readonly [id: num
 }
 
 interface Standing { status: string; steps: Set<string> }
-async function openBy(file: File, delimiter: string, places: readonly [id: number, step: number, status: number], end: number, /** Whether only a list of open cases, a row each, is asked for. */ listed = false): Promise<StillOpen | null> {
+async function openBy(file: File, delimiter: string, places: readonly [id: number, step: number, status: number], end: number, /** Whether only a list of open cases, a row each, is asked for. */ listed = false, /** Round LM-C363: and the file is called one ("open_orders.csv"). */ named = false, isOpen = saysItIsOpen): Promise<StillOpen | null> {
   const asked = [...new Set(places)].sort((a, b) => a - b), cells = places.map((place) => asked.indexOf(place)), cases = new Map<string, Standing>(), values = new Set<string>();
   let changing = 0, twice = false;
   await forEachPieceOf(file, (text) => {
@@ -125,19 +130,21 @@ async function openBy(file: File, delimiter: string, places: readonly [id: numbe
     }
     return values.size <= MOST;
   });
-  const found = twice ? null : openOf(cases, values, changing, end);
+  const found = twice ? null : openOf(cases, values, changing, end, named, isOpen);
   return listed && !found?.listed ? null : found;
 }
 
-function openOf(cases: ReadonlyMap<string, Standing>, values: ReadonlySet<string>, changing: number, end: number): StillOpen | null {
+function openOf(cases: ReadonlyMap<string, Standing>, values: ReadonlySet<string>, changing: number, end: number, named = false, calledOpen = saysItIsOpen): StillOpen | null {
   if (values.size > MOST || changing > (1 - STEADY) * cases.size) return null;
-  const isOpen = new Set([...values].filter(saysItIsOpen)), all = [...cases], open = all.filter(([, { status }]) => isOpen.has(status)), over = all.filter(([, { status }]) => saysItIsOver(status));
+  const isOpen = new Set([...values].filter(calledOpen)), all = [...cases], open = all.filter(([, { status }]) => isOpen.has(status)), over = all.filter(([, { status }]) => dealOver(status));
   // Round LM-C357: of a list of open tickets that is all it says. Customers and contracts are "active" whatever is done.
+  // Round LM-C363: orders that are "Confirmed" or "Shipped" are open where the file is called so, and none is at an end.
+  if (all.length >= FEWEST_LISTED && named && !over.length) return { ids: all.map(([id]) => id), until: all.map(() => null), end, listed: true };
   if (all.length >= FEWEST_LISTED && open.length === all.length && ![...values].some((value) => isBeing(value))) return { ids: open.map(([id]) => id), until: open.map(() => null), end, listed: true };
   if (open.length < FEWEST || over.length < FEWEST) return null;
   // Where those that are over have a step the open ones lack, the status is kept up.
   const share = (of: typeof all, step: string) => of.filter(([, { steps }]) => steps.has(step)).length / of.length;
-  const steps = new Set(over.flatMap(([, { steps }]) => [...steps])), told = [...steps].some((step) => share(over, step) >= 0.5 && share(open, step) <= AT_THE_END);
+  const steps = new Set(over.flatMap(([, { steps }]) => [...steps])), apart = [...steps].filter((step) => share(open, step) <= AT_THE_END), told = apart.some((step) => share(over, step) >= 0.5) || calledOpen !== saysItIsOpen && over.filter(([, { steps: own }]) => apart.some((step) => own.has(step))).length >= 0.5 * over.length;
   return told ? { ids: open.map(([id]) => id), until: open.map(() => null), end } : null;
 }
 

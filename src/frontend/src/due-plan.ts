@@ -40,7 +40,7 @@ function lastDay(unit: DueUnit, day: number): number {
   return Date.UTC(own.getUTCFullYear(), own.getUTCMonth() + 1, 0) / DAY;
 }
 /** "20 to 26 Jul 2026", "27 Jul to 2 Aug 2026", "28 Dec 2026 to 3 Jan 2027". */
-function spanText(from: number, to: number): string {
+export function spanText(from: number, to: number): string {
   if (from === to) return `${WEEKDAYS[date(from).getUTCDay()]} ${dayText(from)}`;
   const [day, month, year] = dayText(from).split(" "), [, lastMonth, lastYear] = dayText(to).split(" ");
   return `${year !== lastYear ? `${day} ${month} ${year}` : month !== lastMonth ? `${day} ${month}` : day} to ${dayText(to)}`;

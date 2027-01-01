@@ -10,7 +10,7 @@
 import { changeTime } from "./csv-activity-join";
 import { stepNames, type MilestoneDate } from "./csv-milestones";
 import { nameWords } from "./csv-step-pairs";
-import { isBeing, saysItIsOpen } from "./verdict-words";
+import { isBeing, saysItIsOpen, saysItIsOver } from "./verdict-words";
 
 const STATUS = /(?:^| )(?:status|state|zustand|statut|estado|stato)$/, WHEN = / (?:date|datum|dt|on|since|as of)$/;
 /** Statuses a column can have for each to be a step, the part of the rows whose status says something no date does, and of a status's own rows that stand on another date's day for it to be said by that. */
@@ -59,13 +59,18 @@ const FEWEST_OPEN = 10, NEARLY_ALL = 0.9, CHANGED = /updated|modified|changed|ed
  *
  * It was read as a log whose cases have the one step "On Hold - Awaiting Vendor", begun when the ticket was opened and over when somebody last wrote in
  * it, so that "78% of the cases of Network end with" it. Its steps are that it was opened, and then how it stands. Tells how many more there are.
+ *
+ * Round LM-C363: the same of a list of all tickets, where those that are done say so and no other column has the day they were: "Done" was nowhere, and
+ * every case, closed or not, went from "Created" to "Updated".
  */
 export function standingDates(names: readonly string[], rows: readonly (readonly string[])[], dates: readonly MilestoneDate[], dayFirst: boolean): number {
   if (rows.length < FEWEST_OPEN || dates.some(({ status }) => status !== undefined)) return 0;
   const words = names.map((name) => nameWords(name).join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()), cells = (at: number) => rows.map((row) => (row[at] ?? "").trim());
   const last = dates.find((date) => date.why === "last" && date.filled >= NEARLY_ALL * rows.length && CHANGED.test(words[names.indexOf(date.name)])), begun = dates.filter((date) => date.step && !date.notes && !date.day && date.filled >= NEARLY_ALL * rows.length);
   if (!last || !begun.length) return 0;
-  const state = words.findIndex((name, at) => { if (!STATUS.test(name)) return false; const said = cells(at), values = [...new Set(said)]; return values.length <= MOST && values.every((value) => value && saysItIsOpen(value)) && !values.some(isBeing); });
+  // Of those that are over a day of their own says when ("Resolved").
+  const ends = dates.filter((date) => date === last || date.step && !date.notes).length - 1;
+  const state = words.findIndex((name, at) => { if (!STATUS.test(name)) return false; const said = cells(at), values = [...new Set(said)]; return values.length <= MOST && values.every((value) => value && (saysItIsOpen(value) || begun.length === 1 && ends === 1 && saysItIsOver(value))) && values.some(saysItIsOpen) && !values.some(isBeing); });
   if (state < 0) return 0;
   // It is last changed after it came in.
   const times = (name: string) => cells(names.indexOf(name)).map((text) => changeTime(text, dayFirst)), then = times(last.name), came = times(begun[0].name);

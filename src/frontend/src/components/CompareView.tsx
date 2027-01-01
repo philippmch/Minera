@@ -21,6 +21,8 @@ import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import { AGE_PART } from "../open-ages";
 import { sinceAges, sinceAgesAbout, sinceTables } from "../since-export";
+import { DUE_BY_DAY, DUE_SINCE_PART, dueSinceCells, dueSinceChoices, dueSinceHeads, dueSinceRows, dueSinceText, dueStillCases, type DueSince } from "../since-due";
+import { UnsaidNote } from "./OpenCasesNote";
 import { OLD_BY_STEP, oldCells, oldChoices, oldHeads, oldRows, oldTitle, type OldSince } from "../since-old";
 import { changeText, STANDING_PART, STANDING_ROWS, standingHeads } from "../since-standing";
 import { onlyOpen, saidStillOpen } from "../still-open";
@@ -214,6 +216,21 @@ function OldThenAndNow({ since: { table, day, later, shown, amount = null }, old
   </>;
 }
 
+/** Round LM-C363: what was paid, or done, of what was due by the later export's day. */
+function DueThenSince({ since: { table, day, later, shown, amount = null }, due, busy, onFilterCases }: { since: SinceState; due: DueSince; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
+  const [by, setBy] = useState<string>(DUE_BY_DAY), [every, setEvery] = useState(false), choices = useMemo(() => dueSinceChoices(table, due), [table, due]), own = choices.find(({ id }) => id === by) ?? choices[0];
+  const { rows, all } = useMemo(() => dueSinceRows(table, due, own.id, day, amount), [table, due, own.id, day, amount]), told = every || rows.length <= OLD_SHOWN + 2 ? rows : rows.slice(0, OLD_SHOWN), keeps = shown && onFilterCases && all.still.length > 0;
+  return <>
+    <h3>{DUE_SINCE_PART}</h3>
+    <p className="filters-hint">{dueSinceText(due, day, amount).map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</p>
+    {choices.length > 1 && <div className="open-ages-pick"><label>A row for each{" "}<select value={own.id} onChange={(event) => { setBy(event.target.value); setEvery(false); }}>{choices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>{own.id !== DUE_BY_DAY && <span>of those due before {later}</span>}</div>}
+    <div className="activity-table-scroll"><table className="activity-table" aria-label={DUE_SINCE_PART}><thead><tr>{dueSinceHeads(all, own.id === DUE_BY_DAY ? "Due" : own.label, day, later, amount).map((head, at) => <th key={at} className={at ? "num" : undefined}>{head}</th>)}{keeps && <th aria-label="Keep" />}</tr></thead>
+      <tbody>{[...told, ...(rows.length > 1 ? [all] : [])].map((row) => <tr key={row === all ? "\u0000all" : row.name} className={row === all ? "compare-total" : undefined}>{dueSinceCells(row, all, amount).map((cell, at) => <td key={at} className={at ? "num" : "compare-label"}>{cell}</td>)}
+        {keeps && <td className="num" style={{ whiteSpace: "nowrap" }}>{row.still.length > 0 && row.still.length < table.ids.length && (() => { const words = dueStillCases(row, own, due, [day, later], row === all); return <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${count(row.still.length)} ${words}, on every view`} onClick={() => onFilterCases!(row.still.map((index) => table.ids[index]), true, words)}>Keep those open</button>; })()}</td>}</tr>)}</tbody></table></div>
+    {told.length < rows.length && <button type="button" className="link-button" onClick={() => setEvery(true)}>Show all {count(rows.length)} rows</button>}
+  </>;
+}
+
 /** Round LM-C152: the later export holds the cases of the earlier one again: what became of them, and what is new. */
 function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
   const { rows, head, names, day, shown, table, at: standing, lines, later, listed, older } = since, aged = sinceAges(since);
@@ -221,9 +238,11 @@ function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: b
     <section className="panel compare-since reveal" aria-label="Since the earlier export">
       <div className="panel-head"><h2>Since {day}</h2><span className="panel-meta">{head}</span></div>
       <p className="filters-hint"><strong>{names[1]}</strong> goes on from <strong>{names[0]}</strong>, which ends on {day}. {listed ? `${listed === "both" ? "Both hold" : "The later one holds"} open cases only, so one that is no longer in it is closed.` : "A case is open while its last step is one most cases go on from."}</p>
+      {since.unsaid && <UnsaidNote unsaid={since.unsaid} both />}
       <div className="activity-table-scroll"><table className="activity-table"><thead><tr><th>What the cases did</th><th className="num">Cases</th><th className="num">Of those open then</th><th aria-label="More" /><th aria-label="Keep" /></tr></thead>
         <tbody>{rows.map(({ what, cases, of, more, keep }) => <tr key={what}><td className="compare-label">{what}</td><td className="num">{count(cases.length)}</td><td className="num">{of ? shareCell(cases.length, of) : ""}</td><td className="compare-since-more">{more}</td>
           <td className="num">{shown && keep && onFilterCases && <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(cases.length)} ${keep}, on every view`} onClick={() => onFilterCases(cases.map((index) => table.ids[index]), true, `cases ${keep}`)}>Keep</button>}</td></tr>)}</tbody></table></div>
+      {since.ages?.due && <DueThenSince since={since} due={since.ages.due} busy={busy} onFilterCases={onFilterCases} />}
       {standing.length > 1 && <>
         <h3>{STANDING_PART}</h3>
         {lines.length > 0 && <ul className="compare-since-lines">{lines.map(({ text, still, keep }) => <li key={text}>{text}{shown && still && still.length > 0 && onFilterCases && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(still.length)} ${keep}, on every view`} onClick={() => onFilterCases(still.map((index) => table.ids[index]), true, `cases ${keep}`)}>Keep {still.length === 1 ? "it" : "these"}</button></>}</li>)}</ul>}

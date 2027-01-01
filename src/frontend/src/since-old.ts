@@ -51,7 +51,7 @@ export function oldRows(table: FlatCases, { then, now }: OldSince, id: string, a
   return { rows: [...rows.values()].sort((a, b) => Number(a.none ?? false) - Number(b.none ?? false) || b.now - a.now || b.then - a.then || a.name.localeCompare(b.name, "en", { numeric: true })), all };
 }
 /** Whether an amount is added up in such a table. */
-const addsUp = (amount: ChosenAmount | null): boolean => amount !== null && !amount.difference && amountKind(amount.label) === 2;
+export const addsUp = (amount: ChosenAmount | null): boolean => amount !== null && !amount.difference && amountKind(amount.label) === 2;
 
 export const oldHeads = (label: string, day: string, later: string, amount: ChosenAmount | null): string[] => [label, day, later, "Change", ...(addsUp(amount) ? [`${amount!.label}, ${day}`, `${amount!.label}, ${later}`, "Change"] : [])];
 export const oldCells = ({ name, then, now, worth }: OldRow): string[] => [name, String(then.toLocaleString("en-US")), now.toLocaleString("en-US"), changeText({ then, now }), ...(worth ? [...worth.map((own) => own ? amountText(roughly(own)) : "–"), worthChange(worth)] : [])];

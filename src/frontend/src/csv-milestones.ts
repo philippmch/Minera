@@ -29,6 +29,7 @@ import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { madeFirst, plannedBesideDone } from "./csv-record-dates";
 import { standingDates, statusDates } from "./csv-status-dates";
+import { dealDates, dealOver, expectedColumn } from "./csv-deals";
 import { outcomeName, stepOutcomes } from "./csv-step-outcomes";
 import { versionColumn } from "./csv-versions";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
@@ -70,6 +71,8 @@ export interface MilestoneDate {
   told?: string[];
   /** Round LM-C320: and the names of the steps, as statuses that none of the rows looked at has. */
   alike?: string[];
+  /** Round LM-C363: the status is the stage of a deal: of one that is open still the date is the day it is to be closed by (csv-deals.ts). */
+  deal?: true;
   /** Round LM-C313: the column that says what came of the step ("Decision" of "Date of Decision"). */
   outcome?: string;
   /** Round LM-C296: some rows have a word in its place that says what became of it ("cancelled"). */
@@ -723,6 +726,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common += madeAhead(names, rows, dates, slashes);
   common += bookedOn(names, rows, dates, slashes);
   common += scheduledFirst(names, rows, dates, slashes);
+  common += dealDates(names, rows, dates, slashes);
   common += statusDates(names, rows, dates, slashes);
   common += standingDates(names, rows, dates, slashes);
   common += madeFirst(names, rows, dates, slashes);
@@ -1050,7 +1054,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
     const notes = dates.filter((date) => date.notes), over = notes.length ? undefined : lastOfClosed(names, rows, dates, ids);
     if (over) return { caseColumn: over.caseColumn, dates: dates.map((date) => date.name === over.last ? { name: date.name, filled: date.filled, step: true, ...(date.days ? { days: true } : {}) } : date), dayFirst, ...filler };
     // Round LM-C360: a ledger's open items have the day they were written on and the day they are due, and no status.
-    const item = notes.length || common < 1 || suggestCsvColumns(names).activityColumn || names.some((name, at) => STATUS_COLUMN.test(plain(name.trim())) && rows.some((row) => /\p{L}/u.test(row[at] ?? ""))) ? null : openItemColumn(names, rows, dates, ids, dayFirst);
+    const item = notes.length || common < 1 || dates.some((date) => date.deal) || suggestCsvColumns(names).activityColumn || names.some((name, at) => STATUS_COLUMN.test(plain(name.trim())) && rows.some((row) => /\p{L}/u.test(row[at] ?? ""))) ? null : openItemColumn(names, rows, dates, ids, dayFirst);
     if (item) return { ...item, dates, dayFirst, ...filler };
     // Round LM-C120: a history written into a cell by hand, a line a day, is all of the case.
     if (!notes.length || common < 1 && !notes.some((date) => date.said)) return null;
@@ -1627,7 +1631,7 @@ export interface MilestonePlan {
   /** Round LM-C71: of steps with a time of day only, the column of their day, in the order of `steps`. */
   days?: Array<string | null>;
   /** Round LM-C296: the step columns with words in place of some dates, and the columns these are kept in. */
-  words?: { from: string; name: string }[];
+  words?: { from: string; name: string; /** Round LM-C363: not its words are kept but the day an open deal is to be closed by; the column of its stage. */ stage?: string }[];
   /** Round LM-C90: the step columns whose dates past 2100 are real ones. */
   far?: string[];
   /** Round LM-C91: the step columns that hold days without a time. */
@@ -1642,7 +1646,7 @@ export interface MilestonePlan {
   /** Round LM-C194: a case whose name comes again on a row that begins at another time is another one: "Lena Haas (2)" (`namesOwnRows`). */
   ownRows?: boolean;
   /** Round OX: of steps named by a status, its column and the values that are no step, in the order of `steps`. */
-  status?: Array<{ column: string; told: readonly string[] } | null>;
+  status?: Array<{ column: string; told: readonly string[]; deal?: true } | null>;
   /** Round LM-C313: the columns that say what came of a step, which is named by it too ("Decision: Accept"), in the order of `steps`. */
   outcomes?: Array<string | null>;
   /** Round OY: what a row without any of the dates is, and the name of that step. */
@@ -1673,7 +1677,7 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
   return `${candidates[0]} ${index}`;
 };
 
-const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: [...date.told ?? [], ...date.alike ?? []] }; };
+const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: [...date.told ?? [], ...date.alike ?? []], ...(date.deal ? { deal: true as const } : {}) }; };
 const outcomeOf = (columns: MilestoneColumns, step: string) => columns.dates.find((item) => item.name === step)?.outcome ?? null;
 /** Round OY: the step of what was called off, unless the table has a date of it, or its planned date is a step. */
 const offStep = ({ calledOff: off }: MilestoneColumns, steps: readonly string[]): (CalledOff & { name: string }) | null => {
@@ -1712,6 +1716,9 @@ const plannedClocks = (columns: MilestoneColumns, steps: readonly string[]) => !
 /** Round LM-C296: the picked steps whose columns say in words what became of some of them. */
 const wordsOf = (columns: MilestoneColumns, steps: readonly string[]) => steps.filter((step) => columns.dates.some((date) => date.name === step && date.words));
 
+/** Round LM-C363: the picked dates on which a deal was closed, or is to be. */
+const dealsOf = (columns: MilestoneColumns, steps: readonly string[]) => columns.dates.filter((date) => date.deal && steps.includes(date.name));
+
 /** The plan for the picked step columns, and the case column picked. */
 export function milestonePlan(names: readonly string[], columns: MilestoneColumns, steps: readonly string[], caseColumn = columns.caseColumn ?? "",
   /** Round LM-C60: who did each picked step (by its column's name), and the resource picked for the others. */
@@ -1736,7 +1743,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
     ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
     ...(throughOf(columns, ordered) ? { through: throughOf(columns, ordered)! } : columns.dates.some((date) => date.days && ordered.includes(date.name)) ? { dayOnly: ordered.filter((step) => columns.dates.some((date) => date.days && date.name === step)) } : {}),
     ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
-    ...(wordsOf(columns, ordered).length ? { words: wordsOf(columns, ordered).map((from) => ({ from, name: freeName(names, [wordsColumn(from)]) })) } : {}),
+    ...(wordsOf(columns, ordered).length || dealsOf(columns, ordered).length ? { words: [...wordsOf(columns, ordered).map((from) => ({ from, name: freeName(names, [wordsColumn(from)]) })), ...dealsOf(columns, ordered).map(({ name, status }) => ({ from: name, name: freeName(names, [expectedColumn(name)]), stage: status! }))] } : {}),
     ...(plannedClocks(columns, ordered).length ? { plannedClocks: plannedClocks(columns, ordered) } : {}),
     ...(offStep(columns, ordered) ? { calledOff: offStep(columns, ordered)! } : {}),
     ...(neverOf(columns, ordered) ? { never: neverOf(columns, ordered)! } : {}),
@@ -1886,6 +1893,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const dayAt = plan.days?.map((name) => name === null ? -1 : header.indexOf(name)), caseDayAt = plan.caseDay ? header.indexOf(plan.caseDay) : -1;
   const wordsAt = (plan.words ?? []).map(({ from }) => header.indexOf(from));
   const lines = [[...kept.map((index) => header[index]), ...(plan.words ?? []).map(({ name }) => name), ...(plan.caseName ? [plan.caseName] : []), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
+  const stagesAt = (plan.words ?? []).map(({ stage }) => stage === undefined ? -1 : header.indexOf(stage));
   const beside = kept.length + wordsAt.length;
   const named = plan.names ?? plan.steps, dayOnly = new Set(plan.dayOnly?.map((name) => plan.steps.indexOf(name)));
   // Round LM-C131: the day a case was created on goes before the steps of that day, also from the last column.
@@ -1893,8 +1901,8 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const place = plan.steps.map((name, order) => plan.status?.[order] ? order + plan.steps.length : dayOnly.has(order) && FIRST_NAME.test(nameWords(name).join(" ")) ? order - plan.steps.length : order);
   const statusAt = new Map((plan.status ?? []).flatMap((status, order) => status ? [[order, header.indexOf(status.column)] as const] : []));
   const statusOf = new Map([...statusAt.keys()].map((order) => {
-    const told = new Set(plan.status![order]!.told);
-    return [order, (value: string) => { const status = value.trim(); return !status || told.has(status) ? null : cell(status, delimiter); }] as const;
+    const told = new Set(plan.status![order]!.told), deal = plan.status![order]!.deal;
+    return [order, (value: string) => { const status = value.trim(); return !status || told.has(status) || deal && !dealOver(status) ? null : cell(status, delimiter); }] as const;
   }));
   (plan.outcomes ?? []).forEach((column, order) => {
     const at = column === null ? -1 : header.indexOf(column);
@@ -1981,7 +1989,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       const written = joinedDayClock(day, clock);
       values[at] = nextDay ? laterTime(written, nextDay * 86_400, plan.dayFirst) : written;
     }
-    const rest = [...kept.map((column) => values[column] ?? ""), ...wordsAt.map((column) => { const text = (values[column] ?? "").trim(); return saysMore(text) ? text : ""; }), ...(plan.caseName ? [id] : [])].map((value) => cell(value, delimiter)).join(delimiter);
+    const rest = [...kept.map((column) => values[column] ?? ""), ...wordsAt.map((column, at) => { const text = (values[column] ?? "").trim(); if (stagesAt[at] >= 0) return dealOver(values[stagesAt[at]] ?? "") ? "" : dateIn(values[column], column); return saysMore(text) ? text : ""; }), ...(plan.caseName ? [id] : [])].map((value) => cell(value, delimiter)).join(delimiter);
     if (dayAt) {
       // Along the row a time earlier than the one before it is past midnight, one day later each time.
       const before = new Map<number, { time: number; days: number }>();
@@ -2248,7 +2256,8 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const away = awayOf(columns, steps), awayText = away ? ` Rows with ${away.status} ${away.values.map((value) => `“${value}”`).join(" or ")} have a step of that name, at “${away.at}”.` : "";
   const still = stillOf(columns, steps), stillText = still ? ` ${quoted(still.dates)} after ${still.recorded.length ? "the last of the other dates in the file" : "today"} ${still.dates.length === 1 ? "is still to come, and is" : "are still to come, and are"} no step.` : "";
   const wordy = wordsOf(columns, steps), wordText = wordy.length ? ` Where ${wordy.map((step) => `“${step}” says ${dateOf(step)!.words!.slice(0, 3).map((word) => `“${word}”`).join(" or ")}`).join(" and ")} instead of a date there is no such step; the word is kept in ${quoted(wordy.map(wordsColumn))}.` : "";
-  const notesText = pairText + fillerText + wordText + dayText + throughText + placed + offText + neverText + aheadText + stillText + missedText + awayText + stoppedText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
+  const deals = dealsOf(columns, steps), dealText = deals.length ? ` Where “${deals[0].status}” says that a row is still open, ${quoted(deals.map(({ name }) => name))} is when it is expected to be closed: that is no step, and is kept in ${quoted(deals.map(({ name }) => expectedColumn(name)))}.` : "";
+  const notesText = pairText + fillerText + wordText + dealText + dayText + throughText + placed + offText + neverText + aheadText + stillText + missedText + awayText + stoppedText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (saying.length ? ` Each line of ${quoted(saying)} is a step of its own, on the day it starts with and called by what it says.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");

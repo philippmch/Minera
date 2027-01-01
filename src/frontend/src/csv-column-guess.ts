@@ -10,7 +10,8 @@ import {tripRoles} from "./trips";
 import {signerRoles} from "./csv-signers";
 import {BOOKING_DAY, BOOKING_STEP} from "./bookings";
 import {DID_COLUMN, purchaseColumns, SALE_COLUMN, salesColumns} from "./sales-lines";
-import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
+import { closesDeal, isStageOfDeal } from "./csv-deals";
+import {EXPIRY_NAME,excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
 import {wentOnTo} from "./csv-first-stages";
@@ -205,10 +206,17 @@ const CASE_HINT = /case|bag(?:gage)?[ _-]?tag|way ?bill|(?:^|[^a-z])awb(?:[^a-z]
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C216: "Benefit per order", "Umsatz pro Auftrag": an amount, for each of what it names. */
 export const perOne = (name: string) => hinted(name, /[^a-z](?:per|pro|par|por)[ _-]+[a-z][a-z _-]*$/);
+/** Round LM-C363: "Order value", "Ticket price", "Auftragswert": how much, whatever it is of; not "Order value ID". */
+const HOW_MUCH = /(?:(?:^|[^a-z])(?:amount|price|costs?|value|total|sum|quantity|qty|weight|duration|age|volume|betrag|preis|kosten|montant|prix|importe|precio|valor|importo|prezzo|bedrag|prijs)|(?:auftrags|bestell|order|rechnungs|fall|ticket|vorgangs)[ _-]?(?:wert|summe|betrag|preis|menge|kosten|volumen))[ _-]*(?:(?:net|gross|netto|brutto|ht|ttc|incl?\.? (?:vat|tax)|excl?\.? (?:vat|tax)|eur|usd|gbp|chf|[€$£]|\([^)]*\)|\[[^\]]*\])[ _-]*)*$/;
+/** What is looked after or repaired again and again. */
+const LOOKED_AFTER = /^(?:asset|equipment|machine|vehicle|anlage|gerat|maschine|fahrzeug|equipement|equipo|impianto)(?:[ ._-]*(?:id|no|nr|name|tag|number|nummer))?$/;
+/** Whom a company buys from, by number. */
+const VENDOR_NO = /(?:^|[^a-z])(?:vendor|supplier|lieferanten?|kreditor(?:en)?|creditor|fournisseur|proveedor|fornitore|leverancier)[ ._-]*(?:id|no|nr|number|nummer|code|account)\.?$/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
 export const caseNamed = (name: string) => {
   // Round LM-C83: "case:name" is the record's own "name" beside its events' (see json-table.ts), not a case by that word.
   const own = name.replace(/^case:/i, "");
+  if (hinted(own, HOW_MUCH)) return false;
   // Round LM-C141: "TRANSACTIONID" of a database's tables, not "UNPAID".
   return !perOne(own) && !/^no[ _-]?show/i.test(own.trim()) && hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own) || /^[A-Z_]{5,}ID$/.test(own) && !/(?:VAL|PA|VO|COV|AVO)ID$/.test(own);
 };
@@ -224,7 +232,7 @@ const DEALING_ID = /(^|[^a-z])(?:transaction|transaktions?|payment|session|charg
 /** Round LM-C216: a patient's stay in a hospital. */
 const STAY_ID = /^(?:hadm|hospital[ _-]?admission|admission|encounter|stay|hospitalization|aufnahme|aufenthalts?|episode)[ _-]?(?:id|no|nr|number|nummer|key)$/;
 /** Round LM-C350: what somebody comes for, orders or asks for, one after another. */
-const COMES_FOR = /^(?:appointment|appt|termin|rendez[ _-]?vous|rdv|cita|booking|buchung|reservation|reservierung|visit|besuch|order|auftrag|bestellung|commande|pedido|ordine|ticket|request|anfrage|antrag|claim|application|invoice|rechnung|rental|loan|repair|reparatur|work[ _-]?order|job|delivery|lieferung|shipment|parcel|return|complaint)[ _-]?(?:id|no|nr|num|number|nummer|key|ref|#)?\.?$/;
+const COMES_FOR = /^(?:appointment|appt|termin|rendez[ _-]?vous|rdv|cita|booking|buchung|reservation|reservierung|visit|besuch|order|wo|auftrag|bestellung|commande|pedido|ordine|ticket|request|anfrage|antrag|claim|application|invoice|rechnung|rental|loan|repair|reparatur|work[ _-]?order|job|delivery|lieferung|shipment|parcel|return|complaint)[ _-]?(?:id|no|nr|num|number|nummer|key|ref|#)?\.?$/;
 /** And by whom, where the number stands in front ("N° client", "ID paciente"). */
 const WHOSE_NUMBER = /^(?:n[°ºo.]*|nr|num(?:ero)?|id|codigo|code|codice)[ ._-]*(?:de[l]?[ _]|du[ _])?(?:client|cliente|patient|paciente|paziente|customer|kunde|user|usuario|utente)$/;
 /** Whose case it is: a patient has an appointment, not the other way round. */
@@ -721,7 +729,9 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C138: "TransactionDate" goes with "TransactionType" ("EffectiveDate" beside it is from when the policy holds).
     // Round LM-C139: "Aktion am" goes with "Aktion" itself, more surely than with a kind of one.
     const kinds = names.filter(name => hinted(name, EVENT_KIND)).map(name => stem(name)), ofKind = ({name}: ColumnProfile) => steps.includes(beside(name, WHEN_OF)) ? 2 : Number(kinds.includes(stem(name)));
-    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(plannedColumnName(a.name)) - Number(plannedColumnName(b.name)) || Number(hinted(a.name, VALUE_DATE)) - Number(hinted(b.name, VALUE_DATE)) || ofKind(b) - ofKind(a) ||
+    // Round LM-C363: nor is the day a quote or a contract runs out ("Valid until" before "Quote date") when it was made.
+    const ahead = (column: ColumnProfile) => Number(plannedColumnName(column.name) || hinted(column.name, EXPIRY_NAME) && !/expired/i.test(column.name) || closesDeal(column.name) && columns.some(({ name }) => isStageOfDeal(name) && !/stat/i.test(name)));
+    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || ahead(a) - ahead(b) || Number(hinted(a.name, VALUE_DATE)) - Number(hinted(b.name, VALUE_DATE)) || ofKind(b) - ofKind(a) ||
       Number(hinted(b.name, ACTUAL_HINT)) - Number(hinted(a.name, ACTUAL_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, CHANGED_HINT)) - Number(hinted(a.name, CHANGED_HINT)) ||
@@ -886,8 +896,11 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     guess.caseColumn = ordered[0]?.name ?? notDates().find(column => !measured(column))?.name;
     // Round LM-C216: a list with a number of its own on every row ("AppointmentID", "DR_NO") has no events to tell apart: "No-show" with its
     // yes and no, or how many backers there were, is no case, for all that they come back.
-    const first = ordered[0], own = !first || score(first) <= 0 && (first.distinct <= 20 && first.filled >= 40 || first.numbers >= first.filled * 0.9)
-      ? columns.find(column => column.filled >= 20 && column.filled >= rows.length * 0.95 && column.distinct === column.filled && whichCase(column.name) && !personNamed(column.name) && !whoseCase(column.name) && column.dates < column.filled * 0.5) : undefined;
+    // Round LM-C363: nor whom something was bought from ("Buy-from Vendor No." beside "No." of a list of orders), nor the machine each work order is for ("Asset" beside "WO #").
+    // And a list of thirty open deals or orders, each with how it stands, is read as one of three hundred is.
+    const shortList = !changes && columns.some(({ name }) => isStageOfDeal(name) || /(?:^|[^a-z])(?:status|state)$/.test(folded(name).trim()));
+    const first = ordered[0], own = !first || score(first) <= 0 && (first.distinct <= 20 && (first.filled >= 40 || shortList) || first.numbers >= first.filled * 0.9) || (hinted(first.name, VENDOR_NO) || LOOKED_AFTER.test(folded(first.name).trim())) && !changes && columns.some(column => column.filled === rows.length && column.distinct === rows.length && (COMES_FOR.test(folded(column.name).trim()) || hinted(first.name, VENDOR_NO)))
+      ? columns.find(column => column.filled >= 20 && column.filled >= rows.length * 0.95 && column.distinct === column.filled && (whichCase(column.name) || run(column) || numbered(column) && !thingNamed(column.name)) && !personNamed(column.name) && !whoseCase(column.name) && column.dates < column.filled * 0.5) : undefined;
     if (own) guess.caseColumn = own.name;
     // Round LM-C152: a file sorted by machine names one machine only in the rows looked at, and the "product" it was filling was the case.
     const chosen = ordered[0], alone = rows.length >= 40 && names.some(name => /^(state|status|event|step|operation|zustand|vorgang)$/.test(folded(name).trim())) ? columns.find(column => column.distinct === 1 && column.filled === rows.length && hinted(column.name, MACHINE_WORD)) : undefined;

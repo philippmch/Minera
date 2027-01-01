@@ -20,6 +20,9 @@ const NAMED = /(?:^|[^a-z])(?:open[ _-]?(?:items?|invoices?|receivables?|payable
 /** Whether a table of a row a case holds open items alone, by its columns or what its file is called. */
 export const holdsOpenItems = (names: readonly string[], fileName = ""): boolean => names.some((name) => LEFT.test(plain(name)) || leftToPay(name) && !/\bdue\b/i.test(name)) || NAMED.test(fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase());
 
+/** Round LM-C363: "open_orders_2026-07-06.csv", "Offene Aufträge.xlsx", "sales order backlog.csv"; not "open data". */
+const OF_OPEN = /(?:^| )(?:open(?! (?:data|source|access))|outstanding|unpaid|unfulfilled|undelivered|overdue|pending|backlog|offene[nrs]?|uberfallige?|openstaande?|pendientes?|en cours|ouverte?s?|(?:auftrags|order)bestand)(?= |$)/;
+export const namedOfOpen = (fileName: string): boolean => OF_OPEN.test(plain(fileName.replace(/\.[^.]*$/, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[^\p{L}\p{M}]+/gu, " ")));
 /** What a booking is, in a ledger's list: "Bill", "Vendor Credit", "RV", "Teilzahlung". */
 const KIND_OF_ITEM = /^(?:(?:transaction|document|doc|voucher|item|entry|posting|invoice) ?(?:type|kind|class|code)|type|trans(?:action)?|beleg ?art|buchungsart|vorgangsart|art|type de (?:piece|document)|tipo(?: de)? documento|documenttype|boekingstype)$/;
 export const kindOfItem = (name: string): boolean => KIND_OF_ITEM.test(plain(name).trim());

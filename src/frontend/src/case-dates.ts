@@ -10,8 +10,10 @@ import { clockWall, parseInstant, wallToInstant, type LogClock } from "./log-clo
 import { readColumns } from "./event-codes";
 import { cellAt, eventsIn, leanLog } from "./lean-cases";
 import { plannedColumnName } from "./csv-column-guess";
+import { closesDeal } from "./csv-deals";
 import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, type Slices } from "./slices";
+import { onlyOpen } from "./still-open";
 import { ascending } from "./sorted";
 import type { Trace } from "./types";
 
@@ -75,7 +77,7 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
   const found = new Map<string, CaseDate>();
   for (const [id, { level, key, filled: cells, dates }] of seen) {
     if (key === SEEN_UNTIL) continue;
-    const begins = startDateName(key) && plannedColumnName(key), named = !begins && deadlineName(key);
+    const begins = startDateName(key) && plannedColumnName(key), named = !begins && (deadlineName(key) || onlyOpen() && closesDeal(key));
     if (dates < 0.9 * cells || (!named && !begins && (startDateName(key) || TOUCHED.test(key)))) continue;
     yield;
     const texts: (string | null)[] = new Array(size).fill(null);

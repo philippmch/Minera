@@ -171,8 +171,9 @@ describe("round LM-C359: a service desk's list of its open tickets", () => {
     const jira = ["Issue key", "Created", "Priority", "Status", "Project", "Assignee", "Last modified"];
     expect(dateOf(jira, rows(["Backlog", "Selected for Development", "Blocked", "In Review", "Ready for QA"]), "Last modified")).toMatchObject({ status: "Status" });
   });
-  it("is not where a status says that some are over, or nothing of something being done", () => {
-    expect(dateOf(HEAD, rows([...STATES, "Resolved"]), "Updated")?.status).toBeUndefined();
+  it("is not where a status says nothing of something being done", () => {
+    // Round LM-C363: where some are over it is, too (usability-lmc363.test.ts).
+    expect(dateOf(HEAD, rows([...STATES, "Resolved"]), "Updated")?.status).toBe("State");
     expect(dateOf(HEAD, rows(["Active", "Pending"]), "Updated")?.status).toBeUndefined();
     expect(dateOf(HEAD.map((name) => name === "Updated" ? "Last viewed" : name), rows(STATES), "Last viewed")?.status).toBeUndefined();
   });
