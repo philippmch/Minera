@@ -125,7 +125,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "unusual" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "tables" | "steps" | "resources";
+export type ReportSectionId = "summary" | "processes" | "unusual" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "tables" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; }
 
@@ -139,6 +139,7 @@ export interface Report {
 
 export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] = [
   { id: "summary", title: "In short" },
+  { id: "processes", title: "In one process alone" },
   { id: "unusual", title: "Beside the earlier export" },
   { id: "map", title: "Process map" },
   { id: "variants", title: "Most common paths" },
@@ -635,7 +636,9 @@ function withoutStepTexts(f: ReportFindings): ReportFindings {
 }
 
 /** Round LM-C326: that each of several processes in a log has steps of its own is one line, and not one for each of them. */
-const withoutKindWays = (f: ReportFindings): ReportFindings => f.kindWays && f.outcomes ? { ...f, outcomes: f.outcomes.filter(({ key, step, twin }) => !saidByWays(f.kindWays, key, [step, twin])) } : f;
+const withoutKindWays = (f: ReportFindings): ReportFindings => f.kindWays && f.outcomes ? { ...f, outcomes: f.outcomes.filter((item) => !saidByWays(f.kindWays, item.key, [item.step, item.twin]) && !laidOut(f.kindWays!, item)) } : f;
+/** Round SP: "100% of the cases with Ticket type “Incident” go through “Ticket opened”, none of the others; also with “Service request” (100%)": a step two of four processes have is how those are laid out as well. */
+const laidOut = ({ label }: KindWays, { key, held, cases, othersHeld, others, before }: OutcomeStandOut): boolean => { const [less, more] = [held / cases, othersHeld / others].sort((a, b) => a - b); return key === label && before === undefined && less <= 0.02 && more >= 0.8; };
 
 /** Round SD: nor each of four countries by itself, whose parcels alone go through customs and take longer for it. */
 function withoutTheirs(f: ReportFindings): ReportFindings {

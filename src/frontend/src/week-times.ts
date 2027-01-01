@@ -60,7 +60,7 @@ import { stepColumnSlices, type StepColumn } from "./step-columns";
 import { comesTo, firstTwin, lastThere } from "./step-twins";
 import { calendarSeconds } from "./calendar-seconds";
 import { quantile, workingDuration } from "./timing-overview";
-import { saidByWayBefore } from "./way-before";
+import { cameToItBefore, saidByWayBefore } from "./way-before";
 import { workCalendarSlices } from "./work-calendar";
 import { scheduleDayHours } from "./working-hours";
 
@@ -700,7 +700,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   function byWay({ what, best: { window }, asked: { places, does, cases } }: Candidate): boolean {
     if (what.kind !== "step" || what.at === undefined || what.next || what.instead !== undefined) return false;
     const { at } = what;
-    return saidByWayBefore(table, cases, Array.from(cases, (index) => offsets[index] + steps.subarray(offsets[index], offsets[index + 1]).indexOf(at)), Array.from(places, (place) => Number(inside(window, place))), does);
+    const done = Array.from(cases, (index) => offsets[index] + steps.subarray(offsets[index], offsets[index + 1]).indexOf(at)), own = Array.from(places, (place) => Number(inside(window, place)));
+    return cameToItBefore(table, cases, done, own.map((told) => 1 - told), does, what.step) || saidByWayBefore(table, cases, done, own, does);
   }
 
   /** Round LM-C171: the steps cases come to later on, by when they first came to each of the others: what is put in at a weekend and rolled back. */

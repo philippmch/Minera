@@ -13,6 +13,7 @@ import { oddLines } from "../usual-lines";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { FoundCases } from "../finding-cases";
 import type { MineraExport, Trace } from "../types";
+import { EachProcess } from "./EachProcess";
 import { KeepMainSteps } from "./MainStepsOffer";
 import { openAtPart } from "./PageSections";
 import { TooManySteps } from "./TooManySteps";
@@ -64,6 +65,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   const odd = useOddCases({ data, traces, wanted: said !== null && said !== false && !filtered, logEnd: logSpan?.[1] ?? null }), besideWay = useWayBeside({ traces, whole: filtered ? wholeFlatCases(wholeId) : null, wanted: said !== null && said !== false && filtered });
   const oddly = useMemo(() => said ? [...oddLines(odd, said.shown, { besides: said.besides }), ...(besideWay ? [besideWay] : [])] : [], [odd, said, besideWay]);
   const keep = onFilter && ((cases: FoundCases) => onFilter(cases.request(traces)));
+  const shown = useMemo(() => said ? [...said.shown, ...oddly] : [], [said, oddly]);
   if (said && !said.shown.length && !oddly.length) return null;
   return (
     <details className="panel in-short reveal" open={open} aria-label="In short" onToggle={(event) => {
@@ -72,7 +74,8 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
     }}>
       <summary><h2>In short</h2></summary>
       {said ? <>
-        <Parts items={[...said.shown, ...oddly]} hold={setTargets} keep={keep} busy={busy} />
+        <Parts items={shown} hold={setTargets} keep={keep} busy={busy} />
+        {findings?.kindWays && <EachProcess request={request} told={shown} keep={keep} busy={busy} />}
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
       </> : few ? <>
         {few.length > 0 && <Sentences items={few} hold={setTargets} keep={keep} busy={busy} />}

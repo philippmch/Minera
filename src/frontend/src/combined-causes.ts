@@ -1075,23 +1075,29 @@ function staysWithin({ of, bins }: Facet, side: Int8Array, does: Uint8Array, { c
  * What is left of the difference among cases of one kind is then little. A column that decides the step wholly may only say
  * that it was taken.
  */
-function onlyItsKind(kinds: readonly Pick<Facet, "of" | "bins">[], side: Int8Array, values: Float64Array): boolean {
+const onlyItsKind = (kinds: readonly Pick<Facet, "of" | "bins">[], side: Int8Array, values: Float64Array): boolean => kindBehind(kinds, side, values) !== undefined;
+/** The first of these kinds it only names, if any. */
+function kindBehind<T extends Pick<Facet, "of" | "bins">>(kinds: readonly T[], side: Int8Array, values: Float64Array): T | undefined {
   const mean = (of: number) => { let sum = 0, cases = 0; for (let index = 0; index < side.length; index++) if (side[index] === of) { sum += values[index]; cases++; } return { cases, mean: sum / cases }; };
   const own = mean(1), all = own.mean - mean(0).mean;
-  return kinds.some(({ of, bins }) => {
+  return kinds.find(({ of, bins }) => {
     const count = new Float64Array(2 * (bins + 1)), sum = new Float64Array(count.length);
     for (let index = 0; index < side.length; index++) if (side[index] >= 0) { const at = 2 * (of[index] + 1) + side[index]; count[at]++; sum[at] += values[index]; }
-    let compared = 0, weights = 0, gap = 0, decides = true;
-    for (let at = 0; at < count.length; at += 2) {
-      const share = (sum[at] + sum[at + 1]) / (count[at] + count[at + 1]);
-      if (count[at] + count[at + 1] >= SAME_KIND && share !== 0 && share !== 1) decides = false;
-      if (!count[at + 1] || count[at] < SAME_KIND) continue;
-      const weight = count[at] * count[at + 1] / (count[at] + count[at + 1]);
-      compared += count[at + 1]; weights += weight;
-      gap += weight * (sum[at + 1] / count[at + 1] - sum[at] / count[at]);
-    }
-    return !decides && compared >= BESIDE_KIND * own.cases && gap / weights * Math.sign(all) < LEFT_KIND * Math.abs(all);
+    return namesKind(count, sum, own.cases, all);
   });
+}
+/** The same of cases counted by kind, each time those without both things and then those with them (`own` of them); `all`: how far apart the two are as a whole. */
+function namesKind(count: Float64Array, sum: Float64Array, own: number, all: number): boolean {
+  let compared = 0, weights = 0, gap = 0, decides = true;
+  for (let at = 0; at < count.length; at += 2) {
+    const share = (sum[at] + sum[at + 1]) / (count[at] + count[at + 1]);
+    if (count[at] + count[at + 1] >= SAME_KIND && share !== 0 && share !== 1) decides = false;
+    if (!count[at + 1] || count[at] < SAME_KIND) continue;
+    const weight = count[at] * count[at + 1] / (count[at] + count[at + 1]);
+    compared += count[at + 1]; weights += weight;
+    gap += weight * (sum[at + 1] / count[at + 1] - sum[at] / count[at]);
+  }
+  return !decides && compared >= BESIDE_KIND * own && gap / weights * Math.sign(all) < LEFT_KIND * Math.abs(all);
 }
 
 /**
@@ -1179,6 +1185,18 @@ function sidesOf(a: Facet, own: Range, b: Facet, other: Range): Int8Array {
   for (let index = 0; index < size; index++) side[index] = a.of[index] < 0 || b.of[index] < 0 ? -1 : inA[a.of[index]] + inB[b.of[index]];
   return side;
 }
+/** The cases that are over by the bins they are in of two things, and how many of them do it; `kind`: and by what they are of a third, the ones it says nothing of first. */
+function countCells(a: Facet, b: Facet, over: Uint8Array, does: Uint8Array, { out, kind }: { /** Cases left out. */ out?: Uint8Array; kind?: Facet } = {}): { cases: Int32Array; held: Int32Array } {
+  const { of: ofA } = a, { of: ofB, bins } = b, deep = kind ? kind.bins + 1 : 1, cases = new Int32Array(a.bins * bins * deep), held = new Int32Array(cases.length);
+  for (let index = 0; index < over.length; index++) {
+    if (!over[index] || out?.[index] || ofA[index] < 0 || ofB[index] < 0) continue;
+    const cell = (ofA[index] * bins + ofB[index]) * deep + (kind ? kind.of[index] + 1 : 0);
+    cases[cell]++; held[cell] += does[index];
+  }
+  return { cases, held };
+}
+/** Cells of such counts kept at once. */
+const CELLS_KEPT = 4_000_000, MOST_CELLS = 200_000;
 /** The cases that are over on each side, and how many of them do it. */
 function countSides(side: Int8Array, over: Uint8Array, does: Uint8Array): { cases: number[]; held: number[] } {
   const cases = [0, 0, 0, 0], held = [0, 0, 0, 0];
@@ -1351,6 +1369,36 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   const rank = ({ a, b, weight }: Candidate) => weight * ([a, b].some(({ at, moment }) => at && !moment) ? BY_WHOM : 1);
   const plainly = errorsAmong(Math.max(1, looked)), byTime = errorsAmong(Math.max(1, looked + timed)), told: CombinedCause[] = [], sides: Int8Array[] = [], out = new Uint8Array(size);
   const byNumber = new Map<Facet, Int32Array>(), numbersInOrder = (facet: Facet) => byNumber.get(facet) ?? byNumber.set(facet, timesInOrder(facet.numbers!)).get(facet)!, tried = new Set<string>();
+  /**
+   * Round SP: of the cases that are over (and came to the step at `gate`), how many lie on each side, and how many of them go through the step. Thousands of ranges of the same two
+   * columns are asked for the same step, each of which went through every case: of 90,000 stays in a hospital that took 40 s. They are counted by both columns' values once.
+   */
+  const tables = new Map<string, ReturnType<typeof countCells>>(), placeOf = new Map(facets.map((facet, at) => [facet, at]));
+  let cellsKept = 0;
+  const cellsOf = (a: Facet, b: Facet, step: number, gate: number | undefined, does: Uint8Array, more: { untold?: boolean; kind?: Facet } = {}) => {
+    // A limit of a number's own (fromOwnLimit) is asked for once.
+    const places = [a, b, ...(more.kind ? [more.kind] : [])].map((facet) => placeOf.get(facet)), name = places.includes(undefined) ? null : [step, gate, more.untold ? told.length : 0, ...places].join(" ");
+    const known = name === null ? undefined : tables.get(name);
+    if (known) return known;
+    const made = countCells(a, b, gate === undefined ? over : overAt(gate), does, { kind: more.kind, ...(more.untold ? { out } : {}) });
+    if (name === null) return made;
+    if (cellsKept > CELLS_KEPT) { tables.clear(); cellsKept = 0; }
+    tables.set(name, made); cellsKept += made.cases.length;
+    return made;
+  };
+  const countedSides = (a: Facet, own: Range, b: Facet, other: Range, step: number, gate: number | undefined, does: Uint8Array, /** Without the cases already told of. */ untold = false): { cases: number[]; held: number[] } => {
+    const table = cellsOf(a, b, step, gate, does, { untold }), cases = [0, 0, 0, 0], held = [0, 0, 0, 0];
+    for (let row = 0, cell = 0; row < a.bins; row++) for (let column = 0, outside = within(own, row) ? 0 : 2; column < b.bins; column++, cell++) { const side = outside + (within(other, column) ? 0 : 1); cases[side] += table.cases[cell]; held[side] += table.held[cell]; }
+    return { cases, held };
+  };
+  /** Whether the two only name this kind of case (onlyItsKind), by the counts alone; no where these would be too many. */
+  const namesThis = (kind: Facet, a: Facet, own: Range, b: Facet, other: Range, step: number, gate: number | undefined, does: Uint8Array, { cases, held }: { cases: number[]; held: number[] }): boolean => {
+    const deep = kind.bins + 1;
+    if (a.bins * b.bins * deep > MOST_CELLS) return false;
+    const table = cellsOf(a, b, step, gate, does, { kind }), count = new Float64Array(2 * deep), sum = new Float64Array(2 * deep);
+    for (let row = 0, cell = 0; row < a.bins; row++) for (let column = 0, mine = within(own, row); column < b.bins; column++) { const both = Number(mine && within(other, column)); for (let at = 0; at < deep; at++, cell++) { count[2 * at + both] += table.cases[cell]; sum[2 * at + both] += table.held[cell]; } }
+    return namesKind(count, sum, cases[0], held[0] / cases[0] - (held[1] + held[2] + held[3]) / (cases[1] + cases[2] + cases[3]));
+  };
   /** How long the cases of each side take or wait there: 0 both things, 1 and 2 one of them alone, 3 neither. */
   const timesTold = (way: number, side: Int8Array, causes: CombinedCause["causes"]): NonNullable<CombinedCause["waits"]> => {
     const { from, to, waits, same, raw } = ways[way], part = (which: (index: number) => boolean) => sortedBy(placesOf(way), waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));
@@ -1372,6 +1420,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     const alones = ([0, 1] as const).map((at) => ({ cases: alone[at].length, median: typical((place) => place === at + 1, alone[at]) })) as [Wait, Wait];
     return { from, to, cases: both.length, median: typical((place) => place === 0, both), others: others.length, othersMedian: typical((place) => place > 0, others), alone: alones, ...(same && !asTheyAre ? { same } : {}), ...(mostly ? { mostly } : {}) };
   };
+  let behind: Facet | undefined;
   for (const candidate of candidates.sort((x, y) => rank(y) - rank(x))) {
     const { step, gate: only, way, kind, weight } = candidate;
     if (told.length === TOLD) break;
@@ -1389,7 +1438,28 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (tried.has(asked)) continue;
       tried.add(asked);
     }
-    const at = a.at ?? b.at;
+    const at = a.at ?? b.at, does = step === undefined ? null : going(step, at), before = step === undefined || only !== undefined ? undefined : gateOf[step] ?? (again[step] ? undefined : (yield* gatesOf())[step].find((gate) => !again[gate]));
+    let cases: number[] = [], held: number[] = [], more = 0;
+    if (does) {
+      // Most of them end here: by their counts alone, before anything is asked of each case.
+      ({ cases, held } = countedSides(a, own, b, other, step!, only, does));
+      if (!together(held[0] / cases[0], held[1] / cases[1], held[2] / cases[2], held[3] / cases[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors))) continue;
+      // Round LM-C185: who comes to the step at all is told of the one it comes after.
+      const there = before === undefined ? undefined : countedSides(a, own, b, other, step!, before, does);
+      if (there && (Math.min(...there.cases) >= FEWEST_BOTH ? !apartThere(there) : onlyComesTo(there.cases, cases))) continue;
+      const shares = held.map((value, place) => value / cases[place]) as [number, number, number, number];
+      // Two that each add their share make up for the most of it by themselves.
+      if (Math.abs(shares[0] - shares[1] - shares[2] + shares[3]) < ADDED * Math.sqrt(shares.reduce((sum, share, place) => sum + Math.max(0.02, share * (1 - share)) / cases[place], 0))) continue;
+      more = Math.sign(shares[0] - shares[3]);
+      // What is left of it without the cases already told of. Round LM-C191: from the nearer of the two also where fewer do, and the same way: a role and a team
+      // that are the same people were told one after the other, as the two dozen cases left went the other way.
+      if (told.length) {
+        const { cases: few, held: still } = countedSides(a, own, b, other, step!, only, does, true), left = still.map((value, place) => value / few[place]) as [number, number, number, number];
+        if (Math.min(...few) < FEWEST_BOTH || Math.sign(left[0] - left[1]) !== more || beyond(left) < LEFT * beyond(shares) || !together(...left)) continue;
+      }
+      // Round SP: what the kind of case behind the last one is behind as well: of 1,211 pairs in a hospital's log nearly all were whose stay is an emergency, asked at last after ten other questions to every case.
+      if (behind && behind !== candidate.a && behind !== candidate.b && namesThis(behind, a, own, b, other, step!, only, does, { cases, held })) continue;
+    }
     let side = sidesOf(a, own, b, other);
     // Both: 0; the first alone: 1; the second alone: 2; neither: 3.
     let causes: readonly [Cause, Cause] = [own.cause, other.cause];
@@ -1399,18 +1469,14 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     const kinds = asKinds.filter((kind) => kind !== candidate.a && kind !== candidate.b);
     // Round LM-C263: values side by side are told together only where each of them is so by itself, beside those of the other thing without them.
     if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.counted && range.from !== range.to && !eachAlike(facet, range, side, step === undefined ? (index) => ways[way!].waits[index] : ((does) => (index: number) => over[index] ? does[index] : NaN)(going(step, undefined)), step === undefined))) continue;
-    if (step !== undefined) {
+    if (step !== undefined && does) {
       // Round LM-C250: of all cases hardly any is refunded before the goods are inspected, but a quarter of the Dutch are. That those inspected on
       // a Friday "go through “Refund calculated”" less often was that the Friday is the day after they are paid.
       const timed = a.moment ? a : b.moment ? b : null;
       if (timed && steps[step] !== timed.step && cameBefore(read, step, timed.at!, side)) continue;
-      const does = going(step, at), over = only === undefined ? read.over : overAt(only), count = (which: (index: number) => boolean) => { const cases = [0, 0, 0, 0], held = [0, 0, 0, 0]; for (let index = 0; index < size; index++) if (side[index] >= 0 && over[index] && which(index)) { cases[side[index]]++; held[side[index]] += does[index]; } return { cases, held }; };
-      let { cases, held } = countSides(side, over, does);
+      const over = only === undefined ? read.over : overAt(only), count = (which: (index: number) => boolean) => { const cases = [0, 0, 0, 0], held = [0, 0, 0, 0]; for (let index = 0; index < size; index++) if (side[index] >= 0 && over[index] && which(index)) { cases[side[index]]++; held[side[index]] += does[index]; } return { cases, held }; };
       const shares = held.map((value, place) => value / cases[place]);
-      // Round LM-C185: who comes to the step at all is told of the one it comes after.
-      const before = only === undefined ? gateOf[step] ?? (again[step] ? undefined : (yield* gatesOf())[step].find((gate) => !again[gate])) : undefined, there = before === undefined ? undefined : countSides(side, overAt(before), does);
-      if (there && (Math.min(...there.cases) >= FEWEST_BOTH ? !apartThere(there) : onlyComesTo(there.cases, cases))) continue;
-      if (!together(shares[0], shares[1], shares[2], shares[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors)) || cases[0] < PLENTY && !beyondLuck(held[0], cases[0], held[1] + held[2] + held[3], cases[1] + cases[2] + cases[3], errors + (causes.some(ofADay) ? SURER : 0))) continue;
+      if (cases[0] < PLENTY && !beyondLuck(held[0], cases[0], held[1] + held[2] + held[3], cases[1] + cases[2] + cases[3], errors + (causes.some(ofADay) ? SURER : 0))) continue;
       // Round LM-C203: "with carrier “Polar” and boxes of 18 or more": that carrier's boxes get warm more often, and each of them as often in a small delivery
       // as in a large one. So with "destination “Hospital”", whose deliveries are the large ones, by the column that counts the boxes, and with a large invoice.
       // Where the cases of the others come to it no more often for being larger, it is not the size alone.
@@ -1426,18 +1492,11 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         const only = count((index) => side[index] === 0 && facet.of[index] === bin);
         return only.cases[0] >= FEWEST && Math.abs(only.held[0] / only.cases[0] - shares[0]) > Math.abs(only.held[0] / only.cases[0] - (shares[0] > shares[3] ? Math.max(shares[1], shares[2]) : Math.min(shares[1], shares[2])));
       }))) continue;
-      // Two that each add their share make up for the most of it by themselves.
-      if (Math.abs(shares[0] - shares[1] - shares[2] + shares[3]) < ADDED * Math.sqrt(shares.reduce((sum, share, place) => sum + Math.max(0.02, share * (1 - share)) / cases[place], 0))) continue;
-      const more = Math.sign(shares[0] - shares[3]), worst = worstWeeks(read, side, (index) => (does[index] === 1) === more > 0, (index) => over[index] === 1, more > 0 ? Math.max(shares[1], shares[2]) : 1 - Math.min(shares[1], shares[2]));
+      const worst = worstWeeks(read, side, (index) => (does[index] === 1) === more > 0, (index) => over[index] === 1, more > 0 ? Math.max(shares[1], shares[2]) : 1 - Math.min(shares[1], shares[2]));
       if (worst.size) { const rest = count((index) => side[index] !== 0 || !worst.has(read.weeks[index])); if (rest.cases[0] < FEWEST / 2 || !together(...rest.held.map((value, place) => value / rest.cases[place]) as [number, number, number, number])) continue; }
-      // What is left of it without the cases already told of. Round LM-C191: from the nearer of the two also where fewer do, and the same way: a role and a team
-      // that are the same people were told one after the other, as the two dozen cases left went the other way.
-      if (told.length) {
-        const { cases: few, held: does } = count((index) => !out[index]), left = does.map((value, place) => value / few[place]) as [number, number, number, number];
-        if (Math.min(...few) < FEWEST_BOTH || Math.sign(left[0] - left[1]) !== more || beyond(left) < LEFT * beyond(shares) || !together(...left)) continue;
-      }
       if (onlyOtherMonths(does, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), periods)) continue;
-      if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), Float64Array.from(does))) continue;
+      const named = kinds.length ? kindBehind(kinds, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), Float64Array.from(does)) : undefined;
+      if (named) { behind = named; continue; }
       // Round LM-C254: a system confirms the cover of broken windscreens at any hour, people that of the others from 8 to 17 h: "22% of the cases with amount under 1,300 and
       // “Cover confirmed” between 11:00 and 23:00 go through “Estimate received”" was who had confirmed it, and nothing of the hour.
       if (timed) {

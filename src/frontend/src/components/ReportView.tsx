@@ -6,10 +6,11 @@ import type { OverdueRows } from "../overdue-rows";
 import { downloadBlob } from "../download";
 import { figuresCover, sheetWords } from "../workbook-cover";
 import { heldBeside } from "../held-beside";
+import { processesSection } from "../each-process";
 import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { firstSections, inShortSoFar, inShortSoon, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId, type SummaryItem } from "../report";
+import { firstSections, inShort, inShortSoFar, inShortSoon, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId, type SummaryItem } from "../report";
 import { partAsked } from "../report-part";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
 import { printReport } from "../report-print";
@@ -30,6 +31,7 @@ import { ReportTemplates, useReportTemplates } from "./ReportTemplates";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { TooManySteps } from "./TooManySteps";
+import { useEachProcess } from "./EachProcess";
 import { useUsualWay } from "./useUsualWay";
 import { withSection, type CheckRequests } from "../usual-way";
 import { useGroupsSection } from "./useGroupsSection";
@@ -133,7 +135,11 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const usual = useUsualWay({ data, requests: many ? null : checks, traces, ready, logEnd: logSpan?.[1] ?? null, span: logSpan, clock: findings?.clock ?? null, small });
   // Round QM: the groups of Clustering.
   const groups = useGroupsSection({ data, available: checks !== null && !many, traces, ready, small }), asking = [usual, groups];
-  const sections = useMemo(() => findings && !waiting ? withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null) : null, [held, findings, many, waiting, own, usual.section, groups.section]);
+  // Round SP: what is only so in one of the log's processes, where it holds several; nothing waits for it that leaves it out.
+  const perProcess = useEachProcess(request, findings !== null && !many && Boolean(findings.kindWays) && !off.has("processes"));
+  const alone = useMemo(() => { if (!perProcess?.done || !findings) return null; const { shown, besides } = inShort(findings); return processesSection(perProcess.found, [...shown, ...besides]); }, [perProcess, findings]);
+  const looking = perProcess !== null && !perProcess.done && !off.has("processes");
+  const sections = useMemo(() => findings && !waiting ? withSection(withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), alone), usual.section), groups.section), held?.section ?? null) : null, [held, findings, many, waiting, own, alone, usual.section, groups.section]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
     sections: all.filter((section) => !isOff(section)),
@@ -160,7 +166,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
   const [templates, setTemplates] = useReportTemplates();
   /** The report is not whole while a section asked for is being worked out. */
-  const unready = !report || asking.some(({ waiting: still }) => still);
+  const unready = !report || looking || asking.some(({ waiting: still }) => still);
   const file = (title?.trim() || `${name} - process report`).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "process report"; // eslint-disable-line no-control-regex
   /** Round LM-C230: a slide is wide and low: it shows a map of its own, unless the one set on the Process map was asked for. */
   const forSlides = (): Report => {
@@ -196,6 +202,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
             {REPORT_SECTIONS.map(({ id }) => {
               if (id === "usual") return usual.title && <label key={id} title="Checks every case against the way most of them go, and says what the others do instead and since when"><input type="checkbox" checked={usual.wanted} onChange={() => usual.onWanted(!usual.wanted)} /> {usual.title}</label>;
               if (id === "groups") return groups.title && <label key={id} title="Puts cases with similar steps and values together, and says what sets each group apart: the groups Clustering shows"><input type="checkbox" checked={groups.wanted} onChange={() => groups.onWanted(!groups.wanted)} /> {groups.title}</label>;
+              // Left out, it is not worked out either, and is offered all the same.
+              if (id === "processes" && off.has(id) && findings?.kindWays && !many) return <label key={id} title="What is only so in one of the processes in this log"><input type="checkbox" checked={false} onChange={() => toggle(id)} /> {REPORT_SECTIONS.find((section) => section.id === id)!.title}</label>;
               const section = sections.find((item) => item.id === id);
               return section && <label key={id}><input type="checkbox" checked={!isOff(section)} onChange={() => toggle(id)} /> {section.title}</label>;
             })}
@@ -217,6 +225,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
               return [...[...sheets, ...asking.flatMap(({ tables: own }) => own)].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
             }} />}
         </div>
+        {looking && report && <p className="filters-hint" role="status">Looking at each process by itself… The report can be downloaded once it is done. <button type="button" className="link-button" onClick={() => toggle("processes")}>Leave this out</button></p>}
         {usual.waiting && report && <p className="filters-hint" role="status">Checking the cases against {usual.title === "Cases against the model" ? "the model" : "the usual way"}… The report can be downloaded once it is done.</p>}
         {groups.waiting && report && <p className="filters-hint" role="status">Grouping the cases… The report can be downloaded once it is done.</p>}
         {asking.map(({ title: of, error }) => error && <p key={of} className="pnml-error" role="alert">“{of}” is missing: {error}</p>)}

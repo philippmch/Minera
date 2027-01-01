@@ -3819,6 +3819,10 @@ a.btn-ghost { text-decoration: none; }
 .in-short :is(a, .in-short-keep):has(+ .in-short-keep) { margin-right: 10px; }
 .in-short-more { margin: 0; }
 /* Round QM: how the process goes beside what stands out in it; below it where there is no room. */
+.each-process { margin: 12px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.each-process h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-70); }
+.each-process-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 8px 0 3px; font-size: 14px; }
+.each-process-name span { font-size: 13px; color: var(--ink-45); }
 .in-short-parts { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 8px 40px; margin-bottom: 6px; }
 .in-short-parts h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-70); }
 .in-short-parts > section + section { padding-left: 24px; border-left: 1px solid var(--line); }

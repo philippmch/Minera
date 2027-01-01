@@ -78,7 +78,7 @@ export const nothingElse = (applied: FilterOptions | null, key: string): boolean
 
 /** What one process by itself tells on a view that all together do not. */
 export const WHY_ONE: Readonly<Partial<Record<string, string>>> = {
-  log: "“In short” is about all of them together. Pick one and it says what stands out in that one.",
+  log: "“In short” begins with all of them together. Pick one and every view is of that one alone.",
   report: "The report is about all of them together. Pick one for a report on that one.",
   model: "The diagram is of all of them together. Pick one to see how it goes by itself.",
   conformance: "All of them are held against one model together, which then allows nearly anything. Pick one to check it by itself.",

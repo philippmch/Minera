@@ -31,3 +31,18 @@ export function saidByWayBefore({ names, offsets, steps }: Pick<FlatCases, "name
   }
   return false;
 }
+
+/**
+ * Round SP: whether the cases that do not go on to a step had mostly come to it before (`beside`: those not told of). "95% of the cases with “Consent signed” between 7:00 and 18:00
+ * go through “Moved to ward”, none of the others" was that who signs too late signs in the evening after the surgery, on the ward.
+ */
+export function cameToItBefore({ offsets, steps }: Pick<FlatCases, "offsets" | "steps">, cases: ArrayLike<number>, at: ArrayLike<number>, beside: ArrayLike<number>, does: ArrayLike<number>, to: number): boolean {
+  let left = 0, before = 0;
+  for (let place = 0; place < cases.length; place++) if (beside[place] && !does[place]) {
+    left++;
+    for (let event = offsets[cases[place]]; event < at[place]; event++) if (steps[event] === to) { before++; break; }
+  }
+  return left > 0 && before >= BEFORE * left;
+}
+/** The part of them that had. */
+const BEFORE = 0.5;
