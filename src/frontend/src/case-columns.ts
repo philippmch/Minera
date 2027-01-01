@@ -36,6 +36,8 @@ export interface CaseColumn {
   late?: true;
   /** Round LM-C303: some cases have another value in their last row than in their first ("app version"): `of` is where they are now. */
   changes?: true;
+  /** Round SH: its values are names that do a step as well, but only one or two of many: an insurer or a handling company, not whoever has the case in hand. */
+  firm?: true;
 }
 
 /** By "case:Priority" (a case attribute) or "event:Priority" (a column of the rows), as the breakdowns name them. */
@@ -97,7 +99,9 @@ const HOW_LATE = /(^|[^\p{L}])(delay|lateness|tardiness|retard|ritardo|retraso|v
  * Round OY: whether a column of numbers says how late a case was. "Cases with NAS_DELAY “0.00” typically wait 22 minutes from “Dep” to “Wheels
  * off”, the others 17" has it the wrong way round, and hid that the flights from Chicago do.
  */
-export const saysDelay = (label: string): boolean => HOW_LATE.test(spaced(label));
+export const saysDelay = (label: string): boolean => HOW_LATE.test(spaced(label)) && !BROUGHT_ALONG.test(spaced(label));
+/** Round SH: "inbound_delay", "Previous delay (min)": a delay the case came with, which makes it miss its slot. */
+const BROUGHT_ALONG = /(^|[^\p{L}])(inbound|incoming|previous|prior|upstream|feeder|initial)([^\p{L}])/iu;
 /** Round LM-C217: "arrival_date_week_number", "Order month", "Quartal": which part of the year it was. */
 const WHEN = /(^|[^\p{L}])(week|month|quarter|year|kw|kalenderwoche|woche|monat|quartal|jahr|semaine|mois|trimestre|ann[ée]e|semana|mes|a[ñn]o)( (number|no|nr|num|of (the )?year))?$/iu;
 /** Whether a column only says when: "Since January 81% of the cases with week under 15 …" tells that January has the weeks under 15. */
@@ -151,10 +155,35 @@ export const verdicts = (values: readonly { value: string }[] | undefined): bool
 /**
  * Round LM-C140: the columns that say what kind of case each is: not what came of it, and not in whose hands it is
  * ("Recruiter"): held against others with the same recruiter nobody has anyone beside them. `people`: in small letters.
+ * Round SH: `firms`: also those that name a firm whose people do most of it (`withFirmsSlices`).
  */
-export function kindColumns(columns: CaseColumns | undefined, people: readonly string[]): CaseColumn[] {
+export function kindColumns(columns: CaseColumns | undefined, people: readonly string[], firms = false): CaseColumn[] {
   const known = new Set(people);
-  return [...columns?.values() ?? []].filter(({ label, values }) => values.length > 1 && !saysOutcome(label) && !saysWhether(label, values) && 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length);
+  return [...columns?.values() ?? []].filter(({ label, values, firm }) => values.length > 1 && !saysOutcome(label) && !saysWhether(label, values) && (firms && firm || 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length));
+}
+
+/** The part of the steps of its cases a firm does at most, and the part others do at least. */
+const A_FIRM_DOES = 0.25, OTHERS_DO = 0.5;
+/**
+ * Round SH: marks the columns that name a firm. Aircraft of one handling company wait 34 minutes to be cleaned between 5:00 and 8:00: as "Skyhand" pushes them back in its own name
+ * the column "handler" was taken for whose hands they are in, and the wait was told in four lines of four of its teams.
+ */
+export function* withFirmsSlices(columns: CaseColumns, { offsets, people }: { offsets: ArrayLike<number>; people?: { names: readonly string[]; of: ArrayLike<number> } }): Slices<CaseColumns> {
+  if (!people) return columns;
+  const known = new Map(people.names.map((name, at) => [name, at])), out = new Map(columns);
+  for (const [id, column] of columns) {
+    const doers = column.values.map((value) => known.get(value.trim().toLowerCase()) ?? -1);
+    if (!doers.length || 2 * doers.filter((doer) => doer >= 0).length < doers.length) continue;
+    let all = 0, own = 0, others = 0;
+    yield* inChunks(column.of.length, (from, to) => { for (let index = from; index < to; index++) {
+      const doer = column.of[index] === NO_VALUE ? -1 : doers[column.of[index]];
+      if (doer < 0) continue;
+      all += offsets[index + 1] - offsets[index];
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) if (people.of[at] === doer) own++; else if (people.of[at] >= 0) others++;
+    } });
+    if (own > 0 && own <= A_FIRM_DOES * all && others >= OTHERS_DO * all) out.set(id, { ...column, firm: true });
+  }
+  return out;
 }
 
 const plain = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -413,7 +442,7 @@ export function joinColumns(a: CaseColumns | undefined, b: CaseColumns | undefin
     const of = new Uint8Array(first.of.length + second.of.length);
     of.set(first.of);
     second.of.forEach((value, index) => { of[first.of.length + index] = value === NO_VALUE ? NO_VALUE : place[value]; });
-    joined.set(id, { label: first.label, values, of, tells: first.tells });
+    joined.set(id, { label: first.label, values, of, tells: first.tells, ...(first.firm && second.firm ? { firm: true as const } : {}) });
   }
   return joined;
 }

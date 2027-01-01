@@ -364,7 +364,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   const began = new Int32Array(size).fill(-1), start = { hour: new Uint8Array(size), day: new Uint8Array(size), month: new Uint8Array(byMonth ? size : 0) }, over: number[] = [];
   const noted = { at: placeList(), done: placeList(), cases: placeList(), seconds: numberList() };
   // Waits and how long each step took (`from`: -1), with each who did it (`who`; -1: with everybody), and from the last of the people on those of each value of a column.
-  const staff = people?.names.length ?? 0, kindsOf = kindColumns(columns, people?.names ?? []).filter(({ values, tells }) => tells && values.length <= MOST_KINDS), valued = kindsOf.flatMap((column) => column.values.map((_, value) => ({ column, value })));
+  const staff = people?.names.length ?? 0, kindsOf = kindColumns(columns, people?.names ?? [], true).filter(({ values, tells }) => tells && values.length <= MOST_KINDS), valued = kindsOf.flatMap((column) => column.values.map((_, value) => ({ column, value })));
   const spent = new Map<number, Spent>(), marked = (yield* stepColumnSlices(table)).filter(({ outcome }) => !outcome).flatMap((column) => column.values.map((_, value) => ({ column, value }))), before = staff + valued.length, marksFrom = before + staff, everybody = marksFrom + marked.length + 1, keyOf = (from: number, step: number, who: number) => ((from + 1) * width + step) * everybody + who + 1;
   // Round NW: found by a table of their places where that is not too large; a Map was asked twice for each event.
   const keys = (width + 1) * width * everybody, places = keys <= 4_000_000 ? new Int32Array(keys) : null, spots: (Spent | undefined)[] = [undefined];
@@ -1310,6 +1310,16 @@ export const withoutSaidOfDay = (combined: readonly CombinedCause[], week: reado
   // Round LM-C307: or how long a step itself takes: calls lie in the queue "Billing" on a Monday.
   return !week.some((item) => (item.kind === "wait" ? item.from === waits.from && item.to === waits.to : item.kind === "work" && waits.from === null && item.step === waits.to) && item.window.unit === "day" && isIt(item as WithWhom));
 });
+
+/**
+ * Round SH: times of the day at which those with one thing wait longer, without the ones who wait only where a step was left out. Nordia approves within three days with photos and in nine
+ * without, so what half of its cases wait says little: "5 days with Nordia where “Estimate sent” is between 9:00 and 18:00, 3.7 days at other times" came of a few more without then.
+ */
+export const withoutLeftOut = (week: readonly WeekFinding[], combined: readonly CombinedCause[]): WeekFinding[] => week.filter((item) => item.kind !== "wait" || !combined.some(({ causes, waits }) => {
+  const [other] = causes.filter(({ kind }) => kind !== "undone");
+  if (!waits || waits.from !== item.from || waits.to !== item.to || other?.kind !== "value" || causes.length < 2 || !causes.some(({ kind }) => kind === "undone")) return false;
+  return [item.by?.name, item.sent?.name, item.where?.value].some((name) => name !== undefined && `“${name.trim().toLowerCase()}”` === other.words.toLowerCase());
+}));
 
 /** How often cases start (`step` null), or a step is done, in each hour of each day of the week: 7 rows of 24. */
 export function* weekCountSlices({ offsets, steps, ends, starts }: Pick<FlatCases, "offsets" | "steps" | "ends" | "starts">, clock: LogClock, step: number | null): Slices<number[][]> {

@@ -37,13 +37,14 @@ import { onePart, partChangeSentence, partChangeSlices, partChangeTold, partReas
 import { withSameWorkSlices } from "./same-work";
 import { notCutAtEndSlices } from "./cut-at-end";
 import { onlyAsTheyLastSlices } from "./passing-values";
+import { cameBack } from "./came-back";
 import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, kindWithEffectTold, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { successionCases, successionTold, valueSuccessionSlices, type ValueSuccession } from "./value-succession";
 import { amongCases } from "./share-words";
 import { renamedMidwaySlices } from "./renamed-midway";
-import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
+import { same as sameDeed, shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
 import { beyondOwnersSlices, onlyWhoCameSlices, ownersSlices } from "./same-owners";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
@@ -489,7 +490,15 @@ const ALL_OF_IT = 0.75;
 /** Round LM-C130: what was otherwise for some months and passed again: how many cases came, how long they took and what of that is holidays, and what they did. */
 function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[], whole: GroupOverview | null, leavers: Leavers | null, groupings: readonly Grouping[]): Slices<void> {
   const took = leavers ? { ...when, seconds: when.seconds.map((seconds, index) => leavers.left[index] ? NaN : seconds) } : when, timed = leavers ? { ...took, of: when.of.map((at, index) => leavers.left[index] ? -1 : at) } : when;
-  const passed = yield* shareSpellSlices(cases, columns, kinds, took, new Set(cutAtStart), [...found.steps, ...found.ends ?? [], ...found.kinds], groupings), slow = (yield* slowSpellSlices(cases, columns, timed, measure)).filter((spell) => !beginsChange(spell, found, whole));
+  // Round SH: what is as before again by the end of the log is told as the months it was otherwise, where these are clear.
+  const changed = [...found.steps, ...found.ends ?? [], ...found.kinds], again = changed.flatMap((change) => { const from = change.limit || change.lastDone ? null : cameBack(change); return from === null ? [] : [{ change, turn: { ...change, at: from, periods: change.periods.map((period, at) => at < change.at ? { ...period, usable: false } : period) } }]; });
+  // A list of cases that are over has fewer of the long ones at its end, which is no way back either.
+  const turned = new Set(yield* notCutAtEndSlices(again.map(({ turn }) => turn), cases, when)), back = again.filter(({ turn }) => turned.has(turn)).map(({ change }) => change);
+  const passed = yield* shareSpellSlices(cases, columns, kinds, took, new Set(cutAtStart), changed.filter((change) => !back.includes(change)), groupings, back), slow = (yield* slowSpellSlices(cases, columns, timed, measure)).filter((spell) => !beginsChange(spell, found, whole));
+  const over = (change: ShareChange) => back.includes(change) && passed.some((spell) => sameDeed(spell.deed, change.deed) && (!spell.group || spell.group === change.group));
+  found.steps = found.steps.filter((change) => !over(change));
+  found.kinds = found.kinds.filter((change) => !over(change));
+  if (found.ends) { const ends = found.ends.filter((change) => !over(change)); if (ends.length) found.ends = ends; else delete found.ends; }
   let calendar: WorkCalendar | null = null;
   const daysOff = function* (): Slices<readonly string[]> { return (calendar ??= yield* workCalendarSlices(cases.table, clock)).daysOff; };
   const busy = yield* busySpellSlices(when, daysOff, kinds);

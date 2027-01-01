@@ -661,9 +661,11 @@ export type ComparisonText = string | { b: string };
 export interface Told { head: ComparisonText[]; rest: ComparisonText[]; why: ComparisonText[]; }
 export const inFull = ({ head, rest }: Told): ComparisonText[] => [...head, ...rest];
 export const inBrief = ({ head, why }: Told): ComparisonText[] => [...head, ...why];
+/** Round SH: the part of the first reason the second must be: "19 minutes more between … and 2.6 minutes more between …" only takes longer to read. */
+const WORTH = 0.15;
 /** " They spend 2 days more between “Send order” and “Goods receipt” and 3 hours more working on “Check”." Round LM-C279: nothing where a log has only two steps, as all of its time lies between them. */
 export const reasonsText = (reasons: readonly (Pick<TimeShare, "from" | "to"> & { gap: number })[], names: readonly string[], duration: (seconds: number) => string, spend = "spend"): string =>
-  reasons.length && !(names.length === 2 && reasons.every(({ from, to }) => from !== to)) ? ` They ${spend} ${oneWait(reasons, names, duration) ?? reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}.` : "";
+  reasons.length && !(names.length === 2 && reasons.every(({ from, to }) => from !== to)) ? ` They ${spend} ${oneWait(reasons, names, duration) ?? reasons.filter(({ gap }) => Math.abs(gap) >= WORTH * Math.abs(reasons[0].gap)).map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}.` : "";
 /**
  * Round LM-C285: "They spend 13 minutes more between “Started” and “Repaired” and 6.6 minutes more between “Started” and “Not repaired”" is one thing, as a repair
  * ends as one or the other: "20 minutes more between “Started” and “Repaired” or “Not repaired”". Null where they are not all from one step to the ways on from it.

@@ -16,7 +16,7 @@ import { againWords, deedSlices, endDeedSlices, kindDeedSlices, less, stepDeedSl
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { causeColumns, spellCauseSlices, type SpellCause } from "./spell-causes";
-import { clearestRun, joinedYears, over, passes, runsOf, whenWords, type Figures, type Run } from "./spells";
+import { clearestRun, joinedYears, over, passes, runsOf, SEASON, whenWords, type Figures, type Run } from "./spells";
 
 export interface ShareSpell {
   deed: CaseDeed;
@@ -52,22 +52,22 @@ interface Candidate { deed: number; part: LogPart | null; run: Run; gap: number;
 
 const apart = (errors: number) => (a: Figures, b: Figures) => wide(a.mean, b.mean) && Math.max(a.sum, b.sum) >= HOLDERS && sharesApart(a.sum, a.cases, b.sum, b.cases, errors) && meansDiffer(a.sum, a.square, a.cases, b.sum, b.square, b.cases, errors);
 
-/** `known`: what is told already as changed for good; `groupings`: the log's columns, among whose values a cause is looked for. */
-export function* shareSpellSlices(cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, cutAtStart: ReadonlySet<string>, known: readonly { deed: CaseDeed }[], groupings: readonly Grouping[] = []): Slices<ShareSpell[]> {
+/** `known`: what is told already as changed for good; `groupings`: the log's columns, among whose values a cause is looked for; `back`: what changed and is as before again by the end (`cameBack`), which may have lasted longer. */
+export function* shareSpellSlices(cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, cutAtStart: ReadonlySet<string>, known: readonly { deed: CaseDeed }[], groupings: readonly Grouping[] = [], back: readonly { deed: CaseDeed }[] = []): Slices<ShareSpell[]> {
   if (!passes(when.periods)) return [];
   const told = new Uint8Array(when.of.length), found: ShareSpell[] = [], causes = causeColumns(groupings), looked = [
     { deeds: yield* kindDeedSlices(cases, kinds, when), parts: [] },
     { deeds: yield* stepDeedSlices(cases, cutAtStart), parts: columns },
     { deeds: yield* endDeedSlices(cases), parts: columns },
   ];
-  for (const { deeds, parts } of looked) if (deeds) found.push(...yield* spellsOf(deeds, parts, cases, when, told, known, causes));
+  for (const { deeds, parts } of looked) if (deeds) found.push(...yield* spellsOf(deeds, parts, cases, when, told, known, causes, back));
   return found;
 }
 
-const same = (a: CaseDeed, b: CaseDeed) => a.kind === b.kind && (a.kind === "of" ? a.group.id === (b as typeof a).group.id && a.group.name.words === (b as typeof a).group.name.words : "step" in a && "step" in b && a.step === b.step);
+export const same = (a: CaseDeed, b: CaseDeed) => a.kind === b.kind && (a.kind === "of" ? a.group.id === (b as typeof a).group.id && a.group.name.words === (b as typeof a).group.name.words : "step" in a && "step" in b && a.step === b.step);
 
-function* spellsOf(deeds: Deeds, parts: readonly LogPart[], { table, running }: LogCases, when: CasePeriods, told: Uint8Array, known: readonly { deed: CaseDeed }[], causes: readonly Grouping[]): Slices<ShareSpell[]> {
-  const { periods, of, seconds, recent } = when, count = periods.length, size = of.length, asked = deeds.deeds.map((deed) => !known.some((other) => same(other.deed, deed)));
+function* spellsOf(deeds: Deeds, parts: readonly LogPart[], { table, running }: LogCases, when: CasePeriods, told: Uint8Array, known: readonly { deed: CaseDeed }[], causes: readonly Grouping[], back: readonly { deed: CaseDeed }[]): Slices<ShareSpell[]> {
+  const { periods, of, seconds, recent } = when, count = periods.length, size = of.length, asked = deeds.deeds.map((deed) => !known.some((other) => same(other.deed, deed))), lasts = deeds.deeds.map((deed) => back.some((other) => same(other.deed, deed)) ? SEASON : undefined);
   // Of a column's values every case is known; else those over, and those that did it already.
   const kinds = deeds.deeds[0].kind === "of";
   const figuresOf = ({ all, open, held, heldOpen }: Tally, deed: number) => { const sums = held.subarray(deed * count, (deed + 1) * count); return { timed: all.map((cases, at) => kinds ? cases : cases - open[at] + heldOpen[deed * count + at]), sums, squares: sums }; };
@@ -82,7 +82,7 @@ function* spellsOf(deeds: Deeds, parts: readonly LogPart[], { table, running }: 
       if (!asked[deed]) return;
       const taken = new Set<number>(), figures = figuresOf(own, deed);
       for (let runs = 0; runs < RUNS; runs++) {
-        const run = clearestRun(figures, usable, test, taken);
+        const run = clearestRun(figures, usable, test, taken, undefined, lasts[deed]);
         if (!run) break;
         for (const at of run.within) taken.add(at);
         const gap = run.mean[1] - run.mean[0];

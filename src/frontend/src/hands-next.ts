@@ -540,7 +540,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   /** Those whose difference stands on the same kind of cases, by whatever column these are told apart, and (where `walk` says it) after the same step before. */
   function* onSameCases(found: readonly Found[], walk: Walk, every: (step: number, then: number) => number, went: Float64Array): Slices<Found[]> {
     let left = [...found];
-    const kindsOf: { count: number; came?: number; at: (index: number, before: number) => number }[] = kindColumns(columns, people!.names).filter(({ values }) => values.length <= MOST_KINDS)
+    const kindsOf: { count: number; came?: number; at: (index: number, before: number) => number }[] = kindColumns(columns, people!.names, true).filter(({ values }) => values.length <= MOST_KINDS)
       .map((column) => ({ count: column.values.length + 1, came: column.came, at: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 }));
     if (walk !== rightAfter) kindsOf.push({ count: width + 1, at: (_, before) => before });
     for (const { count: strata, came, at } of kindsOf) {

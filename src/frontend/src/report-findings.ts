@@ -46,7 +46,7 @@ import { longTailSlices } from "./long-tails";
 import { tailsBeyondKind } from "./own-kind";
 import { readingSlices } from "./readings";
 import { earlySlices, ownApprovalSlices } from "./rule-suggestions";
-import { weekTable, withoutSaidOfDay } from "./week-times";
+import { weekTable, withoutLeftOut, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
 import { causeTable, withoutPairedSkips, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
@@ -344,7 +344,7 @@ const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies 
 const differencesOf = ({ few, standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, own, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
   ...(few && { few }), ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
   ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes: withoutCancelled(outcomes, said ?? []) }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(pairsWithoutCancelled(combined, said ?? []), outcomes), week) }),
-  ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: withoutPairedSkips(skipped, combined ?? []) }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
+  ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: withoutPairedSkips(skipped, combined ?? []) }), ...(week && { weekTimes: withoutLeftOut(week, combined ?? []) }), ...(queues && { queues }), ...(growing && { growing }),
 });
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
@@ -416,7 +416,7 @@ function* restSlices(request: ReportRequest, { asked, cases, breakdowns, amount,
   // Round QQ: what made the slowest cases slow; not of a log most cases leave on the way, whose slow ones are those that stay.
   const slowCases = noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure);
   const slowShared = slowCases ? yield* slowSharedSlices(cases, slowCases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)) : [];
-  const longTails = noProcess(traces) ? [] : yield* tailsBesideFew(asked, yield* tailsBeyondKind(yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null), asked, cases, measure));
+  const longTails = noProcess(traces) ? [] : yield* tailsBesideFew(asked, yield* tailsBeyondKind(yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null, clock), asked, cases, measure));
   const readings = noProcess(traces) ? [] : yield* readingSlices(traces, cases, breakdowns);
   const found = {
     rules, ownApprovals, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),

@@ -47,7 +47,7 @@ export function* likeOnesSlices(table: Pick<FlatCases, "columns" | "amounts" | "
   const width = named.length, counted = (part: Int32Array): Counts => { const counts = new Int32Array(width), order: number[] = []; for (let at = 0; at < part.length; at++) if (!counts[part[at]]++) order.push(part[at]); return new Map(order.map((code) => [named[code], counts[code]] as const)); };
   const every = counted(coded), most = (counts: Counts) => Math.max(0, ...counts.values());
   let best = most(every) + SURER * size, like = (_: number): Counts => every;
-  for (const { values, of } of kindColumns(table.columns, table.people?.names ?? []).slice(0, MOST_COLUMNS)) {
+  for (const { values, of } of kindColumns(table.columns, table.people?.names ?? [], true).slice(0, MOST_COLUMNS)) {
     const held = new Int32Array(values.length * width), order = values.map((): number[] => []);
     yield* inChunks(size, (from, to) => { for (let at = from; at < to; at++) { const value = of[cases[at]]; if (value < values.length && value !== NO_VALUE && !held[value * width + coded[at]]++) order[value].push(coded[at]); } });
     const own = order.map((codes, value): Counts => new Map(codes.map((code) => [named[code], held[value * width + code]] as const)));

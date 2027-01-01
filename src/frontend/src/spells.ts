@@ -5,6 +5,8 @@ import { FEWEST } from "./log-parts";
 
 /** The part of all periods a spell may last, and the periods on each side of it that are asked. */
 const LASTS = 1 / 4, BESIDE = 3;
+/** Round SH: the same of what is known to have come back (share-spells.ts): a summer without de-icing is seven months of a year. */
+export const SEASON = 3 / 4;
 
 /** Of each period: its cases, and the sum of what is measured of them and of its squares. */
 export interface Sums { timed: ArrayLike<number>; sums: ArrayLike<number>; squares: ArrayLike<number>; }
@@ -20,14 +22,14 @@ export const over = (of: Sums, places: readonly number[]): Figures => {
 };
 
 /** The longest run of so many periods, and how many runs there are to look at. */
-const longestOf = (count: number) => Math.max(1, Math.floor(count * LASTS));
-export const runsOf = (count: number): number => count * longestOf(count);
+const longestOf = (count: number, lasts = LASTS) => Math.max(1, Math.floor(count * lasts));
+export const runsOf = (count: number, lasts = LASTS): number => count * longestOf(count, lasts);
 /** Of days and hours the weekend and the night would be told. */
 export const passes = (periods: readonly CaseGroup[]): boolean => periods.length >= 4 && periods.every(({ name, from }) => from && name.words.startsWith("cases started in "));
 
-/** The clearest run of periods whose cases are `apart` from those of the periods before it and from those after it, the same way; `fewest`: the cases of each side. */
-export function clearestRun(own: Sums, usable: readonly number[], apart: (a: Figures, b: Figures) => boolean, taken: ReadonlySet<number>, fewest = FEWEST): Run | null {
-  const count = usable.length, longest = longestOf(count);
+/** The clearest run of periods whose cases are `apart` from those of the periods before it and from those after it, the same way; `fewest`: the cases of each side; `lasts`: the part of all periods it may be. */
+export function clearestRun(own: Sums, usable: readonly number[], apart: (a: Figures, b: Figures) => boolean, taken: ReadonlySet<number>, fewest = FEWEST, lasts = LASTS): Run | null {
+  const count = usable.length, longest = longestOf(count, lasts);
   let best: Run | null = null;
   for (let first = 1; first < count - 1; first++) {
     if (taken.has(usable[first])) continue;

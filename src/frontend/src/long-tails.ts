@@ -21,10 +21,12 @@ import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { quantile } from "./timing-overview";
 import { ascending } from "./sorted";
+import type { LogClock } from "./log-clock";
+import { periodsOf } from "./waits-began";
 import type { Trace } from "./types";
 
 /** Of the cases with the value (`cases`) `held` take longer than `cut` from one step to the other; of the others `othersHeld`. `ids`: those, by their places. */
-export interface LongTail extends Pick<OutcomeStandOut, "key" | "level" | "row" | "label"> { from: number; to: number; cut: RoundTime; cases: number; held: number; others: number; othersHeld: number; ids: Int32Array; }
+export interface LongTail extends Pick<OutcomeStandOut, "key" | "level" | "row" | "label"> { from: number; to: number; cut: RoundTime; cases: number; held: number; others: number; othersHeld: number; /** Round SH: hardly any of its own cases were late before this period, and half of them or more are since: `cases` and `held` are since then. */ since?: { name: string; before: { cases: number; held: number } }; ids: Int32Array; }
 
 /** Pairs of steps, and columns, looked at; findings told. */
 const MOST_PAIRS = 12, MOST_COLUMNS = 30, TOLD = 2;
@@ -45,8 +47,10 @@ const FROM = 0.5, GOES_THERE = 0.8;
  * complex ones do, which are never expedited, and that was told. So many of a value's late cases with one other value, late so many times as often, are its cases.
  */
 const NEARLY_ALL = 0.9, MORE_OFTEN = 1.5;
+/** Round SH: the part of a value's cases that are late from some period on, for it to be told since when. */
+const SINCE = 0.5;
 
-export function* longTailSlices(traces: readonly Trace[], { table, running, end }: Pick<LogCases, "table" | "running" | "end">, breakdowns: readonly AttributeBreakdown[], measure: SpanMeasure, dayHours: number | null = null): Slices<LongTail[]> {
+export function* longTailSlices(traces: readonly Trace[], { table, running, end }: Pick<LogCases, "table" | "running" | "end">, breakdowns: readonly AttributeBreakdown[], measure: SpanMeasure, dayHours: number | null = null, clock: LogClock | null = null): Slices<LongTail[]> {
   const { names, offsets, steps, ends } = table, size = table.ids.length, count = names.length;
   if (size < 2 * FEWEST || count < 2 || count > 200) return [];
   const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key) && !paidForSteps(traces, entry)).slice(0, MOST_COLUMNS);
@@ -157,7 +161,8 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
         for (let index = 0; index < size; index++) { if (of[index] < 0 || !counts(index)) holds[index] = -1; else if (band[index] > cut) late[index] = 1; }
         if (onlyOtherMonths(late, holds, months) || saidByAnother(entry, late, holds)) continue;
         const value = { key: entry.key, level: entry.level, row: entry.values[row] };
-        found.push({ ...value, label: labelOf({ column: { entry }, row }), from, to, cut: times[cut], ...shares, ids: Int32Array.from(late.keys()).filter((index) => late[index] === 1 && holds[index] === 1) });
+        const since = clock && (yield* sinceWhen(Array.from(holds.keys()).filter((index) => holds[index] === 1 && (late[index] === 1 || took[index] >= 0 && !Object.is(took[index], -0))), (index) => ends[span(index)[0]], late, clock));
+        found.push({ ...value, label: labelOf({ column: { entry }, row }), from, to, cut: times[cut], ...shares, ...since, ids: Int32Array.from(late.keys()).filter((index) => late[index] === 1 && holds[index] === 1) });
       }
     }
   }
@@ -170,8 +175,26 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
   return out;
 }
 
+/**
+ * Round SH: since when a value's cases are left lying, by when they came to the wait. An insurer that pays after 38 days since October, after 14 before, was told as
+ * "10% of the cases with insurer “Castle” take more than 30 days": of the cases that began since, few had come as far, and by their start nothing showed.
+ */
+function* sinceWhen(cases: readonly number[], cameAt: (index: number) => number, late: Uint8Array, clock: LogClock): Slices<Pick<LongTail, "cases" | "held" | "since"> | undefined> {
+  const periods = yield* periodsOf(cases.map(cameAt), clock);
+  if (!periods) return undefined;
+  const { groups, of } = periods, all = groups.map(() => 0), held = groups.map(() => 0);
+  cases.forEach((index, place) => { if (of[place] >= 0) { all[of[place]]++; held[of[place]] += late[index]; } });
+  const total = all.reduce((sum, count) => sum + count, 0), lates = held.reduce((sum, count) => sum + count, 0);
+  let best: { at: number; gap: number; before: { cases: number; held: number } } | null = null;
+  for (let at = 1, before = all[0], own = held[0]; at < groups.length; before += all[at], own += held[at], at++) {
+    const after = total - before, gap = (lates - own) / after - own / before;
+    if (before >= FEWEST && after >= HOLDERS && lates - own >= Math.max(HOLDERS, SINCE * after) && own <= HARDLY * before && all[at] > 0 && (!best || gap > best.gap)) best = { at, gap, before: { cases: before, held: own } };
+  }
+  return best ? { cases: total - best.before.cases, held: lates - best.before.held, since: { name: groups[best.at].name.short, before: best.before } } : undefined;
+}
+
 export const longTailCases = ({ from, to, cut, label }: LongTail, names: readonly string[]): string => `cases with ${label} that took more than ${cut.words} from “${names[from]}” to “${names[to]}”`;
 
-/** "26% of the cases with Branch “Leith” take more than 30 days from “Deposit paid” to “Deposit protected”, 2% of the others." */
-export const longTailSentence = ({ label, from, to, cut, cases, held, others, othersHeld }: LongTail, names: readonly string[]): ComparisonText[] =>
-  [`${shareText(held, cases)} of the cases with `, { b: label }, ` take more than ${cut.words} from “${names[from]}” to “${names[to]}”, ${othersHeld ? shareText(othersHeld, others) : "none"} of the others.`];
+/** "26% of the cases with Branch “Leith” take more than 30 days from “Deposit paid” to “Deposit protected”, 2% of the others.", "Since Oct 2025 97% of the cases with … , none before and 1% of the others." */
+export const longTailSentence = ({ label, from, to, cut, cases, held, others, othersHeld, since }: LongTail, names: readonly string[]): ComparisonText[] =>
+  [`${since ? `Since ${since.name} ` : ""}${shareText(held, cases)} of the cases with `, { b: label }, ` take more than ${cut.words} from “${names[from]}” to “${names[to]}”, ${since ? `${since.before.held ? shareText(since.before.held, since.before.cases) : "none"} before and ` : ""}${othersHeld ? shareText(othersHeld, others) : "none"} of the others.`];

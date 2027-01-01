@@ -8,6 +8,7 @@ import { NO_VALUE } from "./case-columns";
 import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
 import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
+import { cameBack } from "./came-back";
 import { MET, MISSED, OPEN, type TargetCount } from "./case-target";
 import { errorsAmong, logFactorial } from "./chance";
 import type { FlatCases } from "./flat-cases";
@@ -205,7 +206,8 @@ export function brokenSince(periods: readonly Pick<BrokenPeriod, "cases" | "brok
     const chance = atLeastByChance(more.broken, more.broken + fewer.most, more.cases / all.cases);
     if (chance < least) { least = chance; best = at; }
   }
-  return best;
+  // Round SH: "11% of those started since Apr 2025, 22% before" of a log whose last month has as many again: the aircraft de-iced in winter.
+  return best !== null && cameBack({ at: best, periods: periods.map(({ cases, broken }) => ({ cases, held: broken, usable: cases > 0 })) }) !== null ? null : best;
 }
 
 /** The shares before and since it changed, in words. Where cases still running may yet move the later one it is told as far as it is certain: "at least 20%", "at most 3%". */

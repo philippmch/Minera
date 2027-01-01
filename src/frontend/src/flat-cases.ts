@@ -7,7 +7,7 @@
 
 import { eventTimes } from "./attribute-breakdown";
 import { amountsOfLogSlices, joinAmounts, type CaseAmounts } from "./case-amounts";
-import { caseColumnSlices, caseGapSlices, joinColumns, joinGaps, type CaseColumns, type CaseGaps } from "./case-columns";
+import { caseColumnSlices, caseGapSlices, joinColumns, joinGaps, withFirmsSlices, type CaseColumns, type CaseGaps } from "./case-columns";
 import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
 import { eventsIn, leanLog, type LeanCases } from "./lean-cases";
@@ -129,7 +129,7 @@ function* readCases(traces: readonly Trace[], names: readonly string[]): Slices<
   const flat = yield* flatCaseSlices(traces, names, far?.within);
   rememberRows(flat, traces);
   const turned = yield* turnedDownSlices(traces);
-  return { ...flat, ...(turned ? { turned } : {}), columns: yield* caseColumnSlices(traces), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat), lastTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
+  return { ...flat, ...(turned ? { turned } : {}), columns: yield* withFirmsSlices(yield* caseColumnSlices(traces), flat), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat), lastTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
 }
 
 /** The last time of each case (ms), NaN without one. */

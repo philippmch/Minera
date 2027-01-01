@@ -17502,6 +17502,52 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SH, the two-hundred-tenth usability round: a step left out is told where it makes some cases wait longer, also one that only one kind of case has; whose cases wait far longer is told since when; a company is named and not its people; what comes back by the end of the log is a season and no change
+(big logs/speed/memory line, on SG). Frontend only.
+
+First the whole test run that SG left open: 17,604 of 17,604 on its final code. Walked were the turnarounds of aircraft (100,000 cases, 1,028,689 events, an hour and a half long) and car repairs paid by insurers (85,000 cases, 1,194,378 events, six weeks long), each with planted causes, and the earlier large logs again.
+
+| | before | now |
+|---|---|---|
+| Cars, one insurer approves slowly where no photos were sent | not found; only that the insurer's wait is longer, in the report, and longer between 9:00 and 13:00, which was not planted | "Cases with insurer “Nordia” and without “Photos sent” typically wait 9.1 days from “Estimate sent” to “Repair approved”; with only one of the two it is 3 days." |
+| Cars, one insurer pays late since October | "10% of the cases with insurer “Castle” take more than 30 days from “Invoice sent” to “Paid”, under 1% of the others." | "Since Oct 2025 80% of the cases with insurer “Castle” take more than 30 days from “Invoice sent” to “Paid”, under 1% before and under 1% of the others." |
+| Aircraft, stands away from the building without buses ordered | in the report, for the stand as a whole: 14 minutes, the others 9.1 | "Cases with stand “Remote” and without “Buses ordered” typically wait 27 minutes from “Doors open” to “Passengers off”; the others with stand “Remote” 9 minutes." |
+| Aircraft, those that came in late lose their slot | not told: "inbound_delay" was read as what came of the case | "26% of the cases with inbound_delay of 30 or more go through “Slot missed”, 3% of the others." |
+| Aircraft, one handling company cleans slowly in the early morning | four lines in the report, one for each of its teams | one: "… 34 minutes with handler “Skyhand” where “Passengers off” is between 5:00 and 8:00, 12 minutes at other times" |
+| Aircraft, de-icing in winter | "Since Apr 2025 2% of the cases go through “De-iced”, 14% before", of a log in which it is back in November; and "14% of the cases do not go the usual way: 11% of those started since Apr 2025, 22% before" | "None of the cases started in Apr to Oct 2025 went through “De-iced”, 14% of those before and after."; the second is gone |
+| Aircraft, slow fuelling | "They spend 19 minutes more between “Fuelling started” and “Fuelling done” and 2.6 minutes more between “Boarding started” and “Boarding completed”." | the first of the two alone |
+
+What changed:
+- combined-causes.ts, undone-steps.ts, `onward`: of a step left out beside another thing the waits are asked as well, only those from a step on that comes after it. Which wait it is goes by caseTimesWalk, as steps done side by side name the wrong one otherwise.
+- combined-causes.ts, `ownStepSlices`: a step that (nearly) only one kind of case has is asked among the cases of that kind: "the others with stand “Remote”".
+- long-tails.ts, `since`: where hardly any of a value's own cases were late before some period and half of them or more are since.
+- case-columns.ts, `saysDelay`: a delay that is called inbound, incoming, previous, prior, upstream, feeder or initial is a cause.
+- case-columns.ts, `withFirmsSlices`, `firm`: a column whose values also do steps, but a quarter of them at most while others do half or more, names a firm. Only week-times.ts, hands-next.ts and work-list.ts ask for these (`kindColumns(…, true)`).
+- came-back.ts (new), log-changes.ts, share-spells.ts, broken-rules.ts: whether the last periods are as before again. Such a change is told as the months it was otherwise, which may be up to three quarters of the log (`SEASON`), and stays as it was where these are not clear.
+- week-times.ts, `withoutLeftOut`: no time of the day for a wait that a step left out explains. Half of the insurer's cases wait three days and half nine, so their median moves with a few more of either.
+- compare.ts, `WORTH`: the second reason is told from 15% of the first on.
+
+Timed: whole report of every tenth case, outside the browser, once each and beside other work: food 11.4 s before, 10.6 s now; internet line 11.1 and 9.8 s; aircraft 8.2 and 9.1 s; cars 10.4 and 11.2 s. In the browser "In short" stops changing 23 s (aircraft) and 27 s (cars) after the log is open; that was not timed with the code before.
+
+Checked: 53 logs of the harness, public ones among them, before and now, in the report and on the Event log. The Event logs are the same to the letter on all 53. 47 of the reports are the same as well; five of a garage's claims gain "Whose turn it usually is", as the shop a claim is at now tells who goes on with it; one loses "After “Parcel handed in” by GLX … “Search started” comes next more often", which it says of the carrier “GLX” already. Of the large logs of SC to SG (18,000 cases, or every sixth or tenth case of them) eight are the same, the circuit boards lose a small second reason, and the internet line a line on NordTel that it says of the old provider already. Both new logs were read in the browser on a desktop against what was planted, the cars on a phone as well.
+The whole frontend test run in six shards: 17,618 of 17,619. The one failure (LM-C308) was a mistake of this round: a list of finished cases has fewer of the long ones at its end, which was read as a change that had passed again. Such a return is now asked of cut-at-end.ts as well. After that fix the type check is clean and 2,476 near tests in 179 files pass; the whole run was not repeated.
+
+With the import/export line: LM-C348 (089e6303, claude/project-thread-vhkhc9); LM-C349 was not finished yet. The same nine files conflict and the same four scripts settle them: round-sf/resolve_sf.py, round-se/resolve_se.py, round-sd/resolve_sd.py, round-sb/resolve_sb.py, in that order, theirs merged into ours. Tried in a copy: type check clean, 246 tests in 13 files pass (the newest of both lines).
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only. There has been no CI run for RO to SH.
+
+Lessons:
+- A mark on a column reaches every finding that asks for columns. Marked for all of them, the firms brought "Nobody else does it for cases with repair shop “Autohaus Kern”" of the shop itself on seven of the 53 logs, and took a right line from another. Let the findings that need it ask for it.
+- A median of two kinds of cases says little, and any third thing that goes with the kinds seems to move it.
+- A log that ends in the season it began in shows what "since" is worth: look at the last periods by themselves.
+
+Ideas for SI, biggest first:
+- A step left out directly between the two steps of a wait is not found (the cases with it have no such wait): only the kind as a whole is told then.
+- An exception is not told: electric cars wait 10 days for the body work, but not in the one workshop that has its own specialist.
+- "18% of the cases with “Boarding completed” between 0:00 and 10:00 go through “De-iced”" and the months without any are one story in two lines.
+- "When “Cabin cleaned” comes more than 15 minutes after “Fuelling done”, 13% of the cases go on to “De-iced”, otherwise 4%" comes of the early hours and not of the cleaning.
+- The ideas for SH above that are still open: "of 1,000 or more" where 1,000 is the largest there is; failed payments and abandoned orders as one story; changes of endings and of order are dated by the start; who does the step after one left out.
+
 Round SG, the two-hundred-ninth usability round: a step that was left out is found where it only matters together with something else; a kind of case that came is told in one line with what it does; one part of the log under two names is told once; that a place does no work at weekends is said in one sentence; and two findings that were none are gone
 (big logs/speed/memory line, on SF). Frontend only.
 
