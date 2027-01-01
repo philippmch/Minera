@@ -292,7 +292,7 @@ function* sinceItBegan(waits: Waits, change: ValueChange | null, { table }: Pick
 }
 
 /** The periods these moments lie in; one time of each quarter of an hour is asked for its period. */
-function* periodsOf(moments: readonly number[], clock: LogClock): Slices<{ groups: readonly CaseGroup[]; of: Int16Array } | null> {
+export function* periodsOf(moments: readonly number[], clock: LogClock): Slices<{ groups: readonly CaseGroup[]; of: Int16Array } | null> {
   if (!moments.length) return null;
   let first = Infinity, last = -Infinity;
   for (const time of moments) { if (time < first) first = time; if (time > last) last = time; }

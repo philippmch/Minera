@@ -41,6 +41,8 @@ const FEWEST = 8, FEWEST_OTHERS = 12, FEWEST_WAITS = 30;
 const NEARLY_ALL = 0.9, FAR_LONGER = 2;
 /** And of the value's own waits before then: with nearly all of them, those of its first slow weeks would count as usual. */
 const OWN_MOST = 0.75;
+/** Round SF: the waits right before then that say what has become usual with it: since September tickets on the ledger wait 2.1 days, and "25 cases ... are still at “Assigned”, typically for 2.3 days now" stood first of all. */
+const LATELY = 60;
 /** The part of the value's cases that is held up, and how many times the others'. */
 const HELD = 0.3, MORE_OFTEN = 3;
 /** The part of its cases that came there before and are still there, at most. */
@@ -111,7 +113,8 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
         let [all, stuck] = share(sinceOf(held), end - long);
         if (stuck < HELD * all) { looked++; continue; }
         // Longer than its own cases needed before, too: a kind that always waits longer there is told as that.
-        const first = sinceOf(held), before = ascending(Float64Array.from(mine.filter((visit) => when[visit] < first && took[visit] >= 0), (visit) => took[visit])), own = before[Math.ceil(OWN_MOST * before.length) - 1] ?? 0;
+        const first = sinceOf(held), before = ascending(Float64Array.from(mine.filter((visit) => when[visit] < first && took[visit] >= 0), (visit) => took[visit])), most = (waits: Float64Array) => waits[Math.ceil(OWN_MOST * waits.length) - 1] ?? 0, lately = mine.filter((visit) => when[visit] < first && took[visit] >= 0).sort((a, b) => when[b] - when[a]).slice(0, LATELY);
+        const own = Math.max(most(before), lately.length < FEWEST_WAITS ? 0 : most(ascending(Float64Array.from(lately, (visit) => took[visit]))));
         if (own > long) { long = own; held = longer(long); if (held.length < FEWEST) continue; [all, stuck] = share(sinceOf(held), end - long); }
         const since = sinceOf(held), until = end - long;
         let others = 0, othersHeld = 0, earlier = 0, left = 0;

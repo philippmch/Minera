@@ -7,19 +7,33 @@ import type { WaitStandOut } from "./attribute-breakdown";
 import { kindColumns } from "./case-columns";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
-import type { WeekFinding } from "./week-times";
+import { ownDaysWords, type WeekFinding } from "./week-times";
 
 /** The wait (its label and the step waited for) that is this finding about somebody's own days. */
-export interface DaysGroup { label: string; step: number; days: WeekFinding & { kind: "days" }; }
+export interface DaysGroup { label: string; step: number; days: WeekFinding & { kind: "days" }; /** Round SF: the same of each of the values, where it is told of these. */ all?: readonly WeekFinding[]; }
 
 /** The part of the cases of either, which come to the step, that are of both. */
 const THE_SAME = 0.85;
+
+/**
+ * Round SF: "Cases with location “Manila” or “Pune” typically wait 4.7 days from “Part ordered” to “Part received”, the others 2 days" and, lines further down, "With location “Manila”,
+ * “Part received” is done on Tuesdays only": the days of the places themselves are as much the reason as those of one person. Of several values, where each has the same days.
+ */
+function placesGroups(places: readonly (WeekFinding & { kind: "days" })[], waiting: readonly WaitStandOut[]): DaysGroup[] {
+  const same = (one: WeekFinding & { kind: "days" }, other: WeekFinding & { kind: "days" }) => one.step === other.step && ownDaysWords(one) === ownDaysWords(other);
+  return waiting.flatMap((item) => {
+    const { key, label, value, row, median, othersMedian } = item;
+    if (median <= othersMedian || row.band || row.period || row.item || row.picked) return [];
+    const all = (row.values ?? [value]).map((one) => places.find(({ step, where }) => step === waitedFor(item) && where!.label === key && where!.value === one)), [first] = all;
+    return first && all.every((one) => one && same(one, first)) ? [{ label, step: first.step, days: first, all: all.flatMap((one) => one ?? []) }] : [];
+  });
+}
 
 /** The step a finding's cases wait for; null where it is not one and the same. */
 const waitedFor = ({ direction, step, neighbour }: WaitStandOut): number | null => direction === "before" ? step : neighbour;
 
 export function* daysGroupSlices({ ids, offsets, steps, people, columns }: FlatCases, week: readonly WeekFinding[], waiting: readonly WaitStandOut[]): Slices<DaysGroup[]> {
-  const out: DaysGroup[] = [], theirs = week.filter((item): item is WeekFinding & { kind: "days" } => item.kind === "days" && item.by !== undefined);
+  const days = week.filter((item): item is WeekFinding & { kind: "days" } => item.kind === "days"), theirs = days.filter(({ by }) => by !== undefined), out = placesGroups(days.filter(({ where }) => where !== undefined), waiting);
   if (!people || !theirs.length || !waiting.length) return out;
   const kinds = kindColumns(columns, people.names);
   for (const days of theirs) {

@@ -48,6 +48,7 @@ import { beyondOwnersSlices, onlyWhoCameSlices, ownersSlices } from "./same-owne
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
+import { mayBeDated, sinceTheyDidSlices, startedAt, startPlace } from "./since-they-did";
 import { ascending } from "./sorted";
 import { middleOf } from "./timing-overview";
 import { sinceTheyBeganSlices } from "./waits-began";
@@ -88,13 +89,19 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
   // Round NA: worked out once for Timing and the report.
   const by = [traces, cases.running, cases.later, clock, measure, cutAtStart.length ? cutAtStart : 0, periods, alone, ...amountKey(amount), breakdowns.length, ...breakdowns];
   const found = yield* changesOf(cases.table, by, () => {
-    const own = function* () { return yield* ofManyOwners(yield* findLogChanges(traces, cases, breakdowns, clock, measure, cutAtStart, amount, periods, alone), traces, cases, breakdowns, clock, measure, periods); };
+    const own = function* () { return yield* sinceTheyCame(yield* ofManyOwners(yield* findLogChanges(traces, cases, breakdowns, clock, measure, cutAtStart, amount, periods, alone), traces, cases, breakdowns, clock, measure, periods), cases, clock, measure); };
     // Round NS: by a helper thread, which knows of no marks of who is a system, and goes by the usual columns and the amount picked.
     const usual = wanted && !alone && areUsualColumns(traces, breakdowns, measure) && sameAmount(amount, chosenAmount(cases.table.amounts));
     return usual ? changesByHelper(wanted, own, clock) : own();
   });
   // Round OB: nothing else goes by the targets: with one set, 3 million events were gone through again for all of it.
   return results.length ? yield* withTargetsOf(cases.table, [...by, ...results], () => withTargets(found, traces, cases, breakdowns, clock, measure, results, amount)) : found;
+}
+/** Round SF: with the changed shares of steps long after the start dated by when the cases came there (since-they-did.ts). Last, as everything before goes by when the cases started. */
+function* sinceTheyCame(found: LogChanges, given: LogCases, clock: LogClock, measure: SpanMeasure): Slices<LogChanges> {
+  if (!found.steps.some(mayBeDated)) return found;
+  const cases = yield* underNewNames(yield* countedOfSlices(given)), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
+  return when ? yield* sinceTheyDidSlices(found, cases, when, clock) : found;
 }
 /** Round RZ: without what lies in whose cases they are, where a patient has a hundred of them (same-owners.ts). */
 function* ofManyOwners(found: LogChanges, traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, periods: GroupOverview | null): Slices<LogChanges> {
@@ -644,7 +651,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   const partOf = (group: CaseGroup | null) => group ? { group } : undefined, sharedBy = (share: ShareChange) => share.behind.length ? { places: share.behind, words: shareChangeCases(share, names) } : partOf(share.group);
   // How many cases do what a change of these cases comes from, where that began with it.
   const sharesOf = (group: CaseGroup | null, at: (share: ShareChange) => number) => (deed: CaseDeed): string => {
-    const share = all.find((change) => change.deed === deed && change.group === group && !change.limit && Math.abs(change.at - at(change)) <= 1);
+    const share = all.find((change) => change.deed === deed && change.group === group && !change.limit && Math.abs(startedAt(change) - at(change)) <= 1);
     if (!share) return "";
     within.add(share); named.add(deed);
     return ` (${amongCases(share.held[1], share.cases[1])}, ${amongCases(share.held[0], share.cases[0])} before)`;
@@ -652,7 +659,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   const start = periods?.change ? periods.rows[periods.change.row].name.short : "";
   const main = mainPart(periods, changes), partTold = (part: PartChange) => partChangeTold(part, duration, names, sharesOf(part.group, () => part.at));
   // Round LM-C139: more of the leads are lost, but only those from a webinar: that is told of these, not of all and of these.
-  const [origin] = changes.whole, inPart = origin && !changes.only && origin.of >= MAINLY ? all.find((change) => change.group && change.deed === origin.deed && !change.limit && Math.abs(change.periods.findIndex(({ name }) => name === start) - change.at) <= 1) : undefined;
+  const [origin] = changes.whole, inPart = origin && !changes.only && origin.of >= MAINLY ? all.find((change) => change.group && change.deed === origin.deed && !change.limit && Math.abs(startPlace(change, start) - startedAt(change)) <= 1) : undefined;
   const wait = inPart ? undefined : mainWait(periods, changes) ?? datedWait(periods, changes);
   // Round LM-C256: of a colleague it all comes from, theirs.
   const timedOf = ({ doer, group, since }: ValueChange) => doer ? { places: doer.ids, words: doerCasesWords(doer, since, names) } : partOf(group);
@@ -663,7 +670,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
     const [before, since] = periods.change.mean;
     tell(true, { ...valueChangeTold(wait, names, duration), why: [` That makes cases take ${duration(Math.abs(since - before))} ${since > before ? "longer" : "less"}: ${duration(since)} on average, ${duration(before)} before.`, ...texts(sparedTimeText(wait, duration))] }, timedOf(wait));
   } else if (!changes.only) {
-    const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
+    const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, (share) => startPlace(share, start)));
     const more = main && main.mean[1] > main.mean[0];
     // Round LM-C249: that a few cases move the average of all is said of these cases.
     if (!changes.whoCame && (main || changes.whole.length || !changes.besides?.beyond)) tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole, main && partOf(main.group));
@@ -676,11 +683,11 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   // The first two in short; "What changed" has them all.
   for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration), timedOf(change));
   // Round LM-C250: refunded before the parcel is opened, hardly any case is sent an exchange: "What changed" has both.
-  const besideOrder = ({ deed, group, at, cases, held }: ShareChange) => deed.kind !== "order" && deed.kind !== "of" && group !== null && Math.abs(held[1] / cases[1] - held[0] / cases[0]) < FAR_APART && Boolean(changes.order?.some((order) => order.group?.id === group.id && Math.abs(order.at - at) <= 1));
+  const besideOrder = ({ deed, group, at, began, cases, held }: ShareChange) => deed.kind !== "order" && deed.kind !== "of" && group !== null && Math.abs(held[1] / cases[1] - held[0] / cases[0]) < FAR_APART && Boolean(changes.order?.some((order) => order.group?.id === group.id && Math.abs(order.at - startedAt({ began, at })) <= 1));
   // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
   // Round LM-C296: since July more of the cats are put down, and fewer adopted: one change, told by what they do now, and "What changed" has the other side.
   const ups = shareChanges(changes).filter(({ deed }) => deed.kind !== "of" && deed.kind !== "order");
-  const otherSide = (share: ShareChange) => share.group !== null && ups.includes(share) && ups.slice(0, ups.indexOf(share)).some((other) => other.group?.id === share.group!.id && Math.abs(other.at - share.at) <= 1 && rises(other) !== rises(share));
+  const otherSide = (share: ShareChange) => share.group !== null && ups.includes(share) && ups.slice(0, ups.indexOf(share)).some((other) => other.group?.id === share.group!.id && Math.abs(startedAt(other) - startedAt(share)) <= 1 && rises(other) !== rises(share));
   for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share), onceMore(share, all) ? { slight: true } : undefined);
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration), partOf(change.group));
   for (const spell of passedShares(changes, names, duration)) tell(false, spell.told, { places: spell.behind, words: spell.cases }, spell);
@@ -695,7 +702,7 @@ export const shareChanges = ({ kinds, targets, steps, alone, order, ends, onward
 
 const rises = ({ held, cases }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
 /** Round RB: since September 23% of the permits go through “Documents requested”, 34% before; that 7% do so more than once, 14% before, is the same fall, and took a second line. */
-const onceMore = (share: ShareChange, all: readonly ShareChange[]): boolean => share.deed.kind === "again" && all.some((other) => other.deed.kind === "through" && other.deed.step === (share.deed as { step: number }).step && other.group?.id === share.group?.id && Math.abs(other.at - share.at) <= 1 && rises(other) === rises(share));
+const onceMore = (share: ShareChange, all: readonly ShareChange[]): boolean => share.deed.kind === "again" && all.some((other) => other.deed.kind === "through" && other.deed.step === (share.deed as { step: number }).step && other.group?.id === share.group?.id && Math.abs(startedAt(other) - startedAt(share)) <= 1 && rises(other) === rises(share));
 /** Round RC: nor is it told a second time by Timing and the report; the Excel file has every one. */
 export const toldShares = (changes: LogChanges): readonly ShareChange[] => { const all = shareChanges(changes); return all.filter((share) => !onceMore(share, [...all, ...limitMoves(changes)])); };
 

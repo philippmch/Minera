@@ -20,7 +20,7 @@ import type { ProcessTreeNode, Trace, VariantStat } from "./types";
 import { unusualAsRule, unusualCases, unusualSoFar, type UnusualStep } from "./unusual-times";
 
 /** Some of the log's cases, whose they are most often and since when there are more or fewer. */
-export interface OddCases { kind: "way" | "times"; /** Their places. */ cases: readonly number[]; of: number; often: OftenBroken | null; over: BrokenOverTime | null; /** Of unusual times: the two steps most of them lie between, and how they are off. */ step?: { from: string; to: string; off: string }; }
+export interface OddCases { kind: "way" | "times"; /** Their places. */ cases: readonly number[]; of: number; often: OftenBroken | null; over: BrokenOverTime | null; /** Of unusual times: the two steps most of them lie between, and how they are off. */ step?: { from: string; to: string; off: string }; /** Round SF: the step that the cases with the value of `often` go through and hardly any of the others, how many of each do, and where those are. */ does?: { step: string; held: number; of: number; othersHeld: number; others: number; cases: readonly number[] }; }
 
 /** Fewer cases, or a smaller part of them, say little of the process; so do more than half of them. */
 const FEWEST = 20, LEAST = 0.02, MOST = 0.5;
@@ -66,7 +66,31 @@ export function* wayCaseSlices(tree: ProcessTreeNode, variants: readonly Variant
   if (!met) return null;
   let through = 0;
   met.forEach((how, index) => { if (how === MET) through++; else if (how === MISSED) broken.push(index); });
-  return yield* oddCases("way", { rule: { kind: "has", a: "", b: "" }, met, kept: { met: through, missed: broken.length }, broken, how: null, groups: null, missing: null, cut: 0 }, traces, cases, clock);
+  const found = yield* oddCases("way", { rule: { kind: "has", a: "", b: "" }, met, kept: { met: through, missed: broken.length }, broken, how: null, groups: null, missing: null, cut: 0 }, traces, cases, clock), does = found?.often && found.often.broken >= ALL_OF_THEM * found.often.of ? yield* ownStepSlices(found.often, met, cases.table) : null;
+  return found && does ? { ...found, does } : found;
+}
+
+/** Of the cases with a value, the part that leaves the usual way and that goes through one step for it to be what they do; of the others, the part that does so at most. */
+const ALL_OF_THEM = 0.9, NO_OTHERS = 0.02;
+/**
+ * Round SF: "5.7% of the cases do not go the usual way: 100% of those with priority “P1”, 4.2% of the others" says nothing to whoever reads it: every one of them goes through
+ * “Major incident call”, which is a step for them only.
+ */
+function* ownStepSlices({ label, value }: OftenBroken, met: Int8Array, { columns, offsets, steps, names }: FlatCases): Slices<OddCases["does"] | null> {
+  const column = [...columns?.values() ?? []].find((own) => own.label === label), place = column?.values.indexOf(value) ?? -1;
+  if (!column || place < 0) return null;
+  const last = new Int32Array(names.length).fill(-1), counts = [new Int32Array(names.length), new Int32Array(names.length)], all = [0, 0], cases: number[] = [];
+  yield* inChunks(met.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (met[index] !== MET && met[index] !== MISSED) continue;
+    const side = Number(column.of[index] === place);
+    all[side]++;
+    if (side) cases.push(index);
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (last[steps[at]] !== index) { last[steps[at]] = index; counts[side][steps[at]]++; }
+  } });
+  const only = names.map((_, step) => step).filter((step) => counts[1][step] >= ALL_OF_THEM * all[1] && counts[0][step] <= NO_OTHERS * all[0]);
+  // Of several, the one the fewest others do: what sets these cases apart.
+  const step = only.reduce((best, own) => best < 0 || counts[0][own] < counts[0][best] ? own : best, -1);
+  return step < 0 ? null : { step: names[step], held: counts[1][step], of: all[1], othersHeld: counts[0][step], others: all[0], cases };
 }
 
 /** The paths of a log's cases and how many take each, the most frequent first. */
@@ -129,7 +153,7 @@ export function inRangeTold(line: string, key: string, value: string): boolean {
  */
 export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[], { besides = [] }: { besides?: readonly SummaryItem[] } = {}): SummaryItem[] {
   const lines = told.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
-  return found.flatMap(({ kind, cases, of, often, over, step }) => {
+  return found.flatMap(({ kind, cases, of, often, over, step, does }) => {
     const which: ReportText[][] = [], since = over && over.since !== null ? over.periods[over.since].name : null;
     const whose = often && `${often.label} “${often.value}”`, plainer = kind === "way" && whose ? besides.find((item) => item.cases && saysWhatTheyDo(item, whose)) : undefined;
     if (plainer && since === null && !lines.some((line) => line.includes(whose!))) return [plainer];
@@ -140,6 +164,7 @@ export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[
       which.push([{ b: `${shares.after} of those started since ${since}` }, `, ${shares.before} before`]);
     }
     if (!which.length) return [];
+    if (does && since === null) return [{ at: { view: "log" as const }, text: [`${does.held === does.of ? "All" : `${smallShare(does.held, does.of)} of the`} cases with `, { b: whose! }, ` go through “${does.step}”, ${does.othersHeld ? smallShare(does.othersHeld, does.others) : "none"} of the others.`], cases: casesAt(does.cases, `cases with ${whose!}`, of) }];
     const text: ReportText[] = [`${smallShare(cases.length, of)} of the cases ${kind === "way" ? "do not go the usual way" : `take ${step!.off} between two steps than usual, most often between “${step!.from}” and “${step!.to}”`}: `, ...which[0], ...(which[1] ? ["; ", ...which[1]] : []), "."];
     return [{ at: { view: kind === "way" ? "conformance" as const : "behavior" as const, ...(PARTS[kind] ? { part: PARTS[kind] } : {}) }, text, cases: casesAt(cases, WORDS[kind], of) }];
   });

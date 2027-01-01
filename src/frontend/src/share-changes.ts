@@ -78,6 +78,8 @@ export interface ShareChange {
   above?: { group: CaseGroup; shares: readonly [number, number] };
   /** Round LM-C166: of cases that leave off at a step on the way: the share that gets to its last step, before and since. */
   reach?: { step: number; shares: readonly [number, number] };
+  /** Round SF: of a change dated by when the cases came to `reached` (since-they-did.ts): the period it is since among those they started in, and these. */
+  began?: { at: number; names: readonly string[] };
   /** Round LM-C190: the periods are those the cases came to this step in, not those they started in. */
   reached?: number;
   /** Round LM-C261: after whose work it comes more often since then, where that is nearly all of it (change-hands.ts). */
@@ -946,7 +948,7 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
 const orderDone = ({ step, then }: { step: number; then: number }, names: readonly string[]): string => `do ${quoted(step, names)} before ${quoted(then, names)}`;
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, above, reach, stops, lastDone, after, atLeast }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, above, reach, stops, lastDone, after, atLeast, began, reached }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${limit.twin === undefined ? `${quoted(deed.step, names)} is` : `${quoted(deed.step, names)} and ${quoted(limit.twin, names)} are`} for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through ${limit.twin === undefined ? "it" : "them"} before.` : `. Before, ${limit.twin === undefined ? "it was" : "they were"} for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through ${limit.twin === undefined ? "it" : "them"} since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
@@ -963,7 +965,7 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
     if (none(share(1)) === "all") return { head: [`${sinceWords(since)} `, { b: `all cases ${kindDone(deed.group.name)}` }, `, ${none(share(0))} before.`], rest: [...where, ...take], why: [...where, ...take] };
     return { head: [`${sinceWords(since)} `, { b: `${deed.group.name.words} make up ${none(share(1))}` }, ` of all, ${none(share(0))} before.`], rest: [...where, ...take], why: [...where, ...take] };
   }
-  const what = deed.kind === "order" ? orderDone(deed, names) : deed.kind === "of" ? kindDone(deed.group.name) : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : deed.kind === "next" ? `that come to ${quoted(deed.after, names)} ${onTo(deed)} to ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} ${againWords(deed)}`;
+  const what = deed.kind === "order" ? orderDone(deed, names) : deed.kind === "of" ? kindDone(deed.group.name) : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `${began && reached !== undefined ? `that come to ${quoted(reached, names)} ` : ""}go through ${quoted(deed.step, names)}` : deed.kind === "next" ? `that come to ${quoted(deed.after, names)} ${onTo(deed)} to ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} ${againWords(deed)}`;
   // Round LM-C115: "Since Jun 2025 “Blood tests ordered” comes before “Seen by physician” in all cases with both steps, in none before."
   if (deed.kind === "order" && !group) {
     const [then, now] = ([0, 1] as const).map((side) => { const text = share(side); return text === "0%" ? "no" : text === "100%" ? "all" : `${text} of the`; });
