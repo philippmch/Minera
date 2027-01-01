@@ -43,7 +43,7 @@ import { isYear, bandWords, belowWords, fromWords, roundest } from "./number-ban
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import type { OutcomeStandOut } from "./outcomes";
-import { onlyOtherMonths, startPeriods } from "./same-months";
+import { onlyOtherMonths, sharesOfSameMonths, startPeriods } from "./same-months";
 import { shareOfCases } from "./share-words";
 import { cellAt, cellIn, stepsIn } from "./lean-cases";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
@@ -58,6 +58,7 @@ import { caseTimesWalk, pairTimes, stepPairSlices } from "./step-spans";
 import { helpingStepSlices } from "./helping-steps";
 import { forkedStepSlices, undoneStepSlices } from "./undone-steps";
 import { dayOf, hourOf, overlap, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
+import { givenAsTheyEnd } from "./values-of-an-end";
 import { givenNumber } from "./zero-unset";
 
 export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string; /** Round LM-C184: other values that go the same way. */ or?: readonly string[]; /** Round LM-C193: it is an item of a list. */ item?: AttributeValueRow["item"] } | { from: number; years?: true } | { below: number; years?: true; /** Round LM-C209: a 0 stands for none given (zero-unset.ts). */ unset?: true });
@@ -167,6 +168,11 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
   const facets = yield* facetSlices(traces, columns, itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry)), traces.length, FEWEST, MOST_TAGS), table, clock, read), changing = yield* changingSlices(traces, breakdowns, table, facets, read);
+  // Round SW: a value given as a case ended is no reason for what it did before.
+  const given: { facet: Facet; pick: Facet["picks"][number]; key: string; cases: Int32Array }[] = [];
+  for (const facet of facets) for (const pick of facet.picks) if (!facet.at && !facet.number && pick.from === pick.to && pick.cause.kind === "value" && pick.cause.sought?.level === "event" && "value" in pick.cause.sought && !pick.cause.sought.item) given.push({ facet, pick, key: pick.cause.key, cases: idsOf((index) => facet.of[index] === pick.from, read.size) });
+  const atTheEnd = yield* givenAsTheyEnd(given, traces, table), ended = new Set(given.filter((_, at) => atTheEnd[at]).map(({ pick }) => pick));
+  if (ended.size) for (const facet of new Set(given.map(({ facet }) => facet))) if (facet.picks.some((pick) => ended.has(pick))) { const at = facets.indexOf(facet), picks = facet.picks.filter((pick) => !ended.has(pick)); facets.splice(at, 1, ...(picks.length ? [{ ...facet, picks }] : [])); }
   yield* pacedWays(read, facets);
   const { told, lacking } = yield* gapSlices(traces, columns, table, read, facets.filter(({ at }) => !at));
   const undone = yield* undoneFacetSlices(table, read, measure);
@@ -1516,6 +1522,9 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const worst = worstWeeks(read, side, (index) => (does[index] === 1) === more > 0, (index) => over[index] === 1, more > 0 ? Math.max(shares[1], shares[2]) : 1 - Math.min(shares[1], shares[2]));
       if (worst.size) { const rest = count((index) => side[index] !== 0 || !worst.has(read.weeks[index])); if (rest.cases[0] < FEWEST / 2 || !together(...rest.held.map((value, place) => value / rest.cases[place]) as [number, number, number, number])) continue; }
       if (onlyOtherMonths(does, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), periods)) continue;
+      // Round SW: each of the two came up in a month of its own, and both together only after that.
+      const alike = sharesOfSameMonths(side.map((place, index) => over[index] ? place : -1), does, periods, 4);
+      if (alike && !together(...alike as [number, number, number, number])) continue;
       const named = kinds.length ? kindBehind(kinds, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), Float64Array.from(does)) : undefined;
       if (named) { behind = named; continue; }
       // Round LM-C254: a system confirms the cover of broken windscreens at any hour, people that of the others from 8 to 17 h: "22% of the cases with amount under 1,300 and
@@ -1572,6 +1581,9 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (to === null && restRuns(side, over)) continue;
       if (to === null && (onlyItsEnd(table, side, logsOf(way!)) || onlyItsEnd(table, side, logsOf(way!), yield* pathsOf()))) continue;
       if (onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), periods)) continue;
+      // Round SW: nor of a wait that got longer in one month and papers no longer asked for since another.
+      const beside = side.map((place, index) => place > 2 || Number.isNaN(waits[index]) ? -1 : place), logs = logsOf(way!), [crude, alike] = [new Uint8Array(size), periods].map((when) => sharesOfSameMonths(beside, logs, when, 3)), more = (means: number[]) => means[0] - Math.max(means[1], means[2]);
+      if (crude && alike && more(alike) < LEFT_SAME_MONTHS * more(crude)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), logsOf(way!))) continue;
       // Who operates also closes: of how long the operation takes that is told, not who closes.
       const doing = from === null && to !== null ? causes.map((cause) => cause.kind === "who" ? { ...cause, step: to } : cause) as [Cause, Cause] : causes;
@@ -1832,6 +1844,8 @@ function longerAlike(logs: Float64Array, own: { facet: Facet; pick: Facet["picks
  * and without “Appraisal done” go through “Repair started”; with only one of the two it is 100%" said that a stolen car is not repaired.
  */
 export const laidOutSo = (both: number, one: number, two: number, none: number): boolean => Math.min(both, 1 - both) <= NEVER && (Math.min(Math.max(one, two, none), 1 - Math.min(one, two, none)) <= NEVER || Math.abs(both - Math.min(one, two)) >= 1 - NEVER && Math.abs(both - Math.max(one, two)) >= 1 - NEVER);
+/** Round SW: the part of how much longer a wait is with two things that must be left among the cases of the same months. */
+const LEFT_SAME_MONTHS = 0.5;
 /** Whether the share of both is on one side of the shares of either alone, and further from that of neither than the two add up to. */
 function together(both: number, one: number, two: number, none: number): boolean {
   const way = Math.sign(both - none);

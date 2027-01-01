@@ -133,7 +133,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
       const sorted = ascending(way.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - LATE_SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
       yield;
       if (!cuts.length || way.cases.length < 2 * FEWEST) continue;
-      const held = new Float64Array((cuts.length + 1) * later.length), all = new Float64Array(cuts.length + 1), mark = new Int32Array(later.length).fill(-1);
+      const held = new Float64Array((cuts.length + 1) * later.length), had = new Float64Array(held.length), all = new Float64Array(cuts.length + 1), mark = new Int32Array(later.length).fill(-1);
       yield* inChunks(way.cases.length, (start, stop) => { for (let at = start; at < stop; at++) {
         const index = way.cases[at];
         let band = 0;
@@ -144,19 +144,21 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
           const then = place[steps[event]];
           if (then >= 0 && mark[then] !== at) { mark[then] = at; held[band * later.length + then]++; }
         }
+        for (let event = offsets[index]; steps[event] !== to; event++) { const then = place[steps[event]]; if (then >= 0 && mark[then] !== at) { mark[then] = at; had[band * later.length + then]++; } }
       } });
       for (let then = 0; then < later.length; then++) {
         let total = 0;
         for (let band = 0; band <= cuts.length; band++) total += held[band * later.length + then];
         if (total < HOLDERS || way.cases.length - total < HOLDERS) continue;
-        let lateCases = 0, lateHeld = 0, best: Found | null = null, round: Found["round"];
+        let lateCases = 0, lateHeld = 0, lateHad = 0, best: Found | null = null, round: Found["round"];
         for (let cut = cuts.length - 1; cut >= 0; cut--) {
-          lateCases += all[cut + 1]; lateHeld += held[(cut + 1) * later.length + then];
+          lateCases += all[cut + 1]; lateHeld += held[(cut + 1) * later.length + then]; lateHad += had[(cut + 1) * later.length + then];
           const soonCases = way.cases.length - lateCases, soonHeld = total - lateHeld;
           if (lateCases < FEWEST || soonCases < FEWEST) continue;
           looked++;
           const share = lateHeld / lateCases, beside = soonHeld / soonCases;
-          if (!wide(share, beside)) continue;
+          // Round SW: "When “Router delivered” comes more than 10 days after the start, 4% of the cases go on to “Landlord agreed”, otherwise 37%": by then the landlord had agreed.
+          if (!wide(share, beside) || share < beside && lateHad >= EITHER_WAY * lateCases) continue;
           const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(lateCases * soonCases / way.cases.length);
           const own = { late: { cases: lateCases, held: lateHeld }, soon: { cases: soonCases, held: soonHeld }, weight: beyond };
           if (!cuts[cut].odd && beyond > (round?.weight ?? 0)) round = own;

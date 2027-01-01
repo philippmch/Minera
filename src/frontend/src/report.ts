@@ -1566,8 +1566,8 @@ export function reportSections(found: ReportFindings): ReportSection[] {
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
   if (f.lasts?.length) waits.push(
     { kind: "subheading", text: LAST_PART },
-    { kind: "text", small: true, text: ["Steps that go on side by side before another one can begin. The last column says how much sooner all cases would go on, on average, if that one were there as soon as the others."] },
-    { kind: "table", columns: [{ header: "Step" }, { header: "Waits for" }, { header: "Is the last in", right: true }, { header: "Then later by, typically", right: true }, { header: "All cases, on average", right: true }],
+    { kind: "text", small: true, text: ["Steps that go on side by side before another one can begin. The last column says how much sooner the cases that wait for more than one of them would go on, on average, if that one were there as soon as the others."] },
+    { kind: "table", columns: [{ header: "Step" }, { header: "Waits for" }, { header: "Is the last in", right: true }, { header: "Then later by, typically", right: true }, { header: "Each case, on average", right: true }],
       rows: f.lasts.slice(0, ROWS).flatMap(({ to, cases, from }) => from.map((one, at) => [at ? "" : name(to), name(one.step), shareCell(one.cases, cases), one.cases ? duration(one.median) : "–", one.cases ? duration(one.each) : "–"])) });
   if (f.spans?.length) waits.push(
     { kind: "subheading", text: "Steps that wait for each other while others go on" },

@@ -903,7 +903,7 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
   const told = Math.min(...count) >= TIMED && Math.min(does, others) > HARDLY_ANY * Math.max(does, others) && Math.abs(does - others) >= Math.max(leastGap(table), 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
   // Round SV: whoever calls after two weeks does not make the loan late.
   const late = told && deed.kind === "through" && does > others && !replaced && (yield* lateByThen(table, table.names.length, deed.step, sides.map((side, index) => side >= 0 && of[index] >= change.at ? 1 : -1)));
-  return told && !late && !(yield* asTheirKindsTook(does - others)) ? { ...change, takes: [does, others], ...(beyond ? { takesTo: beyond.step } : {}) } : change;
+  return told && !late && !(yield* endElsewhereSlices(table, sides, does < others ? 0 : 1)) && !(yield* asTheirKindsTook(does - others)) ? { ...change, takes: [does, others], ...(beyond ? { takesTo: beyond.step } : {}) } : change;
 
   /**
    * Round ST: since August normal results are released by themselves, in the chemistry and the blood counts. "Those with “Released automatically” take 19 hours less: 2.9 hours
@@ -926,6 +926,17 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
     }
     return false;
   }
+}
+
+/**
+ * Round SW: "16% go through “Order cancelled”. Those that do take 13 days less", and "Those that went through “Router delivered” took 16.7 days longer": whoever gives up is done sooner. Whether the cases
+ * of the side that takes less (`shorter`; -1: on neither) nearly all end with steps that those of the other side hardly ever end with.
+ */
+export function* endElsewhereSlices({ names, offsets, steps }: Pick<LogCases["table"], "names" | "offsets" | "steps">, sides: ArrayLike<number>, shorter: 0 | 1): Slices<boolean> {
+  const ends = [new Float64Array(names.length), new Float64Array(names.length)], count = [0, 0];
+  yield* inChunks(sides.length, (from, to) => { for (let index = from; index < to; index++) if (sides[index] >= 0 && offsets[index] < offsets[index + 1]) { count[sides[index]]++; ends[sides[index]][steps[offsets[index + 1] - 1]]++; } });
+  const own = ends[shorter], other = ends[1 - shorter];
+  return own.reduce((sum, cases, step) => other[step] / count[1 - shorter] < (1 - GOES_ON) * cases / count[shorter] ? sum + cases : sum, 0) >= GOES_ON * count[shorter];
 }
 
 const risen = ({ cases, held }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];

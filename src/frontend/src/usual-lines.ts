@@ -17,6 +17,7 @@ import type { LogCases } from "./over-time";
 import type { ReportText, SummaryItem } from "./report";
 import { inChunks, type Slices } from "./slices";
 import type { ProcessTreeNode, Trace, VariantStat } from "./types";
+import { saysHowItEnded } from "./values-of-an-end";
 import { unusualAsRule, unusualCases, unusualSoFar, type UnusualStep } from "./unusual-times";
 
 /** Some of the log's cases, whose they are most often and since when there are more or fewer. */
@@ -30,7 +31,7 @@ const MOST_STEPS = 400_000, PATHS_AT_ONCE = 100;
 const oddCases = function* (kind: OddCases["kind"], rule: RuleResult, traces: readonly Trace[], cases: LogCases, clock: LogClock, step?: OddCases["step"]): Slices<OddCases | null> {
   const of = rule.kept.met + rule.kept.missed;
   if (rule.broken.length < FEWEST || rule.broken.length < LEAST * of || rule.broken.length > MOST * of) return null;
-  const often = brokenMostOften(rule, traces, cases.table, namingStep(cases.table.names));
+  const naming = namingStep(cases.table.names), ended = yield* saysHowItEnded(cases.table, traces), often = brokenMostOften(rule, traces, cases.table, (value, label) => naming(value) || ended(value, label));
   yield;
   const over = yield* brokenOverTimeSlices(kind === "times" ? unusualSoFar(rule, cases.running) : rule, cases.table, clock);
   return often || over && over.since !== null ? { kind, cases: rule.broken, of, often, over, ...(step ? { step } : {}) } : null;

@@ -46,3 +46,23 @@ export function onlyOtherMonths(amounts: ArrayLike<number>, holds: ArrayLike<num
   }
   return against >= HELD_AGAINST * cases[1] && left / weights / (total[1] / cases[1] - total[0] / cases[0]) < OWN_SHARE;
 }
+
+/**
+ * Round SW: of cases on several sides (-1: none) the share of each that `does` something, all counted as many a month as those of the first side; null where too few of these have some of each beside them.
+ * Since June the employed's income is verified without papers, and since April one appraiser is slow: "31% of the cases with Appraiser “Norwood” and without “Income documents received” go through “Customer
+ * called”; with only the first of the two 16%" held those of the summer against those of the whole year, and the papers have nothing to do with it.
+ */
+export function sharesOfSameMonths(side: ArrayLike<number>, does: ArrayLike<number>, periods: ArrayLike<number>, sides: number): number[] | null {
+  let most = 0;
+  for (let index = 0; index < periods.length; index++) if (periods[index] > most) most = periods[index];
+  const width = most + 1, count = new Float64Array(sides * width), held = new Float64Array(sides * width);
+  for (let index = 0; index < side.length; index++) { if (side[index] < 0 || periods[index] < 0) continue; const cell = side[index] * width + periods[index]; count[cell]++; held[cell] += does[index]; }
+  const own = count.subarray(0, width).reduce((sum, cases) => sum + cases, 0), shares = new Array<number>(sides).fill(0);
+  let against = 0;
+  for (let period = 0; period < width; period++) {
+    if (!count[period] || Array.from({ length: sides }, (_, one) => count[one * width + period]).some((cases, one) => one > 0 && cases < BESIDE)) continue;
+    against += count[period];
+    for (let one = 0; one < sides; one++) shares[one] += count[period] * held[one * width + period] / count[one * width + period];
+  }
+  return against >= HELD_AGAINST * own && against > 0 ? shares.map((sum) => sum / against) : null;
+}

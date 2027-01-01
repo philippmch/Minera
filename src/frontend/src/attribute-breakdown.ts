@@ -28,6 +28,7 @@ import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
+import { onlyWhenLate } from "./late-by-then";
 import { stepPairSlices } from "./step-spans";
 import { columnsByPage, helpedColumns } from "./finding-help";
 import { cleanRenames, lookalikeSteps } from "./step-names";
@@ -4552,6 +4553,10 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       }
     }
   }
+  // Round SW: nobody waits for what comes only because a case is late, nor does it say when what comes after it began.
+  const flat = yield* casesOfLogSlices(traces, activities), ends = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? [step, neighbour] : [neighbour], late = new Set<number>();
+  for (const step of new Set(found.flatMap(ends))) if (step !== null && (yield* onlyWhenLate(flat, step))) late.add(step);
+  if (late.size) found.splice(0, found.length, ...found.filter((item) => !ends(item).some((step) => step !== null && late.has(step))));
   // Two values that split the cases waiting there (Partner and Web) say one thing: the one with fewer cases is named (`namesBoth`).
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.direction === item.direction && other.neighbour === item.neighbour && other.cases === item.others && other.others === item.cases && namesBoth(other, item));

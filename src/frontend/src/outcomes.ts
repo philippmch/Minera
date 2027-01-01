@@ -39,6 +39,7 @@ import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, type Slices } from "./slices";
 import { comesTo, firstTwin, lastThere, twinWords } from "./step-twins";
 import type { SheetTable } from "./sheet-export";
+import { saysHowItEnded } from "./values-of-an-end";
 import type { Trace } from "./types";
 
 export interface OutcomeStandOut {
@@ -793,6 +794,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     interface Place { item: Found; column: Column; row: number; there: OutcomeShares; elsewhere: OutcomeShares; sure: number; }
     const places: Place[] = [], spared: Place[] = [], out = new Map<Found, NonNullable<OutcomeStandOut["within"]>>(), not = new Map<Found, NonNullable<OutcomeStandOut["except"]>>();
     let tried = 0;
+    // Round SW: "Above all with Reason “Too slow”: 5%": who cancels gets less far, and says why as they do.
+    const ended = told.length ? yield* saysHowItEnded(table, traces) : () => false;
     for (const item of told) {
       const does = goThrough(item.step), rest = item.column.allHeld[item.step] - item.held, gap = item.held / item.cases - rest / (item.column.all - item.cases);
       for (const column of read) {
@@ -805,7 +808,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
         const apart = Array.from({ length: rows }, (_, row) => { const own = shares(4 * (row + 1)); return Math.min(own.cases, own.others) < fewest ? null : gapOf(own); });
         for (let row = 0; row < rows; row++) {
           const there = shares(4 * (row + 1)), elsewhere: OutcomeShares = { cases: every[0] + every[1] - there.cases, held: every[1] - there.held, others: every[2] + every[3] - there.others, othersHeld: every[3] - there.othersHeld };
-          if (saysNothing(column.entry.values[row].value) || Math.min(there.cases, there.others, elsewhere.cases, elsewhere.others) < fewest) continue;
+          if (saysNothing(column.entry.values[row].value) || column.entry.level === "event" && ended(column.entry.values[row].value, column.entry.key) || Math.min(there.cases, there.others, elsewhere.cases, elsewhere.others) < fewest) continue;
           tried++;
           const wideThere = there.held / there.cases - there.othersHeld / there.others, left = elsewhere.held / elsewhere.cases - elsewhere.othersHeld / elsewhere.others;
           const besides = [there, elsewhere].map(({ others, othersHeld }) => othersHeld / others).sort((a, b) => a - b);

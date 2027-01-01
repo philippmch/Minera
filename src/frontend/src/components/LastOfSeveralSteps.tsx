@@ -17,8 +17,8 @@ export function LastOfSeveralSteps({ items, ids, names, duration, working, busy,
   return <div className="what-changed last-of-several">
     <div className="timing-table-head"><h3>{LAST_PART}</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - what a step waits for last`} label="what each step waits for" tables={() => [lastOfSeveralTable(items, names, working)]} />}</div>
     {toldLast(items).map((item) => <p key={item.to}>{lastOfSeveralSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</p>)}
-    <p className="query-intro">Steps that go on side by side before another one can begin. The last column of figures says how much sooner all cases would go on, on average, if that one were there as soon as the others.</p>
-    <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>Step</th><th>Waits for</th><th>Is the last in</th><th>Then later by, typically</th><th>All cases, on average</th><th><span className="visually-hidden">Keep these cases</span></th></tr></thead>
+    <p className="query-intro">Steps that go on side by side before another one can begin. The last column of figures says how much sooner the cases that wait for more than one of them would go on, on average, if that one were there as soon as the others.</p>
+    <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>Step</th><th>Waits for</th><th>Is the last in</th><th>Then later by, typically</th><th>Each case, on average</th><th><span className="visually-hidden">Keep these cases</span></th></tr></thead>
       <tbody>{items.flatMap(({ to, cases, from }) => from.map((one, at) => <tr key={`${to}-${one.step}`}><td>{at ? "" : names[to]}</td><td>{names[one.step]}</td><td title={`${count(one.cases)} of ${count(cases)} cases`}>{shareText(one.cases, cases)}</td><td>{one.cases ? duration(one.median) : "–"}</td><td>{one.cases ? duration(one.each) : "–"}</td><td>{keep(to, one)}</td></tr>))}</tbody></table></div>
   </div>;
 }

@@ -4,6 +4,7 @@
 // as if the step were what makes them late. Whether it is shows in when it comes: the cases it comes to were behind already.
 import type { FlatCases } from "./flat-cases";
 import { numberList } from "./number-list";
+import { endElsewhereSlices } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 import { ascending } from "./sorted";
 
@@ -33,7 +34,67 @@ export function* lateByThen({ offsets, steps, ends }: Pick<FlatCases, "offsets" 
     if (!own[0][at] || others[0][at] < ENOUGH) continue;
     known += own[0][at]; behind += own[1][at] - own[0][at] * others[1][at] / others[0][at]; longer += own[2][at] - own[0][at] * others[2][at] / others[0][at];
   }
-  return known >= Math.max(ENOUGH, ALREADY * cases) && longer > 0 && behind >= ALREADY * longer || byTheClock(ascending(lasted.all()), ascending(came.all()), ascending(after.all())) || onlyOfThoseLeft(ascending(lasted.all()), came.all(), whole.all());
+  return known >= Math.max(ENOUGH, ALREADY * cases) && longer > 0 && behind >= ALREADY * longer || byTheClock(ascending(lasted.all()), ascending(came.all()), ascending(after.all())) || onlyOfThoseLeft(ascending(lasted.all()), came.all(), whole.all()) || (yield* asLateWithout({ offsets, steps, ends }, width, step, sides, lasted.all(), whole.all()));
+}
+
+/** Steps of which it is asked how long cases wait there, at most. */
+const WAITED_AT = 12;
+/**
+ * Round SW: who waits for a permit for two weeks calls, and does not wait longer for having called. At the step before they were no later than others: it is the wait they are in that is long. So each case
+ * with the step is held against those without it that had waited as long after the same step before it: where that leaves less than half of what they take longer, the step makes nobody wait.
+ */
+function* asLateWithout({ offsets, steps, ends }: Pick<FlatCases, "offsets" | "steps" | "ends">, width: number, step: number, sides: Int8Array, lasted: Float64Array, whole: Float64Array): Slices<boolean> {
+  if (lasted.length < ENOUGH || whole.length < ENOUGH) return false;
+  const mean = (values: Float64Array) => values.reduce((sum, value) => sum + value, 0) / values.length, longer = mean(whole) - mean(lasted);
+  if (!(longer > 0)) return false;
+  // Of the cases with the step, by the step before it: how long after that it came, and how long after that they are over.
+  const own = Array.from({ length: width }, () => ({ waits: numberList(), rest: numberList() })), others = own.map(() => ({ waits: numberList(), rest: numberList() })), seen = new Int32Array(width).fill(-1);
+  yield* inChunks(sides.length, (from, to) => { for (let index = from; index < to; index++) if (sides[index] === 1 && offsets[index] < offsets[index + 1]) {
+    const first = offsets[index], end = offsets[index + 1], place = steps.subarray(first, end).indexOf(step);
+    if (place > 0) { const before = ends[first + place - 1], at = own[steps[first + place - 1]]; at.waits.push(ends[first + place] - before); at.rest.push(ends[end - 1] - before); }
+  } });
+  const asked = own.map((_, at) => at).filter((at) => own[at].waits.length > 0).sort((a, b) => own[b].waits.length - own[a].waits.length).slice(0, WAITED_AT), is = new Uint8Array(width);
+  for (const at of asked) is[at] = 1;
+  yield* inChunks(sides.length, (from, to) => { for (let index = from; index < to; index++) if (sides[index] === 1 && offsets[index] < offsets[index + 1]) {
+    const first = offsets[index], end = offsets[index + 1];
+    if (steps.subarray(first, end).includes(step)) continue;
+    for (let at = first; at + 1 < end; at++) if (is[steps[at]] && seen[steps[at]] !== index) { seen[steps[at]] = index; others[steps[at]].waits.push(ends[at + 1] - ends[at]); others[steps[at]].rest.push(ends[end - 1] - ends[at]); }
+  } });
+  let cases = 0, apart = 0;
+  for (const at of asked) {
+    yield;
+    const waits = others[at].waits.all(), rest = others[at].rest.all(), order = Int32Array.from(waits.keys()).sort((a, b) => waits[a] - waits[b]), sum = new Float64Array(order.length + 1);
+    for (let place = order.length - 1; place >= 0; place--) sum[place] = sum[place + 1] + rest[order[place]];
+    const came = own[at].waits.all(), took = own[at].rest.all();
+    for (let one = 0; one < came.length; one++) {
+      let low = 0, high = order.length;
+      while (low < high) { const middle = low + high >> 1; if (waits[order[middle]] <= came[one]) low = middle + 1; else high = middle; }
+      const waiting = order.length - low;
+      if (waiting < ENOUGH) continue;
+      cases++; apart += took[one] - sum[low] / waiting;
+    }
+  }
+  return cases >= ALREADY * whole.length && apart / cases < (1 - ALREADY) * longer;
+}
+
+/** The part of the cases that do a step at most, for it to be one that only comes where a case is late; and they must end as the others do: a bed is asked for patients who stay, not because they are late. */
+const FEW_DO = 0.5;
+function* fewDo({ offsets, steps, names }: Pick<FlatCases, "offsets" | "steps" | "names">, step: number): Slices<boolean> {
+  let cases = 0;
+  const all = offsets.length - 1, sides = new Int8Array(all);
+  yield* inChunks(all, (from, to) => { for (let index = from; index < to; index++) if (steps.subarray(offsets[index], offsets[index + 1]).includes(step)) { cases++; sides[index] = 1; } });
+  return cases > 0 && cases <= FEW_DO * all && !(yield* endElsewhereSlices({ offsets, steps, names }, sides, 1));
+}
+const comesLate = new WeakMap<Int32Array, Map<number, boolean>>();
+/**
+ * Round SW: whether a step comes, in the whole log, only because a case is late. "State “Kentucky”, from “Title search ordered” to “Customer called”: typically 7.3 days, the others 4.1" and "from “Insurance
+ * confirmed” to “Rate lock extended”" stood among the waits: nobody waits for the customer to call. Worked out once for each step asked about.
+ */
+export function* onlyWhenLate(table: Pick<FlatCases, "offsets" | "steps" | "ends" | "names">, step: number): Slices<boolean> {
+  const known = comesLate.get(table.steps) ?? comesLate.set(table.steps, new Map()).get(table.steps)!;
+  let found = known.get(step);
+  if (found === undefined) known.set(step, found = (yield* fewDo(table, step)) && (yield* lateByThen(table, table.names.length, step, new Int8Array(table.offsets.length - 1).fill(1))));
+  return found;
 }
 
 /**

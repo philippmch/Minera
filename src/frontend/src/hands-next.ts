@@ -69,6 +69,8 @@ const ONE = 0.95;
 const COMES_BACK = 0.5;
 /** Round LM-C142: findings of what comes later at most. */
 const LATER_TOLD = 2;
+/** Round SW: of how far somebody's cases are apart after one step, what it must be after another one for that to be told where it is so many times as many cases. */
+const AS_CLEAR = 0.5, MUCH_MORE = 2;
 /** Round LM-C179: findings of who takes which way on at most; the times someone must have done the one and the other to be one who decides; and how many of those who took another way may come to the step later all the same. */
 const OWN_TOLD = 2, DECIDES = 3, STILL_COMES = 0.5;
 /** Round PX: how much of what someone does after a step must be one step for it to be their job there. */
@@ -357,9 +359,12 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     const news = (item: (typeof stays)[number]) => Math.sign(item.apart) === (rarity(item) ? -1 : 1) ? 0 : 1, AS_FAR_APART = 1e-9;
     stays.sort((a, b) => { const further = Math.abs(b.apart) - Math.abs(a.apart); return rarity(a) - rarity(b) || (Math.abs(further) > AS_FAR_APART ? further : news(a) - news(b)) || b.of - a.of; });
     const namedOf = ({ doer }: Found) => people!.names[Math.floor(doer / width)];
-    for (const first of stays) {
+    for (const furthest of stays) {
       if (out.length === LATER_TOLD) break;
-      if (one.has(namedOf(first)) || once.has(first.then)) continue;
+      if (one.has(namedOf(furthest)) || once.has(furthest.then)) continue;
+      // Round SW: one fitter's lines come back five times as often, and "After “Visit failed” by Linetec 4" was said, of the few who were not at home the first time: told is the step of theirs that most of it comes after.
+      const more = ({ apart, of: count }: (typeof stays)[number]) => Math.abs(apart) * count;
+      const first = stays.reduce((best, item) => namedOf(item) === namedOf(furthest) && item.then === furthest.then && Math.sign(item.apart) === Math.sign(furthest.apart) && Math.abs(item.apart) >= AS_CLEAR * Math.abs(furthest.apart) && more(item) > MUCH_MORE * more(best) ? item : best, furthest);
       // Held against the rest without those told of: beside the one who hardly ever does, the usual looks like much.
       const { times, of: count } = first, step = first.doer % width, others = withoutNamed(first);
       const share = times / count, theirs = others.times / others.of;

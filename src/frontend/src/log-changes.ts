@@ -49,6 +49,7 @@ import { same as sameDeed, shareSpellCases, shareSpellSlices, shareSpellTold, ty
 import { beyondOwnersSlices, onlyWhoCameSlices, ownersSlices } from "./same-owners";
 import { waitSpellSlices } from "./wait-spells";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
+import { givenAsTheyEnd } from "./values-of-an-end";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
 import { mayBeDated, sinceTheyDidSlices, startedAt, startPlace } from "./since-they-did";
@@ -210,7 +211,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const ended: CasePeriods = leavers ? { ...when, seconds: some(when.seconds, NaN) } : when, timed: CasePeriods = leavers ? { ...ended, of: some(when.of, -1), ended: true } : when, marked = leavers ? { ended: true as const } : {};
   const all = yield* changeParts(traces, cases, breakdowns, when, amount, measure, clock), { amounts, ofAmount } = all;
   // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
-  const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), columns = all.columns.filter(lasting), parts = yield* allButSparedSlices(periods, all.parts.filter((part) => lasting(part) && !saysOnlyOver(part)), columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
+  const status = yield* statusColumnsSlices(all.columns, cases.table), ofSteps = all.columns.filter(({ by }) => by.startsWith("event:")), atTheEnd = yield* givenAsTheyEnd(ofSteps.map(({ by, cases }) => ({ key: by.slice(6), cases })), traces, cases.table), ofAnEnd = new Set(ofSteps.filter((_, at) => atTheEnd[at])), lasting = (part: LogPart) => !status.has(part.by) && !ofAnEnd.has(part), columns = all.columns.filter(lasting), parts = yield* allButSparedSlices(periods, all.parts.filter((part) => lasting(part) && !saysOnlyOver(part)), columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
   // Round LM-C279: but where that only follows from a longer wait, the wait is told.
   const order: ShareChange[] = [], turned: ShareChange[] = [];

@@ -20,6 +20,8 @@ const EITHER_WAY = 0.1;
 /** From this share on a step sends the case back to one done before ("Repair" after a failed test): no step waited for. */
 const SENDS_BACK = 0.8;
 const FEWEST = 20, MOST_STEPS = 100;
+/** Round SW: the part of what a step in between comes later by that the second one must come later by too, for that step to be on the way to it; and the errors by which it must be less. */
+const CARRIED = 0.5, SURELY = 2;
 
 export interface StepPair { from: number; to: number; }
 export interface StepSpan extends StepPair { cases: number; median: number; p90: number; total: number; }
@@ -32,10 +34,12 @@ function firstOnes({ offsets, steps, ends }: FlatCases, index: number, seen: Int
 
 /** Round SV: a step that waits until each of several others is done, which are done side by side: each of them in so many of its cases, before it in (nearly) all of these, and one of them right before it in so many. */
 const WAITS_FOR = 0.5, STRAIGHT_AFTER = 0.5;
+/** Round SW: or in so many of them, beside one of those. */
+const SOME_WAIT = 0.1;
 /** Round SV: the part of the cases with a step that come to another one later, for that to be the one they wait for. */
 const LEADS_TO = 0.3;
 /** Round SV: a step that waits for several others that go on side by side, whichever is done last. */
-export interface StepJoin { to: number; from: readonly number[]; }
+export interface StepJoin { to: number; from: readonly number[]; /** Round SW: those of them only some cases have. */ some?: readonly number[]; }
 
 const known = new WeakMap<FlatCases, { pairs: StepPair[]; joins: StepJoin[] }>();
 /** Round LM-C108: a word this few steps have in their names ties them together ("Structural review assigned", "Structural review completed"); "review" of six steps does not. */
@@ -84,9 +88,13 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
   const joins: StepJoin[] = [];
   for (let to = 0; to < count; to++) {
     if (holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
-    const needed = table.names.map((_, from) => from).filter((from) => from !== to && before[from * count + to] >= Math.max(FEWEST, WAITS_FOR * holds[to]) && before[from * count + to] >= ALWAYS * (before[from * count + to] + before[to * count + from]));
-    const from = needed.filter((one) => !needed.some((other) => other !== one && before[one * count + other] > 0 && before[other * count + one] < EITHER_WAY * (before[one * count + other] + before[other * count + one])));
-    if (from.length > 1 && from.reduce((sum, one) => sum + right[one * count + to], 0) >= STRAIGHT_AFTER * holds[to]) joins.push({ to, from });
+    const always = (from: number) => before[from * count + to] >= ALWAYS * (before[from * count + to] + before[to * count + from]), first = (one: number, other: number) => other !== one && before[one * count + other] > 0 && before[other * count + one] < EITHER_WAY * (before[one * count + other] + before[other * count + one]);
+    const needed = table.names.map((_, from) => from).filter((from) => from !== to && before[from * count + to] >= Math.max(FEWEST, WAITS_FOR * holds[to]) && always(from));
+    const from = needed.filter((one) => !needed.some((other) => first(one, other)));
+    // Round SW: and what only some of its cases have, beside one of these and the last of its own: the consent of a block's owner, which no single house needs.
+    const some = from.length ? table.names.map((_, step) => step).filter((step) => step !== to && !needed.includes(step) && before[step * count + to] >= Math.max(FEWEST, SOME_WAIT * holds[to]) && always(step)) : [];
+    const beside = some.filter((one) => ![...some, ...needed].some((other) => first(one, other)) && from.some((other) => before[one * count + other] > 0 && !first(other, one)));
+    if (from.length + beside.length > 1 && [...from, ...beside].reduce((sum, one) => sum + right[one * count + to], 0) >= STRAIGHT_AFTER * holds[to]) joins.push({ to, from: [...from, ...beside], ...(beside.length ? { some: beside } : {}) });
   }
   if (joins.length) joins.splice(0, joins.length, ...yield* ofTheLast(table, joins));
   const waiting = new Set(joins.map(({ to }) => to));
@@ -116,17 +124,52 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
   const goesOn = (step: number, to: number) => mates[step].some((mate) => mate !== to && before[to * count + mate] >= EITHER_WAY * (before[to * count + mate] + before[mate * count + to]) && before[to * count + mate] > 0);
   const eitherWay = (step: number, to: number) => { const [first, last] = [before[step * count + to], before[to * count + step]]; return Math.min(first, last) >= EITHER_WAY * (first + last) && last > 0; };
   const aside = new Map(found.map(({ to }) => [to, table.names.map((_, step) => eitherWay(step, to) || goesOn(step, to))]));
+  const ties = found.map((one) => one.kin ? new Ties(count) : null);
   seen.fill(-1);
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     firstOnes(table, index, seen, own);
     for (const at of own) place[steps[at]] = at;
     found.forEach(({ from, to }, pair) => {
       if (seen[from] !== index || seen[to] !== index) return;
-      for (let at = place[from] + 1; at < place[to]; at++) { between[pair]++; if (seen[steps[at]] === index && place[steps[at]] < place[from] || aside.get(to)![steps[at]]) beside[pair]++; }
+      for (let at = place[from] + 1; at < place[to]; at++) {
+        const step = steps[at];
+        between[pair]++;
+        if (seen[step] === index && place[step] < place[from] || aside.get(to)![step]) beside[pair]++;
+        else if (place[step] === at) ties[pair]?.add(step, table.ends[at] - table.ends[place[from]], table.ends[place[to]] - table.ends[place[from]]);
+      }
     });
   } });
+  found.forEach((_, pair) => { beside[pair] += ties[pair]?.loose() ?? 0; });
   const held = found.filter((_, pair) => beside[pair] > 0.5 * between[pair]);
   return { joins, pairs: held.filter((one) => one.kin || !held.some((other) => other.kin && other.to === one.to)).map(({ from, to }) => ({ from, to })) };
+}
+
+/**
+ * Round SW: a permit is asked for, and while the city takes its time the router is delivered and the house is looked at, always sooner than the permit is there. So these
+ * stood for steps on the way to it: "1 day more between “Site surveyed” and “Permit granted”" was told of an area whose permits took eight days longer. What is on the way
+ * puts off what comes after it: whether the steps in between came early or late, the permit came when it came. Of each of them the line of when the second step comes on when it came.
+ */
+class Ties {
+  private readonly sums: Float64Array;
+  constructor(private readonly width: number) { this.sums = new Float64Array(6 * width); }
+  /** A case's `step`, so long after the first one of the two, and the second one. */
+  add(step: number, came: number, until: number): void {
+    const { sums } = this, at = 6 * step, [x, y] = [came / 3_600_000, until / 3_600_000];
+    sums[at]++; sums[at + 1] += x; sums[at + 2] += y; sums[at + 3] += x * x; sums[at + 4] += x * y; sums[at + 5] += y * y;
+  }
+  /** Whether the second step surely comes when it comes, however late `step` was. */
+  apart(step: number): boolean {
+    const [cases, x, y, xx, xy, yy] = this.sums.subarray(6 * step, 6 * step + 6), spread = xx - x * x / cases, along = xy - x * y / cases;
+    if (cases < FEWEST || !(spread > 0)) return false;
+    const carried = along / spread, error = Math.sqrt(Math.max(0, yy - y * y / cases - carried * along) / (cases - 2) / spread);
+    return carried + SURELY * error < CARRIED;
+  }
+  /** How many of those added are of steps the second one does not wait for. */
+  loose(): number {
+    let all = 0;
+    for (let step = 0; step < this.width; step++) if (this.apart(step)) all += this.sums[6 * step];
+    return all;
+  }
 }
 
 /** Round SV: of the time after the last one, the part the last must come later than the others for the next step to be one that waits; and of how much later another one came, the part it is put off by. */
@@ -136,7 +179,7 @@ const NOTICED = 0.1, PUT_OFF = 0.5;
  * same morning. Nor for the last one where it comes as long after the one of them whichever is last: it is that one it waits for. Where it waits for the last, it comes later by as much as that.
  */
 function* ofTheLast(table: FlatCases, joins: readonly StepJoin[]): Slices<StepJoin[]> {
-  const { steps, ends } = table, size = table.ids.length, seen = new Int32Array(table.names.length).fill(-1), own: number[] = [], time = new Float64Array(table.names.length);
+  const { steps, ends } = table, size = table.ids.length, seen = new Int32Array(table.names.length).fill(-1), own: number[] = [], time = new Float64Array(table.names.length), ties = new Ties(joins.length);
   // Of each join all cases, how long after the last one it comes and how much later that is than the others; of each step of it the cases it is last in, how long after it `to` comes there, and the same of the other cases.
   const found = joins.map(({ from }) => ({ after: 0, later: 0, each: from.map(() => ({ last: [0, 0], not: [0, 0], lag: 0 })) }));
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
@@ -147,12 +190,28 @@ function* ofTheLast(table: FlatCases, joins: readonly StepJoin[]): Slices<StepJo
       let last = -Infinity, cases = 0, sum = 0;
       for (const step of from) if (seen[step] === index && time[step] <= time[to]) { cases++; sum += time[step]; last = Math.max(last, time[step]); }
       if (cases < 2) return;
+      const began = ends[table.offsets[index]];
+      if (last > began) ties.add(join, last - began, time[to] - began);
       const { each } = found[join], [is, lag] = [time[to] - last, (cases * last - sum) / (cases - 1)];
       found[join].after += is; found[join].later += lag;
       from.forEach((step, place) => { if (seen[step] !== index || time[step] > time[to]) return; const side = time[step] === last ? each[place].last : each[place].not; side[0]++; side[1] += time[to] - time[step]; each[place].lag += last - time[step]; });
     });
   } });
-  return joins.filter((_, join) => found[join].later >= NOTICED * found[join].after && found[join].each.every(({ last, not, lag }) => last[0] < FEWEST || not[0] < FEWEST || not[1] / not[0] - last[1] / last[0] >= PUT_OFF * lag / not[0]));
+  const waitedFor = ({ last, not, lag }: (typeof found)[number]["each"][number]) => last[0] < FEWEST || not[0] < FEWEST || not[1] / not[0] - last[1] / last[0] >= PUT_OFF * lag / not[0];
+  // Round SW: what only some have and the next step does not wait for is left out, and the others are looked at without it.
+  const kept: StepJoin[] = [], again: StepJoin[] = [];
+  for (const [join, { to, from, some = [] }] of joins.entries()) {
+    const { each, after, later } = found[join], idle = new Set<number>();
+    each.forEach((one, place) => {
+      if (!some.includes(from[place])) return;
+      if (one.last[0] < FEWEST || !waitedFor(one)) idle.add(from[place]);
+    });
+    const left = from.filter((step) => !idle.has(step));
+    if (idle.size) { if (left.length > 1) again.push({ to, from: left, ...(some.length > idle.size ? { some: some.filter((step) => !idle.has(step)) } : {}) }); }
+    // Round SW: nor what comes when it comes, however late the last of them was: a permit does not wait for the router and the look at the house, which are both there before it.
+    else if (later >= NOTICED * after && !ties.apart(join) && each.every(waitedFor)) kept.push({ to, from, ...(some.length ? { some } : {}) });
+  }
+  return again.length ? [...kept, ...yield* ofTheLast(table, again)].sort((a, b) => a.to - b.to) : kept;
 }
 
 /** A case's time from the first time it was through `from` to the first time it came to `to`, with the places of the two in the table; not visited without both in that order. */

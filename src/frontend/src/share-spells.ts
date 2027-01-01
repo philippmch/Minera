@@ -12,7 +12,7 @@ import { meansDiffer, sharesApart, type ComparisonText, type Told } from "./comp
 import { leastGap } from "./least-gap";
 import { UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
-import { againWords, deedSlices, endDeedSlices, kindDeedSlices, less, stepDeedSlices, tallySlices, wide, type CaseDeed, type Deeds, type Tally } from "./share-changes";
+import { againWords, deedSlices, endDeedSlices, endElsewhereSlices, kindDeedSlices, less, stepDeedSlices, tallySlices, wide, type CaseDeed, type Deeds, type Tally } from "./share-changes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { causeColumns, spellCauseSlices, type SpellCause } from "./spell-causes";
@@ -120,13 +120,13 @@ function* spellsOf(deeds: Deeds, parts: readonly LogPart[], { table, running }: 
     if (out.length === TOLD) break;
     const inside = new Set(within), figures = figuresOf(own, deed), sides = (tally: Tally) => { const all = figuresOf(tally, deed), [beside, spell] = [over(all, around), over(all, within)]; return { cases: [beside.cases, spell.cases], held: [beside.sum, spell.sum] } as const; };
     const { cases: ofCases, held: ofHeld } = sides(own);
-    const behind: number[] = [], times = [0, 0], sums = [0, 0], squares = [0, 0], does = yield* deedSlices(deeds.deeds[deed], table), group = part?.group ?? null, usable = (at: number) => own.all[at] > 0 && own.open[at] < UNFINISHED * own.all[at] && !(deeds.later && recent?.[at]);
+    const behind: number[] = [], times = [0, 0], sums = [0, 0], squares = [0, 0], took = new Int8Array(size).fill(-1), does = yield* deedSlices(deeds.deeds[deed], table), group = part?.group ?? null, usable = (at: number) => own.all[at] > 0 && own.open[at] < UNFINISHED * own.all[at] && !(deeds.later && recent?.[at]);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       if (!inside.has(of[index]) || group && !group.holds(index) || !deeds.counts(index)) continue;
       if (gap > 0 ? does[index] : !does[index] && !deeds.open(index)) behind.push(index);
       if (running[index] === RUNNING || Number.isNaN(seconds[index])) continue;
       const side = does[index] ? 0 : 1;
-      times[side]++; sums[side] += seconds[index]; squares[side] += seconds[index] ** 2;
+      took[index] = side; times[side]++; sums[side] += seconds[index]; squares[side] += seconds[index] ** 2;
     } });
     let because: SpellCause | null = null;
     if (!kinds && causes.length) {
@@ -136,7 +136,7 @@ function* spellsOf(deeds: Deeds, parts: readonly LogPart[], { table, running }: 
       // The same lot in April and in July, or in two kinds of boards, is one finding.
       if (because && out.some((other) => other.because?.group === because!.group && same(other.deed, deeds.deeds[deed]))) continue;
     }
-    const [doing, without] = [sums[0] / times[0], sums[1] / times[1]], timed = deeds.deeds[deed].kind !== "ends" && Math.min(...times) >= TIMED && Math.abs(doing - without) >= Math.max(leastGap(table), 0.1 * Math.max(doing, without)) && meansDiffer(sums[0], squares[0], times[0], sums[1], squares[1], times[1], ERRORS);
+    const [doing, without] = [sums[0] / times[0], sums[1] / times[1]], timed = deeds.deeds[deed].kind !== "ends" && Math.min(...times) >= TIMED && Math.abs(doing - without) >= Math.max(leastGap(table), 0.1 * Math.max(doing, without)) && meansDiffer(sums[0], squares[0], times[0], sums[1], squares[1], times[1], ERRORS) && !(yield* endElsewhereSlices(table, took, doing < without ? 0 : 1));
     out.push({
       deed: deeds.deeds[deed], group, when: whenWords(within, periods), from: periods[within[0]].from!, ...sides(own), others: rest && sides(rest), takes: timed ? [doing, without] : null, within, around, behind: Int32Array.from(behind), ...(because ? { because } : {}),
       periods: periods.map(({ name }, at) => ({ name: name.short, cases: figures.timed[at], held: figures.sums[at], usable: usable(at), within: inside.has(at) })),

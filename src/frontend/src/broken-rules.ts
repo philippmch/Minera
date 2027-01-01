@@ -126,7 +126,7 @@ export function namingStep(names: readonly string[]): (value: string) => boolean
 const plainWords = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, " ");
 
 /** The value of a column, or the person at the step, whose cases break the rule most often; null where none does beyond chance. `skip`: values that say nothing of it. */
-export function brokenMostOften({ rule, met, broken }: RuleResult, traces: readonly Trace[], table: FlatCases, skip?: (value: string) => boolean): OftenBroken | null {
+export function brokenMostOften({ rule, met, broken }: RuleResult, traces: readonly Trace[], table: FlatCases, skip?: (value: string, label: string) => boolean): OftenBroken | null {
   if (broken.length < FEWEST) return null;
   const found: { often: OftenBroken; chance: number }[] = [];
   let looked = 0;
@@ -141,7 +141,7 @@ export function brokenMostOften({ rule, met, broken }: RuleResult, traces: reado
       if (met[index] === MISSED) { own[value]++; missed++; }
     }
     values.forEach((value, place) => {
-      if (saysNothing(value) || skip?.(value) || !all[place] || all[place] === held) return;
+      if (saysNothing(value) || skip?.(value, label) || !all[place] || all[place] === held) return;
       looked++;
       const others = { broken: missed - own[place], of: held - all[place] };
       if (own[place] < FEWEST || own[place] / all[place] < TIMES * others.broken / others.of) return;
