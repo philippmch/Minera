@@ -17502,6 +17502,48 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SR, the two-hundred-twentieth usability round: what began in the last month of a log is told; a shift, and who has it, is no longer called slow for what the one before it left over
+(big logs/speed/memory line, on SQ). Frontend only.
+
+Walked was a log of a kind not tried before: a factory's production orders from its MES (109,835 orders, 1,214,675 events of half a year, 13 columns, start and end times, three product families; round-sr/gen_fab.py). Planted: shafts of one supplier turned on one lathe fail the inspection, a lathe stands still for five days in April, the furnace is filled three times a day until 4 May and once a day since, gear hobbing takes longer at night, painted housings come back from June on.
+
+| | before | now |
+|---|---|---|
+| Housings come back six times as often in June, the log's last month | not told | "Since Jun 2026 15% of the cases with Product family “Housing” do “Painting” more than once, 2% before. Those that do take 1 day longer …", and that more of them are scrapped |
+| First line of what changed | "Since Apr 2026 cases with Machine “CNC-02” take 9.4 hours longer …": five days' standstill and, since May, the furnace every shaft and gear waits for | not told of the lathe; "Since May 2026 cases typically spend 14 hours between “Turning” and “Hardening”, 6.5 hours before" stands there as it did |
+| "Since May 2026 77% of the cases with Priority “Rush” have Shift “Night”, 93% before", "… 66% of the cases with Scrap of 1,000 go through “Milling”, 18% before" and two more | told | not told |
+| "Cases with Shift “Late” on “Grinding” typically wait 3 hours from “Hardening” …" | told as a cause, three times | not told |
+| "From “Final inspection” to “Packing” it typically takes 6.6 hours with Op 07 where “Final inspection” is between 16:00 and 4:00, 1.5 hours at other times" | told, for four people | not told |
+| "“Hardening” waits longer for Op 12, Op 02, Op 05 and 17 more than for the others who do it", and "“Grinding” …" | told | not told: they have the shift that begins when the furnace is filled |
+| The log in the browser | | first lines after 5 s, all of "In short" with each process after 42 s |
+
+What changed:
+- group-overview.ts `changePoint`, last parameter (`lastByItself`): the last period alone may be the changed side, with at least four before it, where that explains more than any other split, is three times as far off as any period before, 1.5 standard errors surer than elsewhere, and has half as many cases as usual or more. Spans of time only if they are longer: the slow cases of the last month may not be over. Used by share-changes.ts, part-changes.ts, value-changes.ts and `findChange`.
+- part-changes.ts `lastsBeside`: a part of the cases takes longer "since" only where at least 0.35 of the change is left without its strongest period, beside all others and beside others of the same kinds (column by column).
+- value-after.ts (new): a part told by a value that its cases got after the step (`hadBegunBefore`), or that only holds other kinds of cases since then (`onlyOtherKinds`), does not say what changed.
+- clock-columns.ts (new): event columns whose value is told by the hour of the step ("Shift"). They are no part of a change and no cause of a wait before their own step. A step that takes longer in a shift, and a wait after it, are told as before.
+- week-times.ts `leftOver`: no wait of one person at some hours, where they do at most 0.7 of the part then that they do otherwise.
+- resource-waits.ts `notByTheirHours`: whoever waits longer is held against all others who do the step at the same hour of the day as well.
+
+Checked: the sentences of "In short" and of the report on every fourth case of the bank's, the service desk's and the hospital's logs, with SQ's code and with SR's: word for word the same. The factory's log on every fourth case and whole, before and after, and whole in the browser.
+usability-sr.test.ts holds a small factory (9,000 orders) with the same things planted; six rules were switched off one by one in a copy, and a test failed each time.
+The whole frontend test run, in nine shards: 17,777 tests, of which four failed (usability-lmc302, usability-lmc303; three lanes, about 13 minutes). They were right: a last month by itself was told although later months, nearly over, said more surely that "at least" so many do it. share-changes.ts now lets the last period speak alone only where no such later one is there. After that all 748 test files that go through share-changes.ts pass, 16,735 tests, among them those four; the rest of the suite was not run again. Type check clean.
+
+Two leads of SQ looked at and left as they are:
+- The page's 2.4 to 2.8 GB on the bank's log: with the memory collected by force 14 s after opening, 79 MB of objects and 156 MB of arrays are in use in the page. The rest is what the browser has not taken back yet, allocated by many places (no place has more than 67 MB in all), and the two helper threads, about 600 MB each. There is nothing held that should not be.
+- Payment kinds as several processes: SEPA transfers and direct debits go the same way, and what sets foreign payments apart is told in one line already. The import line has changed kind-ways.ts as well, so a change there would have to be merged by hand.
+
+With the import/export line, tried in a copy: LM-C355 (43040b2b) with SK's recipe (trymerge.sh), round-sq/resolve_sq.py and then round-sr/resolve_sr.py (resource-waits.ts: both lines), commit; LM-C356 (dba43fe4) with its resolve_356.py, commit; LM-C357 (93c1ede5) merges without a conflict. No conflict left, type check clean, 3,621 tests in 255 files of both lines pass.
+
+Not checked: no CI run for RO to SR, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SR changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with SR.
+
+Lessons:
+- In a log with shifts, people and hours are one thing: whatever is told of a person must be held against others at the same hour.
+- "The others" must be able to see what changed: housings know neither lathe nor furnace, so beside them every shaft's lathe looks guilty. Compare within a kind.
+- Plant something in the last month: a log is opened to see what got worse lately, and nothing of it was told.
+
+Ideas for SS, biggest first: a machine that stands still while others go on (CNC-02, 6 to 11 April) is only seen as an average ("with Machine “CNC-02” it takes 4.7 hours on average, others 2.8"), as standstills.ts knows steps only; "Cases with Good of 500 or more take longer" should name the order's Quantity, which is the same number for nearly all; Process models could draw the processes beside each other; Compare could offer the processes as groups first; ends-together.ts could ask as `namesKind` does (SQ's list below).
+
 Round SQ, the two-hundred-nineteenth usability round: the log's helper threads look at the single processes; what is told of a bank's payments names the kind of payment, the hours everyone waits longer and two things that come together at night
 (big logs/speed/memory line, on SP). Frontend only.
 
