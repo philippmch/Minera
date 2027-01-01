@@ -20,7 +20,7 @@ import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-st
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import { AGE_PART } from "../open-ages";
-import { SINCE_AGES_ABOUT, sinceAges, sinceTables } from "../since-export";
+import { sinceAges, sinceAgesAbout, sinceTables } from "../since-export";
 import { changeText, STANDING_PART, STANDING_ROWS, standingHeads } from "../since-standing";
 import { onlyOpen, saidStillOpen } from "../still-open";
 import { sideCaseWords, type SideCases } from "../side-cases";
@@ -214,7 +214,7 @@ function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: b
       </>}
       {aged && <>
         <h3>{AGE_PART}</h3>
-        <p className="filters-hint">{SINCE_AGES_ABOUT}</p>
+        <p className="filters-hint">{sinceAgesAbout(since)}</p>
         <div className="activity-table-scroll"><table className="activity-table" aria-label={AGE_PART}><thead><tr>{aged.heads.map((head, at) => <th key={head} className={at ? "num" : undefined}>{head}</th>)}</tr></thead>
           <tbody>{aged.rows.map(({ name, cases, change }) => <tr key={name}><td className="compare-label">{name.charAt(0).toUpperCase() + name.slice(1)}</td>{cases.map((own, at) => <td key={at} className="num">{count(own)}</td>)}<td className="num">{change}</td></tr>)}</tbody></table></div>
       </>}

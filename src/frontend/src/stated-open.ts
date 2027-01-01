@@ -9,6 +9,7 @@
 import { csvHeaderNames, csvRecords, type CsvRoleColumns } from "./app-logic";
 import { CellRows } from "./csv-cells";
 import { forEachPieceOf } from "./csv-date-time";
+import { holdsOpenItems } from "./open-items";
 import type { StillOpen } from "./still-open";
 import { tableJob } from "./table-jobs";
 import { isBeing, saysItIsOpen, saysItIsOver } from "./verdict-words";
@@ -19,9 +20,11 @@ import { tracesRead } from "./xes-traces";
 /** How a case stands: "Status", "STATUS_CURRENT", "Ticket status", "Case State"; not of a step or of something else ("Payment status", "Marital status"). */
 const HOW_IT_STANDS = /^(?:(?:current|overall|latest|final|case|ticket|request|permit|application|claim|order|incident|issue|record|project|job|work ?order|file|aktueller?|vorgangs?|fall|antrags?|auftrags?|bearbeitungs)[ -]?)*(?:status|state|zustand|statut|estado|stato|stan)(?: (?:current|now|today|aktuell|actual|actuel|name|desc|description))?$/iu;
 const plain = (text: string) => text.trim().replace(/[\s_]+/g, " ");
-const namesHowItStands = (name: string) => HOW_IT_STANDS.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
+export const namesHowItStands = (name: string) => HOW_IT_STANDS.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
 /** Different ways to stand at most; cases needed that are open and that are over; the part of the cases a column must say one thing of all along. */
 const MOST = 30, FEWEST = 3, STEADY = 0.98;
+/** Round LM-C360: steps a list of open items has at most. */
+const FEW_STEPS = 4;
 /** The part of the open ones that may stand where most of the others are over: a status nobody keeps up says nothing. */
 const AT_THE_END = 0.1;
 const MOST_BYTES = 64 << 20;
@@ -39,6 +42,8 @@ export async function statedOpenIn(file: File, delimiter: string, { caseColumn, 
     const found = await openBy(file, delimiter, [id, step, step], end, true);
     if (found) return { ...found, stated: names[step] };
   }
+  // Round LM-C360: nor has a ledger's list of open items anything that is paid.
+  if (holdsOpenItems(names, file.name)) { const items = await allAlike(file, delimiter, [id, step], end); if (items) return items; }
   for (const [at, name] of names.entries()) {
     if ([caseColumn, activityColumn, timestampColumn, resourceColumn].includes(name) || !namesHowItStands(name) || !steadyIn(sample, id, at)) continue;
     const found = await openBy(file, delimiter, [id, step, at], end);
@@ -53,6 +58,26 @@ function steadyIn(rows: readonly (readonly string[])[], id: number, at: number):
   let same = 0, other = 0;
   for (const row of rows) { const before = own.get(row[id]), value = row[at] ?? ""; if (before === undefined) own.set(row[id], value); else if (before === value) same++; else other++; }
   return same > 0 && other <= (1 - STEADY) * (same + other);
+}
+
+/** The cases of a table, all of them open, where each has the same steps (written, posted) and none of them ends a case; null else. */
+async function allAlike(file: File, delimiter: string, places: readonly [id: number, step: number], end: number): Promise<StillOpen | null> {
+  const asked = [...new Set(places)].sort((a, b) => a - b), cells = places.map((place) => asked.indexOf(place)), cases = new Map<string, number>(), steps = new Map<string, number>();
+  let over = false;
+  await forEachPieceOf(file, (text) => {
+    const rows = new CellRows(text, delimiter, asked);
+    rows.next();
+    while (rows.next()) {
+      const own = (rows.cell(cells[0]) ?? "").trim(), name = (rows.cell(cells[1]) ?? "").trim();
+      if (!own || !name) continue;
+      let step = steps.get(name);
+      if (step === undefined) { steps.set(name, step = steps.size); if (step >= FEW_STEPS || saysItIsOver(name)) { over = true; return false; } }
+      cases.set(own, (cases.get(own) ?? 0) | 1 << step);
+    }
+    return true;
+  });
+  const every = (1 << steps.size) - 1;
+  return over || cases.size < FEWEST_LISTED || [...cases.values()].some((own) => own !== every) ? null : { ids: [...cases.keys()], until: Array.from(cases, () => null), end, listed: true };
 }
 
 interface Standing { status: string; steps: Set<string> }

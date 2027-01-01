@@ -73,7 +73,7 @@ export function leftBehindText({ step, column, value, cases, went, others, other
 
 /** What is told of both above the table: where clearly more or fewer stand, and whose cases were left behind. `days`: the days both end on. */
 export function standingLines(standing: readonly StandingAt[], behind: readonly LeftBehind[], names: readonly string[]): { text: string; still?: readonly number[]; keep?: string }[] {
-  const more = grewMost(standing, true), fewer = grewMost(standing, false), cameTo = ({ came }: StandingAt) => `${count(came)} came to it since`, leftIt = ({ left }: StandingAt) => `${count(left)} went on`;
+  const more = grewMost(standing, true), fewer = grewMost(standing, false), cameTo = ({ came }: StandingAt) => `${came ? count(came) : "none"} came to it since`, leftIt = ({ left }: StandingAt) => `${count(left)} went on`;
   return [
     ...(more ? [{ text: `More cases stand at “${names[more.step]}” than then: ${count(more.now)}, ${count(more.then)} before; ${cameTo(more)} and ${leftIt(more)}.` }] : []),
     ...(fewer ? [{ text: `Fewer cases stand at “${names[fewer.step]}” than then: ${count(fewer.now)}, ${count(fewer.then)} before; ${leftIt(fewer)} and ${cameTo(fewer)}.` }] : []),

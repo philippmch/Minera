@@ -34,6 +34,7 @@ import { xesStartRewrite } from "../xes-starts";
 import { AllAtOnceNote } from "./AllAtOnceNote";
 import { allAtOnceSlices } from "../all-at-once";
 import { FarDatesNote } from "./FarDatesNote";
+import { unsaidDueSlices } from "../open-ages";
 import { CarriedCasesNote, CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
 import { CodedStepsNote, LookalikeStepsNote, OtherWordsNote, RenamedStepsNote } from "./StepRenameFields";
@@ -926,6 +927,8 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, working?.schedule.measure) : known(null), [load.status, traces, activityNames, logSpan, working], small);
+  // Round LM-C360: a list of invoices that does not say which are paid.
+  const unsaid = useSliced(function* () { return load.status === "ready" && logSpan && data.event_count === data.trace_count ? yield* unsaidDueSlices(yield* casesOfLogSlices(traces, activityNames), logSpan[1], clock) : null; }, [load.status, traces, activityNames, logSpan, clock, data.event_count, data.trace_count], small);
   // Round LM-C152: the times read once for all that asks for them.
   const otherWords = useSliced(function* () { return load.status === "ready" && onMergeSteps ? yield* otherWordsSlices(yield* casesOfLogSlices(traces, activityNames)) : null; }, [load.status, traces, activityNames, !onMergeSteps], small);
   const renamed = useSliced(function* () { return load.status === "ready" && onMergeSteps ? yield* renamedMidwaySlices(yield* casesOfLogSlices(traces, activityNames)) : null; }, [load.status, traces, activityNames, !onMergeSteps], small);
@@ -993,7 +996,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
     {atOnce && onDropSteps && <AllAtOnceNote found={atOnce} name={activityNames[atOnce.step]} onDropSteps={onDropSteps} busy={busy} />}
     {/* Round LM-C158: of a filtered log the filters may have left those out that were over. */}
     {carried && !part && manyRounds === false && <CarriedCasesNote by={carried.by} mostly={carried.mostly} ids={Array.from(carried.cases, (index) => traces[index].case_id)} of={traces.length} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
-    {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
+    {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} unsaid={part ? null : unsaid} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} onDropSteps={onDropSteps} />}
     {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={part} wholeId={wholeId} stoppedFiltered={stoppedFiltered} onFilter={onFilterAttribute} busy={busy} />}
     {load.status === "ready" && <AttributeBreakdownPanel onFilterSteps={onFilterSteps} traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} part={part} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} who={who} />}

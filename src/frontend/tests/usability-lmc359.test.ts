@@ -90,7 +90,7 @@ describe("round LM-C359: how old the open cases are", () => {
     for (let seed = 1; seed < 20; seed++) expect(of(orders(300, -1, seed))).toEqual([]);
   });
   it("gives the report and the workbook the same table, with the supplier's own beside it", () => {
-    const list = orders(300, 1), table = tableOf(list), found = wholly(reportAgeSlices({ table, end: END }, tracesOf(list), everyOne(list), list.map(() => 10), ["o1", "o2", "gone"]))!;
+    const list = orders(300, 1), table = tableOf(list), found = wholly(reportAgeSlices({ table, end: END }, tracesOf(list), everyOne(list), { label: "Order value", values: list.map(() => 10) }, ["o1", "o2", "gone"]))!;
     expect([found.before, found.kind?.label]).toEqual([2, "Supplier"]);
     const sheets = ageSheets(found, "Order value");
     expect(sheets.map(({ name }) => name)).toEqual(["How old the open cases are", "Open cases by Supplier"]);

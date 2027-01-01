@@ -91,6 +91,8 @@ export function* tablePathSlices({ offsets, steps, ids: { length } }: FlatCases)
  * is no news. By the whole log's own paths: those of the cases shown would make whatever they do the usual way.
  */
 export function* besideWaySlices(tree: ProcessTreeNode, variants: readonly VariantStat[], whole: FlatCases, running: Uint8Array, traces: readonly Trace[]): Slices<SummaryItem | null> {
+  // Round LM-C360: of a list with a row a case the way is how each stands now: that none of those not due yet was reminded is no news.
+  if (whole.offsets[whole.ids.length] <= whole.ids.length) return null;
   const met = yield* wayMetSlices(tree, variants, whole, running);
   if (!met) return null;
   const places = new Map(traces.map(({ case_id }, index) => [case_id, index])), cases: number[] = [], shown = [0, 0], others = [0, 0];

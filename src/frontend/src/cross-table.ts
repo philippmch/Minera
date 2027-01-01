@@ -20,7 +20,7 @@ import { changesBeside, type TableChange } from "./cross-change";
 import type { FlatCases } from "./flat-cases";
 import { clockOffset, wallToInstant, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
-import { ageBands, ageWords, bandOf, BY_STEP, openAgeSlices, openOf } from "./open-ages";
+import { agesFrom, ageWords, bandOf, bandsFrom, BY_STEP, daysPassed, openAgeSlices, openOf } from "./open-ages";
 import { ascending } from "./sorted";
 import { shareText } from "./share-words";
 import { hours, type SheetCell, type SheetTable } from "./sheet-export";
@@ -196,8 +196,8 @@ function* openSlices({ first, last }: CaseSpans, running: Uint8Array, clock: Log
 }
 
 /** Round LM-C359: the open cases by the step they stand at and by their age (open-ages.ts), for a table of them alone. */
-function* openDimensionSlices(table: FlatCases, running: Uint8Array, end: number): Slices<Dimension[]> {
-  const ages = yield* openAgeSlices(table, openOf(running), end), size = table.ids.length;
+function* openDimensionSlices(table: FlatCases, running: Uint8Array, end: number, clock: LogClock): Slices<Dimension[]> {
+  const ages = yield* openAgeSlices(table, openOf(running), end, clock), size = table.ids.length;
   if (!ages.cases.length) return [];
   const open = new Uint8Array(size), among = { open, end }, head = "The cases still open", places = (of: (at: number) => number) => { const found = new Int32Array(size).fill(-1); ages.cases.forEach((index, at) => { found[index] = of(at); }); return found; };
   for (const index of ages.cases) open[index] = 1;
@@ -208,9 +208,12 @@ function* openDimensionSlices(table: FlatCases, running: Uint8Array, end: number
   };
   const steps = [...new Set(ages.steps)].sort((a, b) => a - b), found: Dimension[] = [dimension(BY_STEP, "Step they are at", "step they are at", steps.map((step) => ({ id: table.names[step], short: table.names[step], words: `cases at “${table.names[step]}”` })), places((at) => steps.indexOf(ages.steps[at])), false)];
   yield;
-  for (const from of ["began", "touched"] as const) {
-    const bands = ageBands(ages[from]);
-    found.push(dimension(`age:${from}`, from === "began" ? "Age (from their first step)" : "Time since their last step", from === "began" ? "how long ago they began" : "how long ago their last step was", bands.map(({ label }) => ({ id: label, short: label, words: `cases ${ageWords(from, label)}` })), places((at) => bandOf(ages[from][at], bands)), true));
+  // Round LM-C360: and how far they are past the day they are due by, the first of them where that is what they are read by.
+  const due = daysPassed(ages).map(({ from, label }) => ({ from, label: `Days past their “${label}”`, name: `how far they are past their “${label}”` }));
+  const ways = [{ from: "began" as const, label: "Age (from their first step)", name: "how long ago they began" }, { from: "touched" as const, label: "Time since their last step", name: "how long ago their last step was" }, ...due];
+  for (const { from, label: way, name } of ways) {
+    const bands = bandsFrom(ages, from), seconds = agesFrom(ages, from);
+    found.push(dimension(`age:${from}`, way, name, bands.map(({ label }) => ({ id: label, short: label, words: `cases ${ageWords(from, label)}` })), places((at) => bandOf(seconds[at], bands)), true));
     yield;
   }
   return found;
@@ -235,7 +238,7 @@ export function* tableDimensionSlices(groupings: readonly Grouping[], spans: Cas
     const groups = id === "step" ? grouping.groups.filter((group) => group.id.startsWith("through:")).map((group) => ({ ...group, name: { ...group.name, short: group.name.short.replace(/^With /, "") } })) : grouping.groups;
     return { id, label, head: column ? COLUMNS : OWN, name: column ? label : label.charAt(0).toLowerCase() + label.slice(1), groups, ...(placesOf ? { placesOf } : {}), ...(groups.length > 1 && groups.every((group) => group.period) ? { inOrder: true as const } : {}) };
   });
-  const still = cases ? yield* openDimensionSlices(cases.table, running, cases.end) : [];
+  const still = cases ? yield* openDimensionSlices(cases.table, running, cases.end, clock) : [];
   return [...started, ...ended, ...open, ...still, ...(start ? [{ id: "start", label: start.label, head: OWN, name: "when they started", groups: everyGroup(start), inOrder: true as const }] : []),
     // A single step that only some cases have tells them apart from the rest.
     ...others.filter(({ groups, id }) => groups.length > (id === HANDS || id === "step" || id === "resource" ? 0 : 1))];
@@ -243,7 +246,7 @@ export function* tableDimensionSlices(groupings: readonly Grouping[], spans: Cas
 
 const NAMES: Readonly<Record<string, string>> = { weekday: "the weekday they started", daytime: "the time of day they started", monthpart: "the part of the month they started", start: "when they started", step: "the steps they take", end: "how they end", resource: "who worked on them", [HANDS]: "whether people did the work", "step:name": "step", "step:who": "who did it", "step:weekday": "the weekday", "step:hour": "the hour of the day", [BY_STEP]: "step they are at", "age:began": "how long ago they began", "age:touched": "how long ago their last step was" };
 /** What a table's rows or columns stand for, in words, also where the cases shown are all alike by it. */
-export const dimensionName = (id: string, dimensions: readonly Dimension[]): string => dimensions.find((item) => item.id === id)?.name ?? NAMES[id] ?? id.replace(/^(started|ended):(\w+)$/, "$2 $1").replace(/^open:(\w+)$/, "end of $1").replace(/^done:(\w+)$/, "$1 done").replace(/^(?:case|event|step):/, "");
+export const dimensionName = (id: string, dimensions: readonly Dimension[]): string => dimensions.find((item) => item.id === id)?.name ?? NAMES[id] ?? id.replace(/^(started|ended):(\w+)$/, "$2 $1").replace(/^open:(\w+)$/, "end of $1").replace(/^done:(\w+)$/, "$1 done").replace(/^age:due:(?:case|event):(.*)$/, "how far they are past their “$1”").replace(/^(?:case|event|step):/, "");
 
 /** The unit of time to begin with: months of a year, weeks of a quarter. */
 export function firstPeriods(dimensions: readonly Dimension[], did = "started"): Dimension | undefined {
@@ -266,6 +269,9 @@ export function firstTable(dimensions: readonly Dimension[]): TableSpec | null {
 export function startTables(dimensions: readonly Dimension[], { people, steps }: { /** Somebody is named for the steps. */ people: boolean; steps: number }): { label: string; spec: TableSpec }[] {
   // Round LM-C359: what there is to do, by age.
   const aged = dimensions.find(({ id }) => id === "age:began"), stands = dimensions.find(({ id }) => id === BY_STEP), old = aged && aged.groups.length > 1 && stands && aged.among!.open.reduce((sum, own) => sum + own, 0) >= FEW ? [{ label: "How old the open cases are", spec: { rows: BY_STEP, columns: "age:began", show: "cases" } }] : [];
+  // Round LM-C360: and of invoices, how far they are past their day.
+  const due = dimensions.find(({ id, groups }) => id.startsWith("age:due:") && groups.length > 1);
+  if (due && stands && due.groups.reduce((sum, { cases = 0 }) => sum + cases, 0) >= FEW) old.unshift({ label: `The open cases by ${due.name}`, spec: { rows: BY_STEP, columns: due.id, show: "cases" } });
   const rows = firstPeriods(dimensions), across = dimensions.find(({ id }) => id === firstTable(dimensions)?.columns), end = dimensions.find(({ id }) => id === "end"), named = (item: Dimension) => item.head === COLUMNS ? item.label : item.name;
   return [
     ...(rows ? [{ label: `How many cases and how long, by ${rows.name}`, spec: { rows: rows.id, columns: null, show: "cases", more: [{ show: "median" }] } }] : []),

@@ -307,7 +307,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   };
   const standingSheets = (rows: readonly StepStanding[], next: ComesNext): SheetTable[] => { const turns = turnsOf(rows, next, amount), label = amount?.label ?? null, working = Boolean(schedule); return [standingTable(rows, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : [])]; };
   const agesSheets = function* (): Slices<SheetTable[]> {
-    const adds = amount && !amount.difference ? amount : null, ages = cases && open ? yield* reportAgeSlices(cases, traces, open, adds?.values ?? null) : null;
+    const adds = amount && !amount.difference ? amount : null, ages = cases && open ? yield* reportAgeSlices(cases, traces, open, adds, undefined, clock) : null;
     return ages ? ageSheets(ages, adds?.label ?? null) : [];
   };
   // Round LM-C253: unfinished cases, a row each, for whoever sees to them.
@@ -370,7 +370,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     </>}
     {standing && cases && <StandingCases last={last} rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
       endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} next={comesNext} />}
-    {open && cases && <OpenAges open={open} cases={cases} traces={traces} amount={amount} begunBefore={endings?.open?.start?.ids} small={small} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onTable={onAgeTable} />}
+    {open && cases && <OpenAges open={open} cases={cases} traces={traces} clock={clock} amount={amount} begunBefore={endings?.open?.start?.ids} small={small} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onTable={onAgeTable} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

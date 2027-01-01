@@ -392,7 +392,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);
   const standing = yield* request.whole ? standingKeptSlices(request.whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount);
   const comesNext = standing.length ? yield* comesNextSlices(standing, cases.table, request.whole ?? null) : null;
-  const openAges = yield* reportAgeSlices(cases, traces, standing.flatMap((row) => row.cases).sort((a, b) => a - b), amount && !amount.difference ? amount.values : null, endings.open?.start?.ids);
+  const openAges = yield* reportAgeSlices(cases, traces, standing.flatMap((row) => row.cases).sort((a, b) => a - b), amount && !amount.difference ? amount : null, endings.open?.start?.ids, clock);
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);

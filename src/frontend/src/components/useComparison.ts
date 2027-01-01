@@ -27,7 +27,7 @@ import { missingInTable, missingValueSlices, type MissingValues } from "../missi
 import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { renamedMidwaySlices } from "../renamed-midway";
-import { openAgeSlices } from "../open-ages";
+import { agesFrom, openAgeSlices } from "../open-ages";
 import { inBands, sinceExportSlices, sinceHead, sinceRows, sinceStanding, standingInSlices, type SinceRow, type SinceStanding } from "../since-export";
 import { sideCaseIds, type SideCases } from "../side-cases";
 import { known, sharedSlices, SLICED_EVENTS, wholly, type Slices } from "../slices";
@@ -169,13 +169,13 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     const both = picked.every ? yield* joinLogSlices(logOf(a), logOf(b), choice.same) : joined!, still = new Uint8Array(both.table.ids.length), first = logOf(a).table;
     if (!both.shared) return { value: null };
     still.set(yield* runningIn(logOf(a))); still.set(yield* runningIn(logOf(b)), first.ids.length);
-    const found = yield* sinceExportSlices(both, still, measure, [yield* listedIn(logOf(a)), yield* listedIn(logOf(b))]);
+    const found = yield* sinceExportSlices(both, still, measure, [yield* listedIn(logOf(a)), yield* listedIn(logOf(b))], logOf(a).clock);
     if (!found) return { value: null };
     const older: { day: string; at: number[] }[] = [];
     // Round LM-C358: and of several, one a week, how many stood at each step then.
     if (picked.every) for (const group of [...logs.groups].sort((one, two) => lastTime(one) - lastTime(two)).slice(0, -2)) {
       const log = logOf(group), counts = yield* standingInSlices(log.table, yield* runningIn(log));
-      const ended = lastTime(group), running = yield* runningIn(log), ages = found.ages && inBands((yield* openAgeSlices(log.table, log.table.ids.flatMap((_, index) => running[index] ? [index] : []), ended)).began, found.ages.bands);
+      const ended = lastTime(group), running = yield* runningIn(log), ages = found.ages && inBands(agesFrom(yield* openAgeSlices(log.table, log.table.ids.flatMap((_, index) => running[index] ? [index] : []), ended, log.clock), found.ages.from), found.ages.bands);
       older.push({ ...(ages ? { ages } : {}), day: dayWords(clockDay(log.clock, lastTime(group))), at: found.standing.map(({ step }) => { const name = both.table.names[step]; return [name, ...sameSteps(name, choice.same ?? [])].reduce((sum, own) => sum + (counts.get(own) ?? 0), 0); }) });
     }
     const inOrder = found.earlier === 0 ? [a, b] : [b, a], day = dayWords(clockDay(logOf(a).clock, found.at)), partOf = (group: CaseGroup) => group.id === "this" ? filtered : others[Number(group.id.slice(6))].filtered;

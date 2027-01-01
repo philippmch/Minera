@@ -377,7 +377,8 @@ function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met
       let reached = -Infinity;
       for (let at = offsets[index]; at < offsets[index + 1]; at++) if ((wanted < 0 ? !isAfter(index, steps[at]) : steps[at] === wanted) && ends[at] > reached) reached = ends[at];
       // Not there yet: late once the date has passed. A case that stopped long ago is done when all of it counts, and never got to a step.
-      const waits = wanted < 0 ? running[index] === RUNNING && reached <= date : reached === -Infinity;
+      // Round LM-C360: an invoice reminded of after its day is not paid by that: "37 of them are not over", where 31 more had got a reminder since.
+      const waits = wanted < 0 ? running[index] === RUNNING && (reached <= date || !gaveUp?.(index)) : reached === -Infinity;
       if (waits && (!running[index] || gaveUp?.(index))) continue;
       if (waits) { reached = logEnds[log].end; if (reached <= date) { met[index] = OPEN; continue; } waiting[index] = 1; }
       if (reached === -Infinity) continue;

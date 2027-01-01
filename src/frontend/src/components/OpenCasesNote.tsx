@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { UnsaidDue } from "../open-ages";
 import { ALL_OPEN, endMarkSteps, markAllOpen, markEnd, SOME_OVER, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
 import { endsReached, howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
@@ -307,6 +308,19 @@ export function CarriedCasesNote({ ids, of = 0, by, mostly, day, typical, onFilt
   return few ? <details className="few-case-ends"><summary>{`${numberFormat.format(ids.length)} case${ids.length === 1 ? " is" : "s are"} older than the log's own time: too few to change the figures.`}</summary>{note}</details> : note;
 }
 
+/** Round LM-C360: a list of invoices with the day each is due by and nothing of which are paid: only its people can say so, and how long they are overdue is told then. */
+function UnsaidNote({ unsaid: { label, over, cases } }: { unsaid: UnsaidDue }) {
+  return (
+    <div className="lifecycle-steps-notice open-cases-note reveal" role="note" aria-label="Open or done">
+      <p><strong>The “{label}” of {numberFormat.format(over)} of the {numberFormat.format(cases)} cases has passed</strong>, and the file does not say which of them are done. Is it a list of open ones, such as unpaid invoices?</p>
+      <span className="carried-filters-actions">
+        <button type="button" className="lifecycle-steps-action" onClick={markAllOpen} title="Every case then counts as still open, and how far each is past its day is told. You can take it back here">Yes, all are open</button>
+        <button type="button" className="btn-ghost" onClick={() => markEnd(SOME_OVER)} title="Does not ask again. You can take it back here">No, some are done</button>
+      </span>
+    </div>
+  );
+}
+
 /** Round LM-C118: the steps marked as an end of the process, each with the way back. */
 function EndMarksNote({ marked: all }: { marked: readonly string[] }) {
   const marked = endMarkSteps(all);
@@ -351,8 +365,10 @@ function fewWords(open: OpenCases | null, stopped: StoppedCases | null): string 
 }
 
 /** Round LM-C24: both notes on how cases end, for the Event log and Timing. */
-export function CaseEndNotes({ endings, timeText, duration, onFilter, onDropSteps, busy, stoppedFiltered = false, fileBase }: {
+export function CaseEndNotes({ endings, unsaid, timeText, duration, onFilter, onDropSteps, busy, stoppedFiltered = false, fileBase }: {
   endings: CaseEndings;
+  /** Round LM-C360: the cases are one step each and have a day they are due by. */
+  unsaid?: UnsaidDue | null;
   /** The filters already keep or leave out the cases that stop early (`stoppedCasesFiltered`). */
   stoppedFiltered?: boolean;
   /** Names the downloads. */
@@ -375,6 +391,7 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, onDropStep
   const openNote = open && <OpenCasesNote unfolded={fewOpen} open={open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />;
   const stoppedNote = stopped && <StoppedCasesNote unfolded={fewStopped} stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} fileBase={fileBase} />;
   return <>
+    {unsaid && !open && !stopped && !marked.length && <UnsaidNote unsaid={unsaid} />}
     {!fewOpen && openNote}
     {!fewStopped && stoppedNote}
     {said && <details className="few-case-ends"><summary>{said}</summary>{fewOpen && openNote}{fewStopped && stoppedNote}</details>}
