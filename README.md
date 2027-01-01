@@ -70,7 +70,20 @@ The server can be started from any folder: it looks for the built app in
 `src/frontend/dist` there, then beside the program and in the folders above it.
 Where the app is not built yet, the address says what to run.
 
-**Report** puts the main findings on one page for Word or PDF, and **Compare**
+To pass Minera on to somebody who builds nothing, make one folder of it:
+
+```sh
+cmake -S . -B build-package -G Ninja -DCMAKE_BUILD_TYPE=Release -DMINERA_BUILD_TESTS=OFF -DMINERA_PACKAGE=ON
+cmake --build build-package -j4 --target package   # after npm run build, as above
+```
+
+This writes `build-package/minera-0.1.0-<system>-<processor>.tar.gz` (a .zip on
+Windows and macOS) with the server, the app and a file that starts both with a
+double-click. It runs on computers of the same system and processor, without
+compiler, Node or further libraries.
+
+**Report** puts the main findings on one page for Word or PDF, or on a few
+slides to show (**Short presentation**), and **Compare**
 sets groups of cases side by side (one customer group and the others, every region
 at once, before and after a change, this year's export and last year's) and says
 where the difference in time comes from, month by month as a chart and since when

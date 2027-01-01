@@ -20,6 +20,8 @@ export interface ChartSeries {
   colors?: readonly (string | null)[];
   /** Points drawn paler: of a few cases, or of a time that is not over. */
   pale?: readonly boolean[];
+  /** Round LM-C353: what is written at each bar instead of its figure on the axis: "20 minutes" on an axis of days, "under 1%". */
+  said?: readonly string[];
 }
 
 export interface ReportChart {
@@ -39,6 +41,8 @@ export interface ReportChart {
   label: string;
   /** Each bar has its figure at its end, and no axis is needed. */
   labels?: boolean;
+  /** Round LM-C353: its words so many times as large as those of other charts: one alone on a slide that is shown. */
+  letters?: number;
   /** Where the axis ends, if not where the program finds it round. */
   most?: number;
   /** Its part of the picture: from the left and the top, as shares of it. Whole pictures have none. */

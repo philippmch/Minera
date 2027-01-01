@@ -21,6 +21,7 @@ import { tooManySteps } from "../finding-help";
 import { pageMap, reportTableSlices, slideMap } from "../report-findings";
 import { keepReportWords, reportWords } from "../report-words";
 import { mapPicture, pictureBytes } from "../report-pictures";
+import { shortReportOf } from "../short-slides";
 import { SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
 import type { MineraExport } from "../types";
@@ -130,7 +131,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   // Round ND: what is known at once on a big log, while the rest is worked out.
   const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   const titleField = useRef<HTMLInputElement | null>(null);
-  const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
+  const [state, setState] = useState<{ busy?: "docx" | "pptx" | "short"; error?: string } | null>(null);
   const [templates, setTemplates] = useReportTemplates();
   /** The report is not whole while a section asked for is being worked out. */
   const unready = !report || asking.some(({ waiting: still }) => still);
@@ -141,11 +142,13 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     const instead = [wide && reportSections({ ...findings!, map: mapPicture(wide.layout), mapNote: wide.note }).find(({ id }) => id === "map"), answers && ownTablesSection(answers, tables.duration, SLIDE_PERIODS)];
     return { ...report!, sections: report!.sections.map((item) => instead.find((other) => other?.id === item.id) ?? item) };
   };
-  const write = async (kind: "docx" | "pptx") => {
+  /** Round LM-C353: a slide for each finding. */
+  const shortSlides = (): Report => shortReportOf(findings!, forSlides(), { sections: sections!, title: title?.trim() || `${name}: what stands out`, soonOnly: many });
+  const write = async (kind: "docx" | "pptx" | "short") => {
     if (!report) return;
     setState({ busy: kind });
     try {
-      downloadBlob(await (kind === "docx" ? reportDocx(report, pictureBytes, templates.docx) : reportPptx(forSlides(), pictureBytes, templates.pptx)), `${file}.${kind}`);
+      downloadBlob(await (kind === "docx" ? reportDocx(report, pictureBytes, templates.docx) : reportPptx(kind === "short" ? shortSlides() : forSlides(), pictureBytes, templates.pptx)), kind === "short" ? `${file} - short.pptx` : `${file}.${kind}`);
       setState(null);
     } catch (cause) {
       setState({ error: `Could not write the ${kind === "docx" ? "Word document" : "PowerPoint presentation"}: ${cause instanceof Error ? cause.message : String(cause)}` });
@@ -181,6 +184,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
         <div className="query-actions">
           <button type="button" className="btn-open" disabled={unready || Boolean(state?.busy)} onClick={() => void write("docx")} title="A Word document (.docx) with headings, tables and charts, to edit or paste from">{state?.busy === "docx" ? "Writing…" : "Download for Word"}</button>
           <button type="button" className="btn-ghost" disabled={unready || Boolean(state?.busy)} onClick={() => void write("pptx")} title="A presentation (.pptx) with a slide for each part of the report: its tables, lists, charts, titles and the boxes and arrows of the process map can be edited">{state?.busy === "pptx" ? "Writing…" : "Download for PowerPoint"}</button>
+          <button type="button" className="btn-ghost" disabled={unready || Boolean(state?.busy)} onClick={() => void write("short")} title="A presentation (.pptx) of a few slides to show: the key figures, the process map, and a slide for each main finding with its sentence as the title and a chart of its figures">{state?.busy === "short" ? "Writing…" : "Short presentation"}</button>
           <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && printReport(report)} title="Opens the browser's print dialog, which also saves as PDF">Print or save as PDF</button>
           <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && downloadBlob(new Blob([reportHtml(report)], { type: "text/html;charset=utf-8" }), `${file}.html`)} title="One file that opens in any browser">Download as web page</button>
           {findings && report && !unready && report.sections.length > 0 && <TableExport copy={false} names={{ excel: "Figures for Excel" }} file={`${file} - figures`} label="the figures behind the report, every row of them" cover={(tables) => figuresCover(report, tables, findings.workingHours)}

@@ -7,7 +7,7 @@ to find. The same numbers come out on every run.
 sample-claims.csv, an insurer's claims (a row for each step):
   - claims by phone lack documents far more often, which costs about 10 days;
   - from September on assessors take two weeks longer in the region South;
-  - claims of 5,000 and more need an assessor;
+  - claims of 3,000 and more need an assessor;
   - who waited long for a decision objects more often.
 sample-shop.json, a web shop as an object-centric log (OCEL 2.0):
   - items of the supplier Kessler are often out of stock, and the package waits;
@@ -58,7 +58,7 @@ def claims(count=900):
         if rng.random() < (0.55 if channel == "Phone" else 0.12):
             step("Documents requested", 0.5, clerk)
             step("Documents received", 9, clerk)
-        if amount >= 5000 or rng.random() < 0.08:
+        if amount >= 3000 or rng.random() < 0.08:
             step("Assessor ordered", 1, clerk)
             step("Damage assessed", 19 if region == "South" and time >= dt.datetime(2026, 9, 1) else 6, rng.choice(assessors))
         step("Claim decided", 2.5, clerk)

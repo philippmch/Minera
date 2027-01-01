@@ -545,7 +545,10 @@ An opened log shows the raw events first; the views are:
   its figures with "Edit Data". In PowerPoint the process map is boxes and
   arrows you can move, rename and delete, and a long process goes on in further
   lines on its slide; in Word it is a picture. It follows the
-  filters and the working hours set. **Use your own Word or PowerPoint template** takes a .dotx, .docx,
+  filters and the working hours set. **Short presentation** writes a few slides to
+  show instead of the whole report: the key figures, the process map, and a slide
+  for each of the up to six main findings, with its sentence as the title and a
+  chart of its figures below; further findings are a list on the last slide. **Use your own Word or PowerPoint template** takes a .dotx, .docx,
   .potx or .pptx of yours: the report then has its styles or slide layouts,
   fonts, colours, logo, header and footer. The text and slides in the template,
   its macros and the address it is kept at are left out. The template stays in

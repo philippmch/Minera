@@ -19,9 +19,11 @@ import { targetHead, targetInLine } from "./case-target";
 import type { GroupOverview } from "./group-overview";
 import type { EndBoard } from "./how-they-end";
 import { axisName, brokenLine, CHART_TIMES, endBars, endColor, otherTimes, periodChart, timeColor } from "./period-chart";
+import type { FindingBars } from "./finding-bars";
 import type { DurationBucket } from "./timing-overview";
 import type { OcdfgLayout } from "./ocdfg-layout";
 import { numberFormat } from "./types";
+import { withUnits } from "./unit-words";
 import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
 
 export interface ReportPicture { svg: string; width: number; height: number; alt: string; /** Drawn on nothing, for a slide or page of another colour (round LM-C244). */ clear?: boolean; /** The same as charts that PowerPoint and Word draw themselves (round LM-C245); several stand below or beside each other. */ charts?: ReportChart[]; /** The same as boxes and arrows, for a slide (round LM-C246). */ map?: MapDrawing; }
@@ -312,6 +314,26 @@ export function changePicture(values: readonly { name: string; value: number; wo
     series: [{ name: label, values: values.map(({ value, words }) => words === "–" ? null : value), color: STEP, as: "bar", colors: values.map((_, at) => later(at) ? COPPER : null), pale: values.map(({ counted }) => !counted) }],
   }, typeof kind === "string" ? undefined : kind.dayHours);
   return { ...picture(width, floor + 22, label, `${body}<line x1="${left}" x2="${right}" y1="${floor}" y2="${floor}" stroke="${INK}"/>`), charts: [chart] };
+}
+
+/** Round LM-C353: what a finding sets side by side, a bar each: those it is about in colour. */
+export function findingPicture({ kind, bars }: FindingBars, dayHours?: number): ReportPicture {
+  const width = 720, row = 34, left = 260, right = 90, most = Math.max(...bars.map(({ value }) => value)) || 1;
+  const names = bars.map(({ name }) => withUnits(name));
+  const body = bars.map(({ value, words, own }, i) => {
+    const y = i * row, long = Math.max(1, (value / most) * (width - left - right)), lines = wrapped(names[i], 42);
+    return lines.map((line, at) => text(left - 10, y + 21 + (at - (lines.length - 1) / 2) * 13, line, `text-anchor="end" font-size="12" fill="${SOFT}"`)).join("")
+      + `<rect x="${left}" y="${y + 6}" width="${at(long)}" height="${row - 12}" fill="${own ? COPPER : STEP}"/>` + text(left + long + 7, y + 21, words, `font-size="12"`);
+  }).join("");
+  const chart = reportChart({ head: "Cases", names, kind, lying: true, labels: true, series: [{ name: kind === "share" ? "Share" : kind === "time" ? "Time" : "Typically", values: bars.map(({ value }) => value), color: STEP, as: "bar", colors: bars.map(({ own }) => own ? COPPER : null), said: bars.map(({ words }) => withUnits(words)) }] }, dayHours);
+  return { ...picture(width, bars.length * row + 2, bars.map(({ name, words }) => `${name}: ${words}`).join("; "), body), charts: [chart] };
+}
+
+/** A name in at most two lines of so many letters. */
+function wrapped(name: string, letters: number): string[] {
+  if (name.length <= letters) return [name];
+  const cut = name.lastIndexOf(" ", letters), first = name.slice(0, cut > 0 ? cut : letters), rest = name.slice(first.length).trim();
+  return [first, rest.length > letters ? `${rest.slice(0, letters - 1)}…` : rest];
 }
 
 /** The picture as PNG bytes, drawn by the browser at twice its size (less for a very large map). */

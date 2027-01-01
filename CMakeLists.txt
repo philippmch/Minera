@@ -8,8 +8,21 @@ project(
 )
 
 option(MINERA_BUILD_TESTS "Build Minera tests" ON)
+# Round LM-C353: for a copy to pass on (`cmake --build build --target package`).
+option(MINERA_PACKAGE "Link OpenSSL, SQLite, zlib and the C++ runtime into the programs, so that they run on computers without them" OFF)
 set(MINERA_TEST_OPTIMIZATION "-O0" CACHE STRING
     "Optimization flag for test translation units (GCC/Clang); empty keeps the build type's")
+
+if(MINERA_PACKAGE)
+  set(OPENSSL_USE_STATIC_LIBS TRUE)
+  if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  elseif(NOT APPLE)
+    # macOS has SQLite, zlib and the C++ runtime on every computer.
+    set(CMAKE_FIND_LIBRARY_SUFFIXES .a .so)
+    add_link_options(-static-libstdc++ -static-libgcc)
+  endif()
+endif()
 
 # The reference rounds every multiply and add separately (CPython floats,
 # NumPy's frozen 2.4.6 build), so fusing a*b+c into one FMA changes threshold
@@ -7412,3 +7425,32 @@ if(MINERA_BUILD_TESTS)
     endforeach()
   endif()
 endif()
+
+# Round LM-C353: one folder with the server, the built app beside it (where
+# app_folder.hpp looks for it) and a file to start both with a double-click.
+# `cmake --install build --prefix DIR` writes the folder, `cmake --build build
+# --target package` a .zip or .tar.gz of it.
+install(CODE "if(NOT EXISTS \"${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/dist/index.html\")
+    message(FATAL_ERROR \"The app is not built yet: run npm ci and npm run build in src/frontend first.\")
+  endif()")
+install(TARGETS minera_server RUNTIME DESTINATION .)
+install(DIRECTORY src/frontend/dist/ DESTINATION frontend)
+install(FILES LICENSE NOTICE packaging/README.txt DESTINATION .)
+if(WIN32)
+  install(PROGRAMS "packaging/Start Minera.bat" DESTINATION .)
+  set(CPACK_GENERATOR ZIP)
+  set(MINERA_SYSTEM windows)
+elseif(APPLE)
+  install(PROGRAMS "packaging/Start Minera.command" DESTINATION .)
+  set(CPACK_GENERATOR ZIP)
+  set(MINERA_SYSTEM macos)
+else()
+  install(PROGRAMS packaging/start-minera.sh DESTINATION .)
+  set(CPACK_GENERATOR TGZ)
+  set(MINERA_SYSTEM linux)
+endif()
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" MINERA_PROCESSOR)
+set(CPACK_PACKAGE_FILE_NAME "minera-${PROJECT_VERSION}-${MINERA_SYSTEM}-${MINERA_PROCESSOR}")
+set(CPACK_PACKAGE_VENDOR Minera)
+set(CPACK_STRIP_FILES TRUE)
+include(CPack)

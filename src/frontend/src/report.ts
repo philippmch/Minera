@@ -121,7 +121,7 @@ export type ReportBlock =
 
 export type ReportSectionId = "summary" | "unusual" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "tables" | "steps" | "resources";
 
-export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; }
+export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; /** Round LM-C353: the title is a whole sentence, for a slide (short-slides.ts). */ headline?: true; }
 
 export interface Report {
   title: string;

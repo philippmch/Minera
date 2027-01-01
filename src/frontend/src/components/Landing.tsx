@@ -40,7 +40,7 @@ interface LandingProps {
 }
 
 const SAMPLES = [
-  { key: "claims", title: "Insurance claims", detail: "900 claims · 4,578 steps", text: "Some take far too long: see which, and why" },
+  { key: "claims", title: "Insurance claims", detail: "900 claims · 4,786 steps", text: "Some take far too long: see which, and why" },
   { key: "ocel", title: "A web shop", detail: "240 orders · items, packages, invoices", text: "Follow several things at once (object-centric)" },
   { key: "sample", title: "Order to cash", detail: "320 orders · 13 steps", text: "A plain log: case, step, time, department" },
 ] as const;

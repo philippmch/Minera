@@ -52,7 +52,7 @@ const OWN = pen(), { emu, frame } = OWN;
 /** In a template: the text's own colour, paler. It stays readable on a dark slide, whose text is white. */
 const paler = (ink: string | null, much: number) => { const open = /^<((?:\w+:)?(?:schemeClr|srgbClr) val="\w+")\/>$/.exec(ink ?? `<a:schemeClr val="tx1"/>`)?.[1]; return open ? `<${open}><a:lumMod val="${100_000 - much}"/><a:lumOff val="${much}"/></${open.split(" ")[0]}>` : ink!; };
 
-interface Slide { title: string; shapes: string[]; pictures: number[]; charts: number[]; y: number; /** The lowest number free for the shapes of a map. */ numbers: number; /** Its charts, `to` the shapes they end with, drawn again as high as they are told. */ grown: { height: number; to: number; draw: (height: number) => void }[]; }
+interface Slide { title: string; /** Round LM-C353: a whole sentence. */ headline?: boolean; shapes: string[]; pictures: number[]; charts: number[]; y: number; /** The lowest number free for the shapes of a map. */ numbers: number; /** Its charts, `to` the shapes they end with, drawn again as high as they are told. */ grown: { height: number; to: number; draw: (height: number) => void }[]; }
 const CHART_LETTER = 11;
 
 /** The slides, without their files: one opening the presentation, then those of each section; `design`: on the layouts of a template. */
@@ -64,8 +64,8 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   let slide!: Slide;
   /** The heading what follows stands under: said again on the next slide where it goes on there. */
   let under = "";
-  const start = (title: string) => { slides.push(slide = { title, shapes: [], pictures: [], charts: [], y: TOP, numbers: 1_000, grown: [] }); };
-  const further = () => { start(slide.title); if (under) heading(under, true); };
+  const start = (title: string, headline = false) => { slides.push(slide = { title, headline, shapes: [], pictures: [], charts: [], y: TOP, numbers: 1_000, grown: [] }); };
+  const further = () => { start(slide.title, slide.headline); if (under) heading(under, true); };
   const room = () => BOTTOM - slide.y;
   const id = () => slide.shapes.length + 3;
   const box = (content: string, height: number, x = LEFT, width = WIDTH, y = slide.y) => slide.shapes.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id()}" name="Text ${id()}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${frame(x, y, width, height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${content}</p:txBody></p:sp>`);
@@ -191,14 +191,14 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
 
   for (const section of report.sections) {
     under = "";
-    start(section.title);
+    start(section.title, section.headline);
     section.blocks.forEach((block, index, blocks) => {
       switch (block.kind) {
         case "text": return text(block.text, block.small === true, leadsOn(blocks, index) && blocks[index + 1].kind !== "subheading" ? least(blocks[index + 1], noted(blocks[index + 2])) : 0);
         case "subheading": {
           const next = blocks[index + 1], after = next?.kind === "text" ? 30 + least(blocks[index + 2]) : least(next, noted(blocks[index + 2]));
           under = "";
-          if (slide.y > TOP && 30 + after > room()) start(slide.title);
+          if (slide.y > TOP && 30 + after > room()) start(slide.title, slide.headline);
           under = block.text;
           return heading(under);
         }
@@ -210,7 +210,7 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
     });
   }
   // The one chart a slide ends with takes some of the room left below it.
-  for (const { grown: [last, more], shapes, y } of slides) if (last && !more && last.to === shapes.length) last.draw(Math.max(last.height, Math.min(last.height * 2.2, WIDTH * 0.42, last.height + BOTTOM - y + GAP)));
+  for (const { grown: [last, more], shapes, y, headline } of slides) if (last && !more && last.to === shapes.length) last.draw(Math.max(last.height, Math.min(last.height * (headline ? 3.4 : 2.2), WIDTH * 0.42, last.height + BOTTOM - y + GAP)));
   // Notes that do not fit under the title are a slide of their own, before all others.
   const about = report.about, notes = noteParagraphs(report.notes), long = notes.reduce((sum, part) => sum + high(part, BODY, 780) + 8, 0) > 170, sections = slides.splice(0);
   if (long) { start("Notes"); for (const part of notes) for (const piece of pieces(part)) text([piece], false, 0); }
@@ -219,7 +219,7 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   const opening = placed?.shapes ?? `${titleShape(report.title, "ctrTitle")}${paragraphs(about.map((line) => runs(line, { size: 14, soft: true })), 4, 250, 24 + about.reduce((sum, line) => sum + high(plain(line), 14, 780), 0))}${long || !notes.length ? "" : paragraphs(notes.map((part) => run(part, { size: BODY })), 5, 330, 180)}`;
   const every = [...slides, ...sections], ends = (at: number) => design ? `${design.footer ? footer(design.footer) : ""}${design.number ? number(at, design.number) : ""}` : number(at);
   const look: ChartLook = { ink: own.dark, soft: design ? paler(design.ink, 35_000) : `<a:schemeClr val="${SOFT}"/>`, rule: own.rule, size: CHART_LETTER * k, colours: design?.colours ?? null, themed: true };
-  return { pictures, charts, look, charted: [[], ...every.map((own) => own.charts)], used: [[], ...every.map((own) => own.pictures)], slides: [opening, ...every.map((own, index) => titleShape(own.title, "title", design ? titleSize(own.title, design.sectionRoom, design.titleLetter) : null) + own.shapes.join("") + ends(index + 2))].map((shapes) => `${XML}<p:sld ${SPACES}><p:cSld>${TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`) };
+  return { pictures, charts, look, charted: [[], ...every.map((own) => own.charts)], used: [[], ...every.map((own) => own.pictures)], slides: [opening, ...every.map((own, index) => (design || !own.headline ? titleShape(own.title, "title", design ? titleSize(own.title, design.sectionRoom, design.titleLetter) : null) : titleShape(own.title, "title", titleSize(own.title, HEADLINE, 1) ?? HEADLINE.size, frame(OWN_LEFT, 20, OWN_WIDTH, HEADLINE.place.height))) + own.shapes.join("") + ends(index + 2))].map((shapes) => `${XML}<p:sld ${SPACES}><p:cSld>${TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`) };
 }
 
 /** Round LM-C243: the size a title needs in a template's room for it, in points; null where its own is right. */
@@ -255,7 +255,9 @@ function pieces(text: string): string[] {
   return parts;
 }
 
-const titleShape = (title: string, type: "title" | "ctrTitle", size: number | null = null) => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${type}"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"${size ? ` sz="${Math.round(size * 100)}"` : ""}/><a:t>${xmlEscape(title)}</a:t></a:r></a:p></p:txBody></p:sp>`;
+/** Round LM-C353: a sentence as a title takes two lines, or three. */
+const HEADLINE: TitleRoom = { place: { x: 0, y: 0, width: OWN_WIDTH + 15, height: 64 }, size: 24 };
+const titleShape = (title: string, type: "title" | "ctrTitle", size: number | null = null, place = "") => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${type}"/></p:nvPr></p:nvSpPr>${place ? `<p:spPr>${place}</p:spPr>` : "<p:spPr/>"}<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"${size ? ` sz="${Math.round(size * 100)}"` : ""}/><a:t>${xmlEscape(title)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 const paragraphs = (content: readonly string[], id: number, y: number, height: number) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${frame(90, y, 780, height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${content.map((part) => paragraph(part, `<a:pPr><a:spcAft><a:spcPts val="500"/></a:spcAft></a:pPr>`)).join("")}</p:txBody></p:sp>`;
 const footer = ({ holder, words }: { holder: string; words: string }) => `<p:sp><p:nvSpPr><p:cNvPr id="901" name="Footer"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${holder}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${xmlEscape(words)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 const number = (at: number, holder = `type="sldNum" sz="quarter" idx="12"`) => `<p:sp><p:nvSpPr><p:cNvPr id="900" name="Slide Number"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${holder}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-GB"/><a:t>${at}</a:t></a:fld><a:endParaRPr lang="en-GB"/></a:p></p:txBody></p:sp>`;
