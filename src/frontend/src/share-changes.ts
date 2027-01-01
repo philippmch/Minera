@@ -18,9 +18,9 @@ import { looksLikeDate } from "./csv-column-guess";
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint, type ChangePoint } from "./group-overview";
 import { leastGap } from "./least-gap";
-import { BY_ITSELF, A_FEW, FEWEST, sinceWords, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { BY_ITSELF, A_FEW, FEWEST, hardlyBefore, sinceWords, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
-import { besideOddPeriod, type PeriodRow } from "./odd-period";
+import { besideOddPeriod, oddPeriods, oddText, type PeriodRow } from "./odd-period";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { sameEndSlices } from "./same-ends";
@@ -48,7 +48,7 @@ export interface ShareChange {
   others: { cases: readonly [number, number]; held: readonly [number, number] } | null;
   /** The step they go through less often in its place, or more often in place of this one: cases before and from then on. */
   instead: { step: number; held: readonly [number, number] } | null;
-  periods: readonly { name: string; cases: number; held: number; usable: boolean }[];
+  periods: readonly { name: string; cases: number; held: number; usable: boolean; /** Round SU: an odd period of all cases, which the figures leave out. */ odd?: true }[];
   at: number;
   /** The cases from then on that make the difference: those that do it where more do, else those that do not. */
   behind: Int32Array;
@@ -118,6 +118,11 @@ const MAY_YET = 0.3, SEEN_EARLY: ReadonlySet<CaseDeed["kind"]> = new Set(["throu
 
 /** Whether a change of shares is worth telling: five points or more, and a quarter more or fewer of those that do it, or do not. */
 export const wide = (before: number, after: number) => { const gap = Math.abs(after - before); return gap >= 0.05 && gap >= 0.25 * Math.min(before, after, 1 - before, 1 - after); };
+
+/** Round SU: what hardly a case did and some do since then is a change though they are few: one in twenty refunds of a payment service was paid twice since a release in May, none before, and nothing was told of it. */
+export const AS_GOOD_AS_NONE = 0.001;
+const SOME = 0.02;
+const wideFor = ({ kind }: CaseDeed) => kind !== "again" ? wide : (before: number, after: number) => wide(before, after) || before <= AS_GOOD_AS_NONE && after >= SOME;
 
 /** Deeds looked at together, each case's as places among `deeds`. */
 export interface Deeds {
@@ -201,7 +206,7 @@ function* recentOf({ later, ahead, open }: Deeds, { recent, of }: CasePeriods, {
   return Array.from(lacking, (sum, at) => sum >= TO_COME * Math.max(1, all[at]) && running[at] < 0.5 * sum);
 }
 
-interface Candidate { deed: number; part: LogPart | null; before: number[]; after: number[]; gap: number; weight: number; usable: number[]; own: Tally; rest: Tally | null; /** Round LM-C194: whether it is only told as its part is known to differ, and by a change of this many standard errors. */ since?: (errors: number) => boolean; /** Round LM-C302: seen only with periods many of whose cases may yet do it. */ early?: true; }
+interface Candidate { deed: number; part: LogPart | null; before: number[]; after: number[]; gap: number; weight: number; usable: number[]; /** Round SU: left out of `usable` (odd-period.ts). */ odd: readonly number[]; own: Tally; rest: Tally | null; /** Round LM-C194: whether it is only told as its part is known to differ, and by a change of this many standard errors. */ since?: (errors: number) => boolean; /** Round LM-C302: seen only with periods many of whose cases may yet do it. */ early?: true; }
 
 /** Round ST: how far off their usual share the others must be in a period for it to be an odd one (odd-period.ts). */
 const A_SPELL = 0.05;
@@ -219,6 +224,12 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     const of = (tally: Tally): [number, number] => [usable.reduce((total, at) => total + tally.held[deed * count + at], 0), sum(tally.all, usable)], [held, cases] = of(own), [beside, others] = of(rest);
     return Math.min(cases, others) >= FEWEST && wide(held / cases, beside / others) && sharesApart(held, cases, beside, others, partErrors);
   };
+  // Round SU: the periods in which all others did it far more or less often than before and after.
+  const oddOf = (others: Tally, deed: number, usable: readonly number[]): number[] => {
+    const timed = usable.map((at) => others.all[at]), held = usable.map((at) => others.held[deed * count + at]);
+    const odd = timed.some((cases) => cases < FEWEST) ? [] : oddPeriods({ timed, sums: held, squares: held }, () => A_SPELL);
+    return usable.length - odd.length < 4 ? [] : odd.map((at) => usable[at]);
+  };
   for (const part of [null, ...parts]) {
     const own = part ? yield* tallySlices(deeds, when, told, part.cases) : whole, rest = part ? less(whole, own) : null, errors = part ? partErrors : wholeErrors;
     const settled = ({ all, yet, coming }: Tally, deed: number, at: number, bar: number) => yet[deed * count + at] < bar * Math.max(1, all[at]) && !recent?.[at] && !(deeds.ahead?.goOn && coming[deed * count + at] >= TO_COME * Math.max(1, all[at]));
@@ -232,17 +243,17 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
       let counted = false;
       // Round LM-C302: `early`: where nothing changed in the periods that are over, only what comes more often in those that nearly are.
       for (const early of known || !SEEN_EARLY.has(deeds.deeds[deed].kind) ? [false] : [false, true]) {
-        const usable = early ? over(deed, MAY_YET) : settledOnes, all = usable.map((at) => own.all[at]);
-        if (!enough(usable) || early && usable.length === settledOnes.length) continue;
+        const ready = early ? over(deed, MAY_YET) : settledOnes, odd = oddOf(rest ?? whole, deed, ready), usable = odd.length ? ready.filter((at) => !odd.includes(at)) : ready, all = usable.map((at) => own.all[at]);
+        if (!enough(usable) || early && ready.length === settledOnes.length) continue;
         const does = usable.map((at) => own.held[deed * count + at]), total = does.reduce((one, other) => one + other, 0);
         // Where more do it, those still open count as cases that do not; where fewer do, as cases that do.
         const might = known ? does : usable.map((at, place) => does[place] + own.yet[deed * count + at]);
         if (might.reduce((one, other) => one + other, 0) < HOLDERS || total === sum(own.all, usable)) continue;
         // Round SR: the last period speaks by itself only where no later one that is nearly over says more.
-        const last = !known && !early && over(deed, MAY_YET).length > usable.length ? null : "either";
+        const last = !known && !early && over(deed, MAY_YET).length > ready.length ? null : "either";
         const splitBy = (errors: number) => {
           const among = (find: (does: readonly number[], fewer: boolean) => ChangePoint | null) => { const more = find(does, false), fewer = more && more.mean[1] > more.mean[0] ? null : find(might, true); return more && more.mean[1] > more.mean[0] ? more : fewer && fewer.mean[1] < fewer.mean[0] ? fewer : null; };
-          const parting = ({ timed, sums, squares }: PeriodRow) => changePoint(timed, sums, squares, errors, wide, last);
+          const parting = ({ timed, sums, squares }: PeriodRow) => changePoint(timed, sums, squares, errors, wideFor(deeds.deeds[deed]), last);
           // Round ST: or beside the others, where these had an odd month.
           return among((held) => parting({ timed: all, sums: held, squares: held })) ?? (rest && usable.every((at) => rest.all[at] >= FEWEST) ? among((held, fewer) => besideOddPeriod({ timed: all, sums: held, squares: held }, usable.map((at) => shareOf(rest, deed, [at], fewer)), () => A_SPELL, 1, parting)) : null);
         };
@@ -252,7 +263,7 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
         const before = usable.slice(0, split.at), after = usable.slice(split.at), gap = split.mean[1] - split.mean[0];
         if (early && gap < 0) continue;
         // Two of 87 cases say less of how rare a thing was than their own spread has it: that of both sides together counts too.
-        const apart = (errors: number) => sharesApart(split.mean[0] * split.cases[0], split.cases[0], split.mean[1] * split.cases[1], split.cases[1], errors), certain = sure !== null && apart(errors);
+        const apart = (errors: number) => sharesApart(split.mean[0] * split.cases[0], split.cases[0], split.mean[1] * split.cases[1], split.cases[1], errors, deeds.deeds[deed].kind === "again" && split.mean[0] <= AS_GOOD_AS_NONE ? SOME : undefined), certain = sure !== null && apart(errors);
         if (!certain && !(differs && apart(ERRORS_SINCE))) continue;
         const spread = split.mean.reduce((total, share, side) => total + share * (1 - share) / split.cases[side], 0);
         let weight = Math.abs(gap) / Math.sqrt(spread);
@@ -264,7 +275,7 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
           // As for durations: the others changed less than half as much, and by less beyond chance.
           if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < BY_ITSELF) continue;
         }
-        candidates.push({ deed, part, before, after, gap, weight, usable, own, rest, ...(certain ? {} : { since: apart }), ...(early ? { early } : {}) });
+        candidates.push({ deed, part, before, after, gap, weight, usable, odd, own, rest, ...(certain ? {} : { since: apart }), ...(early ? { early } : {}) });
         break;
       }
     }
@@ -277,7 +288,9 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
   // Round LM-C133: of fewer, too: "Appointment missed" says why appointments were booked again.
   const telling = ({ deed, gap, weight }: Candidate) => weight * (1 + (gap > 0 ? 0.03 : 0) + (deeds.deeds[deed].kind === "again" ? 0 : 0.02));
   const clearest = (among: readonly Candidate[]) => among.reduce<Candidate | null>((best, item) => !best || telling(item) > telling(best) ? item : best, null);
-  while (found.length < most && candidates.length) {
+  // Round SU: refunds are paid twice since May, 4% of those by PayPal and none before: what never happened is told beside however many things that changed more.
+  const unheardOf = ({ deed, before, after, own, gap }: Candidate) => deeds.deeds[deed].kind === "again" && gap > 0 && shareOf(own, deed, before) <= AS_GOOD_AS_NONE && shareOf(own, deed, after) >= SOME;
+  while (found.length <= most && candidates.length) {
     // Round LM-C302: what is known for good comes before what cases still open may yet change.
     const sure = candidates.filter(({ early }) => !early), pool = sure.length ? sure : candidates;
     const first = clearest(deeds.wholeFirst && pool.some(({ part }) => !part) ? pool.filter(({ part }) => !part) : pool)!;
@@ -292,7 +305,8 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     if (best.part && deeds.firstAt && (hadBegunBefore(best.part, deeds.firstAt, best.deed) || onlyOtherKinds(best.part, best, deeds, when)) || !(yield* holds(best))) { candidates = candidates.filter((item) => item !== best); continue; }
     const there = best.part ? null : yield* whereOf(best), finding = yield* described(best, deeds, when, told);
     found.push(there ? { ...finding, within: { group: there.part.group, shares: there.shares } } : finding);
-    if (found.length === most) break;
+    if (found.length > most) break;
+    if (found.length === most && !candidates.some((item) => item !== best && item.deed !== best.deed && unheardOf(item))) break;
     // Whoever does what is told does whatever goes with it: another finding must hold for the other cases as well.
     // Round LM-C117: of the same deed it must hold outside the parts it was told of: a take-home assignment only engineers got,
     // and nobody gets any more, was told of the engineers, of those recommended by a colleague, and of all applicants.
@@ -315,8 +329,8 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
       if (Math.min(sides[0][1], sides[1][1]) >= HOLDERS && change(others, item) >= 0.5 * Math.abs(item.gap) && (!turned || sharesApart(...sides[0], ...sides[1], item.part ? partErrors : wholeErrors))) left.push(item);
       else if ([item.before, item.after].some((side) => sum(others!.all, side) < Math.max(HOLDERS, FEW_LEFT * sum(item.own.all, side))) && goesAlong(item, best, finding) && (!along || telling(item) > telling(along))) along = item;
     }
-    if (along && (yield* holds(along))) found[found.length - 1] = { ...found[found.length - 1], along: { deed: deeds.deeds[along.deed], shares: [shareOf(along.own, along.deed, along.before, along.gap < 0), shareOf(along.own, along.deed, along.after, along.gap < 0)] } };
-    candidates = left;
+    if (along && found.length < most && (yield* holds(along))) found[found.length - 1] = { ...found[found.length - 1], along: { deed: deeds.deeds[along.deed], shares: [shareOf(along.own, along.deed, along.before, along.gap < 0), shareOf(along.own, along.deed, along.after, along.gap < 0)] } };
+    candidates = found.length < most ? left : left.filter(unheardOf);
   }
   return found;
 
@@ -397,7 +411,7 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
 const mayYet = ({ open, ahead, deeds }: Deeds, index: number, deed: number): boolean => open(index) && (!ahead || ahead.may[ahead.at[index] * deeds.length + deed] === 1);
 
 /** The finding in full; the cases that do what is new are marked in `told`. */
-function* described({ deed, part, before, after, gap, usable, own, rest, early }: Candidate, deeds: Deeds, { periods, of }: CasePeriods, told: Uint8Array): Slices<ShareChange> {
+function* described({ deed, part, before, after, gap, usable, odd, own, rest, early }: Candidate, deeds: Deeds, { periods, of }: CasePeriods, told: Uint8Array): Slices<ShareChange> {
   const count = periods.length, start = after[0], decided = deeds.deeds[deed].kind === "of";
   // Only the cases of which it is known count: those that do it, and those over without it. Of a target, those that kept or missed it.
   // Round LM-C123: of steps too; "67% go through “Approved”, 78% before" had the tenth that still ran among those that do not.
@@ -430,7 +444,7 @@ function* described({ deed, part, before, after, gap, usable, own, rest, early }
   return {
     deed: deeds.deeds[deed], group: part?.group ?? null, since: periods[start].name, from: periods[start].from ?? "", cases: counted.cases, held: counted.held, others,
     instead: instead && both <= 0.1 * newer ? instead : null, at: start, behind: Int32Array.from(behind),
-    periods: periods.map((period, at) => ({ name: period.name.short, cases: casesOf(own, at), held: own.held[deed * count + at], usable: usable.includes(at) })), ...(early ? { atLeast: true as const } : {}),
+    periods: periods.map((period, at) => ({ name: period.name.short, cases: casesOf(own, at), held: own.held[deed * count + at], usable: usable.includes(at), ...(odd.includes(at) ? { odd: true as const } : {}) })), ...(early ? { atLeast: true as const } : {}),
   };
 }
 
@@ -731,11 +745,16 @@ export function* orderChangeSlices(cases: Pick<LogCases, "table" | "running" | "
   const errors = Math.max(ERRORS, errorsAmong(3 * width * width));
   type Turned = { a: number; b: number; usable: number[]; at: number; weight: number; flip: boolean; some: boolean };
   const found: Turned[] = [];
+  const started = new Int32Array(count);
+  for (const period of of) if (period >= 0) started[period]++;
   for (let a = 0; a < width; a++) for (let b = a + 1; b < width; b++) {
     const row = (a * width + b) * count, usable = periods.map((_, at) => at).filter((at) => both[row + at] > 0 && orderKnown(tally, row, at));
     if (usable.length < 4) continue;
     const cases = usable.map((at) => both[row + at]), does = usable.map((at) => before[row + at]), change = changePoint(cases, does, does, errors, turns);
     if (!change || Math.min(...change.cases) < FEWEST) continue;
+    // Round SU: one in a hundred customers asked for a lost parcel, and a third of those whose parcel waits to be looked at do since June: that it has arrived before they ask is no step that moved.
+    const all = [usable.slice(0, change.at), usable.slice(change.at)].map((side) => sum(started, side)) as [number, number];
+    if (hardlyBefore([change.cases[0], change.cases[1]], all)) continue;
     const gap = change.mean[1] - change.mean[0];
     found.push({ a, b, usable, at: change.at, weight: Math.abs(gap) * Math.sqrt(sum(change.cases, [0, 1])), flip: gap < 0, some: Math.abs(gap) < TURNED });
   }
@@ -1006,7 +1025,7 @@ const doesWords = ({ deed, limit, replaces, instead, began }: ShareChange, names
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
 const orderDone = ({ step, then }: { step: number; then: number }, names: readonly string[]): string => `do ${quoted(step, names)} before ${quoted(then, names)}`;
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, above, reach, stops, lastDone, after, atLeast, began, reached }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, above, reach, stops, lastDone, after, atLeast, began, reached, periods }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${limit.twin === undefined ? `${quoted(deed.step, names)} is` : `${quoted(deed.step, names)} and ${quoted(limit.twin, names)} are`} for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through ${limit.twin === undefined ? "it" : "them"} before.` : `. Before, ${limit.twin === undefined ? "it was" : "they were"} for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through ${limit.twin === undefined ? "it" : "them"} since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
@@ -1051,6 +1070,8 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   if (along && (along.deed.kind === "through" || along.deed.kind === "again")) far.push(" Since then ", { b: `${shareText(along.shares[1], 1)} ${along.deed.kind === "through" ? `go through ${quoted(along.deed.step, names)}` : `do ${quoted(along.deed.step, names)} ${againWords(along.deed)}`}` }, `, ${shareText(along.shares[0], 1)} before.`);
   rest.push(...far, ...where, ...take, ...from);
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); rest.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
+  const odd = oddText(periods);
+  if (odd) rest.push(odd);
   return { head: line, rest, why: [...far, ...where, ...(take.length ? take : from)] };
 }
 

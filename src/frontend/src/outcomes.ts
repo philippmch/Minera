@@ -144,6 +144,8 @@ const EACH_ELSE = 0.5;
 
 /** Findings of what comes after a step that nothing is said of otherwise, and by how many standard errors more they must be there: all cases say nothing of them. */
 const MOST_AFTER = 2, SURER = 1;
+/** Round SU: the part of the cases that come to a step at most for them to be few, and how much further apart all cases must lie than those. */
+const FEW_COME = 0.1, FARTHER = 1.5;
 
 /**
  * Round LM-C262: steps a step often follows on, at most: the part of its cases that do it right after them, or of theirs that go right on to it, the part of all cases that come to one at most, and
@@ -502,6 +504,15 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     return [...strict, ...loose.map(({ step, gate }): Way => ({ step, gate, some: true }))];
   }
 
+  /**
+   * Round SU: one carrier loses seven times as many parcels as the others. "68% of the cases with Carrier “PostNL” that come to “Customer asked” go on to “Parcel searched”, 20% of
+   * the others" was told of it, as a parcel is only searched once its sender asks. Few ever ask: what sets its cases apart is how many of all of them are lost.
+   */
+  function fartherOfAll({ column, step, held, cases }: Found, gate: number, { cases: came, held: then, others, othersHeld }: OutcomeShares): boolean {
+    const beside = (column.allHeld[step] - held) / (column.all - cases);
+    return column.allHeld[gate] < FEW_COME * column.all && held / cases > beside && wide(held / cases, beside) && held / cases / beside >= FARTHER * (then / came) / (othersHeld / others);
+  }
+
   function afterOf({ from: _, ...after }: After): NonNullable<OutcomeStandOut["after"]> { return after; }
 
   /** Round LM-C145: the cases with another value of the column than those on its line: "91% with “DSL 100” ask for a router, 31% of the others; also with “DSL 50” (91%)" had these among the others, of whom none does. */
@@ -539,6 +550,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       for (const gate of gates[item.step]) {
         yield;
         const strict = among(item, gate, range?.rows);
+        if (!range && fartherOfAll(item, gate, strict)) continue;
         if (!partsThere(item.column, range?.rows ?? [item.row], { gate }, strict) || Math.sign(strict.held * strict.others - strict.othersHeld * strict.cases) !== side(item)) continue;
         // Round LM-C262: "48% of the students who subscribe go on to cancel, 27% of the others" was of those told of a new price: 46% and 20%.
         const nearer = nearest(item, strict, range?.rows);
@@ -577,7 +589,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     let added = 0;
     for (const { item, gate, shares, range: whole } of left.sort((a, b) => b.item.weight - a.item.weight)) {
       if (added === MOST_AFTER) break;
-      if (saidOf(item, gate) || told.some((other) => sameCases(other, item))) continue;
+      if (saidOf(item, gate) || told.some((other) => sameCases(other, item)) || !whole && fartherOfAll(item, gate, shares)) continue;
       yield;
       // The same months, and none of the values told before it.
       const does = goThrough(item.step), there = goThrough(gate), of = item.column.of;

@@ -20,8 +20,8 @@ import { amountText } from "./amount-text";
 import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { joinedPart, withRuns } from "./joined-parts";
-import { BY_ITSELF, A_FEW, enoughFor, errorsOfFew, FEWEST, sinceWords, SMALLEST, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
-import { besideOddPeriod, type PeriodRow } from "./odd-period";
+import { BY_ITSELF, A_FEW, enoughFor, errorsOfFew, FEWEST, mostlyOthers, sinceWords, SMALLEST, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { besideOddPeriod, oddPeriods, oddText, type PeriodRow } from "./odd-period";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
@@ -60,7 +60,7 @@ export interface ValueChange {
   beside?: readonly string[];
   /** Round LM-C106: which other changes of the log it comes from. */
   origins?: readonly ChangeOrigin[];
-  periods: readonly { name: string; cases: number; median: number; usable: boolean }[];
+  periods: readonly { name: string; cases: number; median: number; usable: boolean; /** Round SU: an odd period of all cases, which the figures leave out. */ odd?: true }[];
   at: number;
   /** Round OV: told by when the wait began (waits-began.ts); `at` and `periods` are of that then, and this is the period the cases started in that it was found by. */
   started?: { at: number; name: string };
@@ -214,7 +214,7 @@ interface Tally { all: Float64Array; open: Float64Array; /** Round SC: and how m
 const sum = (values: ArrayLike<number>, places: readonly number[]) => { let total = 0; for (const at of places) total += values[at]; return total; };
 const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof Tally) => whole[key].map((value, at) => value - own[key][at]); return { all: without("all"), open: without("open"), late: without("late"), cases: without("cases"), sums: without("sums"), squares: without("squares") }; };
 
-interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; /** The cases it is found in. */ times: number; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
+interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; /** Round SU: left out of `usable` (odd-period.ts). */ odd: readonly number[]; settled: ReadonlySet<number>; rest: Tally | null; /** The cases it is found in. */ times: number; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
 
 /** `among`: how many such lists of numbers are looked at in all; `follows`: whether a time that changed in a period, of a part of the cases or all, only follows from a step that moved; `least`: what a middle one must differ by. */
 function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0, /** Round OX: whether a change is the cases' and not the end of the file's. */ holds?: (item: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number) => Slices<boolean>): Slices<ValueChange[]> {
@@ -254,6 +254,12 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
     const gap = meanOf(mine, one, side) - meanOf(rest, one, side);
     return wide(0, gap) && Math.abs(gap) >= errorsOfPart * Math.sqrt(varianceOf(mine, one, side) + varianceOf(rest, one, side));
   };
+  // Round SU: the periods in which all others had far longer (or larger) ones than before and after.
+  const oddOf = (others: Tally, one: number, usable: readonly number[]): number[] => {
+    const pick = (from: Float64Array) => usable.map((at) => from[one * count + at]), timed = pick(others.cases);
+    const odd = timed.some((cases) => cases < A_FEW) ? [] : oddPeriods({ timed, sums: pick(others.sums), squares: pick(others.squares) }, () => A_SPELL);
+    return usable.length - odd.length < 4 ? [] : odd.map((at) => usable[at]);
+  };
   for (const part of [null, ...parts]) {
     const mine = part ? yield* tally(part.cases, null) : whole, rest = part ? less(whole, mine) : null, errors = part ? errorsOfPart : errorsOfAll;
     for (let one = 0; one < values.length; one++) {
@@ -265,13 +271,13 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       const known = rest !== null && differs(mine, rest, one, usual);
       if (known) differing++;
       const split = (usable: readonly number[], errors: number) => {
-        const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]), last = values[one].kind === "time" ? "more" : "either";
+        const every = usable.filter((at) => whole.cases[one * count + at] > 0), odd = oddOf(rest ?? whole, one, every), has = odd.length ? every.filter((at) => !odd.includes(at)) : every, pick = (from: Float64Array) => has.map((at) => from[one * count + at]), last = values[one].kind === "time" ? "more" : "either";
         const row = { timed: pick(mine.cases), sums: pick(mine.sums), squares: pick(mine.squares) }, parting = ({ timed, sums, squares }: PeriodRow) => changePoint(timed, sums, squares, errors, wide, last);
         const point = has.length < 4 ? null : parting(row) ?? (rest && has.every((at) => rest.cases[one * count + at] >= A_FEW) ? besideOddPeriod(row, has.map((at) => meanOf(rest, one, [at])), () => A_SPELL, 0.5, parting) : null);
         // A few cases that happen to lie close together make their own spread small: that of both sides together counts too.
         // Round LM-C222: and an average of 22 cases needs more than one of a hundred: "Since Mar cases with Amount under 220,000 wait 5 days, 2.9 before" was luck.
         const own = point && [has.slice(0, point.at), has.slice(point.at)].reduce((sum, side) => sum + varianceOf(mine, one, side), 0);
-        return point && Math.min(...point.cases) >= A_FEW && Math.abs(point.mean[1] - point.mean[0]) >= errorsOfFew(errors, Math.min(...point.cases)) * Math.sqrt(own!) && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has } : null;
+        return point && Math.min(...point.cases) >= A_FEW && Math.abs(point.mean[1] - point.mean[0]) >= errorsOfFew(errors, Math.min(...point.cases)) * Math.sqrt(own!) && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has, odd } : null;
       };
       const partedBy = (errors: number) => {
         const longer = (usable: readonly number[]) => { const found = split(usable, errors); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict, errors);
@@ -279,7 +285,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       };
       const sure = partedBy(errors), parted = sure ?? (known ? partedBy(ERRORS_SINCE) : null);
       if (!parted) continue;
-      const { point, usable } = parted, before = usable.slice(0, point.at), since = usable.slice(point.at), gap = point.mean[1] - point.mean[0], variance = varianceOf(mine, one, before) + varianceOf(mine, one, since);
+      const { point, usable, odd } = parted, before = usable.slice(0, point.at), since = usable.slice(point.at), gap = point.mean[1] - point.mean[0], variance = varianceOf(mine, one, before) + varianceOf(mine, one, since);
       let weight = Math.abs(gap) / Math.sqrt(variance || 1e-12);
       if (rest) {
         if (Math.min(casesOf(rest, one, before), casesOf(rest, one, since)) < FEWEST) continue;
@@ -289,10 +295,11 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
         if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < BY_ITSELF) continue;
         if (!sure && Math.abs(gap) < SET_APART * Math.max(...[before, since].map((side) => Math.abs(meanOf(mine, one, side) - meanOf(rest, one, side))))) continue;
       }
+      if (values[one].kind === "time" && mostlyOthers(point.cases, [before, since].map((side) => side.reduce((total, at) => total + mine.all[at] - mine.open[one * count + at], 0)) as [number, number])) continue;
       if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
       const middle = middles(one, part?.cases ?? null, null, [before, since]);
-      if (tells(values[one], middle) && enoughFor(point.cases, middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle))) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest, times: point.cases[0] + point.cases[1], ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
+      if (tells(values[one], middle) && enoughFor(point.cases, middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle))) all.push({ one, part, before, since, gap, weight, usable, odd, settled: over, rest, times: point.cases[0] + point.cases[1], ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
     }
     yield;
   }
@@ -356,7 +363,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
     }
     return lists.map((list) => list.length ? middleOf(ascending(list)) : NaN) as [number, number];
   }
-  function describe({ one, part, before, since, usable, settled }: Candidate, also: CaseTime[]): ValueChange {
+  function describe({ one, part, before, since, usable, odd, settled }: Candidate, also: CaseTime[]): ValueChange {
     const members = part?.cases ?? null, inPart = part && new Uint8Array(size), mine = new Float64Array(count);
     if (inPart) for (const index of part.cases) inPart[index] = 1;
     for (let index = 0; index < size; index++) if (of[index] >= 0 && (!inPart || inPart[index])) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) mine[of[index]]++;
@@ -365,7 +372,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
     const over = (...sides: number[][]) => sides.map((side) => { const kept = side.filter((at) => settled.has(at)); return kept.length ? kept : side; });
     return {
       value: values[one], group: part?.group ?? null, since: periods[since[0]].name, from: periods[since[0]].from ?? "", cases: [sum(mine, before), sum(mine, since)], median: middles(one, members, null, [before, since]),
-      others: inPart && middles(one, null, inPart, over(before, since)), also, at: since[0], periods: periods.map((period, at) => ({ name: period.name.short, cases: mine[at], median: each[at], usable: usable.includes(at) })),
+      others: inPart && middles(one, null, inPart, over(before, since)), also, at: since[0], periods: periods.map((period, at) => ({ name: period.name.short, cases: mine[at], median: each[at], usable: usable.includes(at), ...(odd.includes(at) ? { odd: true as const } : {}) })),
     };
   }
 }
@@ -450,10 +457,10 @@ export function valueChangeTold(change: ValueChange, names: readonly string[], d
     // Round LM-C248: "52 minutes, 45 before" is true of no hour where the nights take two hours and the days what they did.
     const { window, inside, outside } = change.hours ?? {}, [was, is] = inside?.map(said) ?? [said(before), said(now)], [then, still] = outside?.map(said) ?? [], elsewhere = outside ? ` At other times it is ${then === still ? `${still}, as before` : `${still}, ${then} before`}.` : "";
     return { head: [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${is} ${timeWords(value, names)}${window ? ` ${windowWords(window)}` : ""}` }, `, ${was} before.`], why: texts(elsewhere, change.doer ? hands : from || hands, sparedTimeText(change, duration)),
-      rest: texts(elsewhere, also.length > 0 && ` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`, from, hands, sparedTimeText(change, duration), beside && ` The other cases spend ${beside}.`) };
+      rest: texts(elsewhere, also.length > 0 && ` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`, from, hands, sparedTimeText(change, duration), beside && ` The other cases spend ${beside}.`, oddText(change.periods)) };
   }
   // "Twice as much" of nothing, or of a loss, says nothing.
   const more = before > 0 && now > 0 ? now >= 3 * before ? `${amountText(Number((now / before).toPrecision(2)))} times what it was` : `${Math.round(100 * Math.abs(gap) / before)}% ${gap > 0 ? "higher" : "lower"}` : gap > 0 ? "higher" : "lower";
   // No comma between two amounts: "3,236, 1,453 before" reads as three.
-  return { head: [`${sinceWords(since)} the ${value.label} of ${group ? group.name.words : "a case"} is typically `, { b: more }, `: ${said(now)}, ${gap > 0 ? "up" : "down"} from ${said(before)}.`], why: texts(from), rest: texts(along?.length && ` The ${along.join(" and the ")} ${along.length > 1 ? "are" : "is"} ${gap > 0 ? "higher" : "lower"} too.`, from, rest && ` Of the other cases it is ${rest[1]}${rest[0] === rest[1] ? ", as before" : `, ${others![1] > others![0] ? "up" : "down"} from ${rest[0]}`}.`) };
+  return { head: [`${sinceWords(since)} the ${value.label} of ${group ? group.name.words : "a case"} is typically `, { b: more }, `: ${said(now)}, ${gap > 0 ? "up" : "down"} from ${said(before)}.`], why: texts(from), rest: texts(along?.length && ` The ${along.join(" and the ")} ${along.length > 1 ? "are" : "is"} ${gap > 0 ? "higher" : "lower"} too.`, from, rest && ` Of the other cases it is ${rest[1]}${rest[0] === rest[1] ? ", as before" : `, ${others![1] > others![0] ? "up" : "down"} from ${rest[0]}`}.`, oddText(change.periods)) };
 }

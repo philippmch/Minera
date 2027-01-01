@@ -295,11 +295,11 @@ function endsOf(last: Pair<Int32Array>, running: Pair<number>, cases: Pair<numbe
 
 /** Cases of the rarer kind to be expected in the smaller group from which on the standard errors hold. */
 const ENOUGH = 20;
-/** Whether two shares differ by 5 points or more, beyond chance (three standard errors of their difference; more among many, chance.ts). */
-export function sharesApart(a: number, ofA: number, b: number, ofB: number, errors = 3): boolean {
+/** Whether two shares differ by 5 points (`least`) or more, beyond chance (three standard errors of their difference; more among many, chance.ts). */
+export function sharesApart(a: number, ofA: number, b: number, ofB: number, errors = 3, least = 0.05): boolean {
   if (ofA < FEWEST || ofB < FEWEST) return false;
   const gap = Math.abs(a / ofA - b / ofB), all = (a + b) / (ofA + ofB);
-  if (!(gap >= 0.05 && gap >= errors * Math.sqrt(all * (1 - all) * (1 / ofA + 1 / ofB)))) return false;
+  if (!(gap >= least && gap >= errors * Math.sqrt(all * (1 - all) * (1 / ofA + 1 / ofB)))) return false;
   // Round QB: standard errors make too much of a few: that 5 of a vendor's 32 orders skip a step 2% skip was 5.6 of them, and is luck once in 1,500.
   return Math.min(all, 1 - all) * Math.min(ofA, ofB) >= ENOUGH || beyondLuck(a, ofA, b, ofB, errors);
 }

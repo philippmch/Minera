@@ -20,6 +20,7 @@ import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
 import { leastGap } from "./least-gap";
 import { numbersOf } from "./number-list";
+import { oddPeriods, oddText } from "./odd-period";
 import { largestGroups } from "./smaller-groups";
 export { OVERVIEW_GROUPS } from "./smaller-groups";
 import { TO_COME } from "./log-parts";
@@ -106,6 +107,8 @@ export interface OverviewChange {
   mean: readonly [number, number];
   /** Of the times and waits (`timeOf`): what an average case spends from then on less what it spent before, those that make up the change first. */
   reasons: readonly { time: number; gap: number }[];
+  /** Round SU: the rows its figures leave out, odd periods of all cases (odd-period.ts). */
+  odd?: readonly number[];
 }
 
 export interface GroupOverview {
@@ -478,13 +481,16 @@ export function changePoint(timed: readonly number[], sums: readonly number[], s
   }
 }
 
+/** Round SU: how far from what comes before and after it a period must be to be an odd one. */
+const A_SPELL = 0.2;
 /**
  * Since when the cases of a row of periods take longer or shorter (four standard errors: every split was tried), and the
  * times between steps that make up the difference.
  */
 function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], durations: { timed: readonly number[]; sums: readonly number[]; squares: readonly number[] },
   times: readonly { sum: Float64Array; squares: Float64Array; part: TimePart }[]): OverviewChange | null {
-  const usable = rows.map((row, at) => ({ row, at, group: shown.findIndex((group) => group.id === row.id) })).filter(({ row }) => !row.unfinished && row.timed > 0 && row.from);
+  const every = rows.map((row, at) => ({ row, at, group: shown.findIndex((group) => group.id === row.id) })).filter(({ row }) => !row.unfinished && row.timed > 0 && row.from);
+  const pick = (values: readonly number[]) => every.map(({ group }) => values[group]), odd = oddPeriods({ timed: pick(durations.timed), sums: pick(durations.sums), squares: pick(durations.squares) }, (usual) => A_SPELL * usual), left = every.filter((_, at) => !odd.includes(at)), usable = left.length < 4 ? every : left;
   const total = (values: ArrayLike<number>, from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[usable[at].group]; return sum; };
   const own = (values: readonly number[]) => usable.map(({ group }) => values[group]), found = changePoint(own(durations.timed), own(durations.sums), own(durations.squares), undefined, undefined, "more");
   if (!found) return null;
@@ -493,7 +499,7 @@ function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], d
     const spent = sides(time.sum), spread = sides(time.squares);
     return { time: index, part: time.part, gap: spent[1] / cases[1] - spent[0] / cases[0], apart: meansDiffer(spent[0], spread[0], cases[0], spent[1], spread[1], cases[1], 4) };
   }).filter((time) => time.apart && time.part !== "piece" && Math.sign(time.gap) === Math.sign(gap) && Math.abs(time.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2).map(({ time, gap }) => ({ time, gap }));
-  return { row: usable[best].at, from: usable[best].row.from!, cases, mean, reasons };
+  return { row: usable[best].at, from: usable[best].row.from!, cases, mean, reasons, ...(usable.length < every.length ? { odd: odd.map((at) => every[at].at) } : {}) };
 }
 
 /** The times that make up a row's difference from the other cases: those beyond chance that go its way, a tenth of it or more. */
@@ -537,7 +543,7 @@ export function changeTold(overview: GroupOverview, duration: (seconds: number) 
   // Round LM-C264: the half of them that take no longer than that, where a few make the average (`fewMake`).
   const halves = (own: readonly OverviewRow[]) => { const timed = own.filter(({ median }) => median > 0); return timed.length ? Math.max(...timed.map(({ median }) => median)) : NaN; };
   const half = fewMake(change.mean, [halves(rows.slice(0, change.row)), halves(rows.slice(change.row))]) ? halfWords(halves(rows.slice(change.row)), duration) : "";
-  return { head: [{ b: `Since ${sinceName(rows[change.row])}` }, overview.far?.ended ? " cases that get to the end take " : " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.${half}`], rest: where, why: where };
+  return { head: [{ b: `Since ${sinceName(rows[change.row])}` }, overview.far?.ended ? " cases that get to the end take " : " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.${half}`], rest: [...where, ...texts(oddText((change.odd ?? []).map((at) => ({ name: rows[at].name.short, odd: true }))))], why: where };
 }
 
 /** The groups that stand out by how long their cases take, a sentence each; of periods, first when that changed; with a target, who keeps it. */

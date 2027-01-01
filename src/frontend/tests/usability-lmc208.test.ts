@@ -114,7 +114,7 @@ describe("where cases go on to", () => {
     expect([goesLater(0.01, 0.23), goesLater(0.5, 0.55), goesLater(0.01, 0.03)]).toEqual([true, false, false]);
   });
   it("is said so", () => {
-    const change = (straight?: true) => ({ deed: { kind: "next", after: 0, step: 2, ...(straight ? { straight } : {}) }, group: null, since: "2025-07", at: 6, cases: [1000, 1000], held: [300, 5], periods: 12 }) as unknown as ShareChange;
+    const change = (straight?: true) => ({ deed: { kind: "next", after: 0, step: 2, ...(straight ? { straight } : {}) }, group: null, since: "2025-07", at: 6, cases: [1000, 1000], held: [300, 5], periods: [] }) as unknown as ShareChange;
     expect(plainText(shareChangeSentence(change(true), names))).toContain("go straight on to “Payment”");
     expect(plainText(shareChangeSentence(change(), names))).toContain("go on to “Payment”");
     expect(shareChangeCases(change(true), names)).toContain("not going straight on from “Notice” to “Payment”");

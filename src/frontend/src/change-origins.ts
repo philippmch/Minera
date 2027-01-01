@@ -15,6 +15,8 @@ import type { LogCases } from "./over-time";
 import type { PartChange } from "./part-changes";
 import { deedSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
+import { ascending } from "./sorted";
+import { middleOf } from "./timing-overview";
 import { changeRankSlices, type ValueChange } from "./value-changes";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { CaseGroup } from "./case-groups";
@@ -75,6 +77,36 @@ export function* originsOf(values: Float64Array, sides: Int8Array, causes: reado
   return found;
 }
 
+/** How much longer than usual a step must take to come, and the part of the cases without it that wait as long, for it to come only of the waiting. */
+const LATER_THAN = 1.5, AS_LONG = 0.1;
+/**
+ * Round SU: a shop's returns wait five days to be looked at in Leipzig since August, one before, and who waits that long asks where the money is: "18 hours of that come from
+ * more cases going through “Customer asked”" had it the wrong way round. A step that comes long after the next one usually does, where many cases without it wait as long by now,
+ * only follows from the wait. Papers asked for at once, or an approval nobody else waits for, do make a case longer.
+ */
+export function* followsWaiting({ offsets, steps, ends, ids, names }: LogCases["table"], deed: CaseDeed, sides: Int8Array): Slices<boolean> {
+  if (deed.kind !== "through") return false;
+  const { step } = deed, from = new Int32Array(names.length), came: number[][] = names.map(() => []);
+  yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) if (sides[index] === 1) {
+    for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) if (steps[at] === step) { from[steps[at - 1]]++; came[steps[at - 1]].push(ends[at] - ends[at - 1]); break; }
+  } });
+  const before = from.indexOf(Math.max(...from));
+  if (came[before].length < ENOUGH) return false;
+  const waits: [number[], number[]] = [[], []];
+  yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) if (sides[index] >= 0) {
+    for (let at = offsets[index]; at < offsets[index + 1] - 1; at++) if (steps[at] === before) { if (steps[at + 1] !== step) waits[sides[index]].push(ends[at + 1] - ends[at]); break; }
+  } });
+  if (Math.min(waits[0].length, waits[1].length) < ENOUGH) return false;
+  const own = middleOf(ascending(came[before]));
+  return own >= LATER_THAN * middleOf(ascending(waits[0])) && waits[1].filter((wait) => wait >= own).length >= AS_LONG * waits[1].length;
+}
+/** The causes of a longer time without the steps that only follow from it. */
+function* notFollowing(causes: readonly Cause[], table: LogCases["table"], sides: Int8Array): Slices<Cause[]> {
+  const kept: Cause[] = [];
+  for (const cause of causes) if (!(yield* followsWaiting(table, cause.deed, sides))) kept.push(cause);
+  return kept;
+}
+
 /** Cases a mean is read from, at least. */
 const ENOUGH = 30;
 /**
@@ -98,7 +130,7 @@ function* withinPart(values: Float64Array, sides: Int8Array, does: Uint8Array, {
 }
 
 /** Of the cases on either side, the share that goes through a step where hardly any does, and where nearly all do. */
-const HARDLY = 0.05, NEARLY = 0.8;
+const HARDLY = 0.1, NEARLY = 0.8;
 /**
  * Round LM-C137: a step that is new for all of them, or that none goes through any more. Since December every request for
  * access waits for an approval: beside those that go through it there is nobody left to hold them against, so the 4 days
@@ -166,10 +198,10 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
 
   let origins: readonly ChangeOrigin[] = [];
   if (periods && whole) {
-    const counted = new Set(periods.rows.filter((row) => !row.unfinished).map((row) => row.from)), since = when.periods.findIndex((period) => period.from === whole.from);
+    const counted = new Set(periods.rows.filter((row, at) => !row.unfinished && !whole.odd?.includes(at)).map((row) => row.from)), since = when.periods.findIndex((period) => period.from === whole.from);
     if (since > 0) {
       const sides = sidesOf(when, (at) => counted.has(when.periods[at].from), since, timed);
-      origins = yield* originsOf(seconds, sides, causes, NAMED);
+      origins = yield* originsOf(seconds, sides, yield* notFollowing(causes, table, sides), NAMED);
       if (!origins.length) origins = yield* newStepOrigin(table, sides, changes.steps, null, since, whole.mean[1] - whole.mean[0], whole.reasons.map(({ time, gap }) => ({ ...timeOf(periods, time), gap })));
     }
   }
@@ -177,7 +209,7 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
   for (const change of changes.steps) shares.push(kinds.length ? yield* shareOrigins(change, Float64Array.from(yield* deedSlices(change.deed, table)), () => true, kinds, when) : change);
   for (const change of changes.parts) {
     const sides = sidesOf(when, (at) => change.periods[at].usable, change.at, (index) => timed(index) && change.group.holds(index));
-    let own = yield* originsOf(seconds, sides, causes.filter(({ deed }) => deed.kind !== "of" || deed.group !== change.group), NAMED);
+    let own = yield* originsOf(seconds, sides, yield* notFollowing(causes.filter(({ deed }) => deed.kind !== "of" || deed.group !== change.group), table, sides), NAMED);
     if (!own.length) own = yield* newStepOrigin(table, sides, changes.steps, change.group, change.at, change.mean[1] - change.mean[0], change.reasons ?? []);
     slower.push(own.length ? { ...change, origins: own } : change);
   }
@@ -185,7 +217,8 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
   const value = function* (change: ValueChange, among: readonly Cause[]): Slices<ValueChange> {
     if (!among.length) return change;
     const ranks = yield* changeRankSlices(change, { table }, amounts, measure), { group } = change;
-    const own = yield* originsOf(ranks, sidesOf(when, (at) => change.periods[at].usable, change.at, (index) => !Number.isNaN(ranks[index]) && (!group || group.holds(index))), among.filter(({ deed }) => deed.kind !== "of" || deed.group !== group), NAMED);
+    const sides = sidesOf(when, (at) => change.periods[at].usable, change.at, (index) => !Number.isNaN(ranks[index]) && (!group || group.holds(index))), others = among.filter(({ deed }) => deed.kind !== "of" || deed.group !== group);
+    const own = yield* originsOf(ranks, sides, change.value.kind === "time" ? yield* notFollowing(others, table, sides) : others, NAMED);
     return explained(own) ? { ...change, origins: own } : change;
   };
   const times: ValueChange[] = [], worth: ValueChange[] = [];

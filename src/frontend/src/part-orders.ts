@@ -6,7 +6,7 @@
 // of the log, of the few pairs of steps whose order changed for some of the cases.
 import { errorsAmong } from "./chance";
 import { changePoint } from "./group-overview";
-import { FEWEST, type CasePeriods, type LogPart } from "./log-parts";
+import { FEWEST, hardlyBefore, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { orderIn, orderKnown, type OrderTally, type ShareChange } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
@@ -50,6 +50,10 @@ export function* partOrderSlices({ table }: Pick<LogCases, "table">, parts: read
       if (!change || Math.min(...change.cases) < FEWEST) continue;
       const gap = change.mean[1] - change.mean[0], [then, now] = [own.slice(0, change.at), own.slice(change.at)].map((side) => { const of = sum(side.map((at) => every[at] - cases[at])); return of < FEWEST ? NaN : sum(side.map((at) => everyHeld[at] - held[at])) / of; });
       if (!(Math.abs(now - then) <= STILL * Math.abs(gap))) continue;
+      // Round SU: nor of customers who ask, one in twenty-five before and a third since (share-changes.ts).
+      const all: [number, number] = [0, 0], sides = new Map(own.map((period, place) => [period, place < change.at ? 0 : 1] as const));
+      for (const index of part.cases) { const side = sides.get(of[index]); if (side !== undefined) all[side]++; }
+      if (hardlyBefore([change.cases[0], change.cases[1]], all)) continue;
       found.push({ part, a, b, own, at: change.at, flip: gap < 0, weight: Math.abs(gap) * Math.sqrt(sum(change.cases)), cases, held, every, everyHeld });
     }
     yield;

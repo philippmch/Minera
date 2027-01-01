@@ -39,7 +39,7 @@ import { withSameWorkSlices } from "./same-work";
 import { notCutAtEndSlices } from "./cut-at-end";
 import { onlyAsTheyLastSlices } from "./passing-values";
 import { cameBack } from "./came-back";
-import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, kindWithEffectTold, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { AS_GOOD_AS_NONE, bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, kindWithEffectTold, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { successionCases, successionTold, valueSuccessionSlices, type ValueSuccession } from "./value-succession";
@@ -747,7 +747,9 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
 export const limitMoves = ({ steps }: LogChanges): readonly ShareChange[] => steps.filter(({ limit }) => limit);
 
 /** The other findings told as a share of the cases, in the order they are told: which cases come, what they keep and what they do. */
-export const shareChanges = ({ kinds, targets, steps, alone, order, ends, onward }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...onward ?? [], ...steps.filter(({ limit }) => !limit)];
+export const shareChanges = ({ kinds, targets, steps, alone, order, ends, onward }: LogChanges): readonly ShareChange[] => [...steps.filter(neverBefore), ...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...onward ?? [], ...steps.filter((share) => !share.limit && !neverBefore(share))];
+/** Round SU: what nobody did twice before and some do since comes first: refunds paid twice stood below that more shoes are too small. */
+const neverBefore = ({ deed, limit, held, cases }: ShareChange): boolean => !limit && deed.kind === "again" && held[0] <= AS_GOOD_AS_NONE * cases[0] && held[1] > held[0];
 
 const rises = ({ held, cases }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
 /** Round RB: since September 23% of the permits go through “Documents requested”, 34% before; that 7% do so more than once, 14% before, is the same fall, and took a second line. */
@@ -776,7 +778,7 @@ export const anyChange = (periods: GroupOverview | null | undefined, changes: Lo
   Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.busy?.length ?? 0) + (changes.passed?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + (changes.onward?.length ?? 0) + (changes.successions?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
 
 /** One finding in the workbook: its figures before and since, and by period. */
-interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount" | "count"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean }[]; }
+interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount" | "count"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean; /** Round SU: an odd period of all cases, which the figures leave out. */ odd?: true }[]; }
 
 /** What changed and since when, a row a finding, and the periods behind each. */
 export function changeTables(periods: GroupOverview | null | undefined, changes: LogChanges, names: readonly string[], duration: (seconds: number) => string, working = false): SheetTable[] {
@@ -784,11 +786,11 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
   const unit = working ? "working hours" : "hours", found: FindingRow[] = [], whole = wholeChangeSentence(periods, changes, names, duration);
   if (periods?.change && whole) {
     const { change, rows } = periods;
-    found.push({ text: plainText(whole), from: rows[change.row].from ?? null, cases: change.cases, figure: "average", values: change.mean, periods: rows.map((row) => ({ name: row.name.short, cases: row.timed, value: row.mean, counted: !row.unfinished })) });
+    found.push({ text: plainText(whole), from: rows[change.row].from ?? null, cases: change.cases, figure: "average", values: change.mean, periods: rows.map((row, at) => ({ name: row.name.short, cases: row.timed, value: row.mean, counted: !row.unfinished, odd: change.odd?.includes(at) || undefined })) });
   }
   found.push(...limitMoves(changes).map(shareRow));
-  for (const part of changes.parts) found.push({ text: plainText(partChangeSentence(part, duration, names)), from: part.from, cases: part.cases, figure: "average", values: part.mean, periods: part.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.mean, counted: row.usable })) });
-  for (const spell of [...passedSpells(changes, names, duration), ...passedShares(changes, names, duration)]) found.push({ text: plainText(spell.text), from: spell.from, cases: spell.of, figure: spell.typical ? "typical" : spell.figure === "time" ? "average" : spell.figure === "share" ? "share" : "count", values: spell.values, periods: spell.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.value : NaN, counted: row.usable })) });
+  for (const part of changes.parts) found.push({ text: plainText(partChangeSentence(part, duration, names)), from: part.from, cases: part.cases, figure: "average", values: part.mean, periods: part.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.mean, counted: row.usable, ...("odd" in row && row.odd ? { odd: true as const } : {}) })) });
+  for (const spell of [...passedSpells(changes, names, duration), ...passedShares(changes, names, duration)]) found.push({ text: plainText(spell.text), from: spell.from, cases: spell.of, figure: spell.typical ? "typical" : spell.figure === "time" ? "average" : spell.figure === "share" ? "share" : "count", values: spell.values, periods: spell.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.value : NaN, counted: row.usable, ...("odd" in row && row.odd ? { odd: true as const } : {}) })) });
   for (const item of furtherTimes(periods, changes)) found.push(valueRow(item, "typical"));
   found.push(...shareChanges(changes).map(shareRow));
   for (const item of changes.amounts) found.push(valueRow(item, "amount"));
@@ -804,14 +806,14 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
     { name: "What changed", columns: [{ header: "No.", kind: "count" }, { header: "Finding" }, { header: "Since" }, { header: "Cases before", kind: "count" }, { header: "Cases since", kind: "count" }, ...shown.flatMap(({ before, since, kind }) => [{ header: before, kind }, { header: since, kind }])],
       rows: found.map((row, at) => [at + 1, row.text, row.from, ...row.cases, ...shown.flatMap(({ figure }) => row.values.map((value) => cell(row, figure, value)))]) },
     { name: "Changes by period", columns: [{ header: "No.", kind: "count" }, { header: "Cases started in" }, { header: "Cases", kind: "count" }, ...shown.map(({ period, kind }) => ({ header: period, kind })), { header: "Counted" }],
-      rows: found.flatMap((row, at) => row.periods.map((period) => [at + 1, period.name, period.cases, ...shown.map(({ figure }) => cell(row, figure, period.value)), period.counted ? "yes" : row.figure === "count" ? "no, the log has only part of it" : "no, too recent"])) },
+      rows: found.flatMap((row, at) => row.periods.map((period) => [at + 1, period.name, period.cases, ...shown.map(({ figure }) => cell(row, figure, period.value)), period.odd ? "no, unusual for all cases" : period.counted ? "yes" : row.figure === "count" ? "no, the log has only part of it" : "no, too recent"])) },
   ];
 
   function shareRow(item: ShareChange): FindingRow {
-    return { text: plainText(shareChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure: "share", values: [item.held[0] / item.cases[0], item.held[1] / item.cases[1]], periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.held / row.cases : NaN, counted: row.usable })) };
+    return { text: plainText(shareChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure: "share", values: [item.held[0] / item.cases[0], item.held[1] / item.cases[1]], periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.held / row.cases : NaN, counted: row.usable, ...("odd" in row && row.odd ? { odd: true as const } : {}) })) };
   }
 
   function valueRow(item: ValueChange, figure: "typical" | "amount"): FindingRow {
-    return { text: plainText(valueChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure, values: item.median, periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.median, counted: row.usable })) };
+    return { text: plainText(valueChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure, values: item.median, periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.median, counted: row.usable, ...("odd" in row && row.odd ? { odd: true as const } : {}) })) };
   }
 }

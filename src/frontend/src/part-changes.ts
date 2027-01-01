@@ -12,8 +12,8 @@ import { RUNNING } from "./case-target";
 import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint, fewMake, halfWords } from "./group-overview";
 import type { LogClock } from "./log-clock";
-import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
-import { besideOddPeriod } from "./odd-period";
+import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, mostlyOthers, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { besideOddPeriod, oddPeriods, oddText } from "./odd-period";
 import type { LogCases } from "./over-time";
 import { withSameWorkSlices } from "./same-work";
 import { goneWithout, mainlyFrom, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
@@ -39,7 +39,7 @@ export interface PartChange {
   mean: readonly [number, number];
   others: readonly [number, number];
   /** Round LM-C103: its cases by the period they started in, and the first of the changed ones. */
-  periods: readonly { name: string; cases: number; mean: number; /** Too many of the period's cases still run to count it. */ usable: boolean }[];
+  periods: readonly { name: string; cases: number; mean: number; /** Too many of the period's cases still run to count it. */ usable: boolean; /** Round SU: an odd period of all cases, which the figures leave out. */ odd?: true }[];
   at: number;
   /** Round LM-C104: where most of the difference comes from: what an average one of its cases spends there from then on less what it spent before. */
   reasons?: readonly (CaseTime & { gap: number })[];
@@ -70,7 +70,7 @@ const OF_THEIR_KINDS = 0.6;
 /** Of a step's change, how much there may be among the cases outside a column's part for it to lie in that part. */
 const STILL = 0.25;
 
-interface Candidate { part: LogPart; own: Sums; rest: Sums; usable: number[]; start: number; gap: number; weight: number }
+interface Candidate { part: LogPart; own: Sums; rest: Sums; /** Round SU: without the `odd` ones. */ usable: number[]; odd: readonly number[]; start: number; gap: number; weight: number }
 interface Sums { timed: number[]; sums: number[]; squares: number[]; still: number[]; all: number[]; }
 
 /** The parts of the log whose cases take longer or shorter since some period while the others do not, the clearest first. */
@@ -89,6 +89,8 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
   const without = (whole: Sums, own: Sums): Sums => { const less = (key: keyof Sums) => whole[key].map((value, at) => value - own[key][at]); return { timed: less("timed"), sums: less("sums"), squares: less("squares"), still: less("still"), all: less("all") }; };
   // Periods whose cases have not all finished read short.
   const usableOf = (own: Sums, rest: Sums) => periods.map((_, at) => at).filter((at) => own.still[at] < UNFINISHED * Math.max(1, own.all[at]) && rest.still[at] < UNFINISHED * Math.max(1, rest.all[at]) && own.timed[at] + rest.timed[at] > 0 && !recent?.[at]);
+  /** Round SU: those of them in which all other cases took far longer or shorter than before and after (odd-period.ts). */
+  const oddOf = (rest: Sums, usable: readonly number[]) => { const pick = (values: readonly number[]) => usable.map((at) => values[at]), odd = pick(rest.timed).some((cases) => cases < BESIDE) ? [] : oddPeriods({ timed: pick(rest.timed), sums: pick(rest.sums), squares: pick(rest.squares) }, (usual) => A_SPELL * usual); return usable.length - odd.length < 4 ? [] : odd.map((at) => usable[at]); };
   /** The average durations before period `start` and from it on, of the part's cases and of the others, and by how many standard errors they changed otherwise. */
   const held = (own: Sums, rest: Sums, usable: readonly number[], start: number) => {
     const sides = (values: readonly number[]) => [false, true].map((late) => usable.reduce((total, at) => total + (at >= start === late ? values[at] : 0), 0)) as unknown as readonly [number, number];
@@ -164,7 +166,7 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
   while (found.length < TOLD && parts.length) {
     const again: LogPart[] = [], likely: Candidate[] = [], left = found.length ? yield* tally(null, told) : whole;
     for (const part of parts) {
-      const own = yield* tally(part.cases, told), rest = without(left, own), usable = usableOf(own, rest);
+      const own = yield* tally(part.cases, told), rest = without(left, own), over = usableOf(own, rest), odd = oddOf(rest, over), usable = over.filter((at) => !odd.includes(at));
       const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS, undefined, "more") ?? withoutSpell(own, rest, usable);
       if (!split || !enoughFor(split.cases, split.mean)) continue;
       again.push(part);
@@ -172,7 +174,8 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
       if (Math.min(...others.cases) < FEWEST || part.sameWork?.(start) === false) continue;
       // The others changed less than half as much, and by less beyond chance.
       if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < errorsOfFew(ERRORS, Math.min(...split.cases))) continue;
-      likely.push({ part, own, rest, usable, start, gap, weight });
+      if (part.by === "step" && mostlyOthers(split.cases, [0, 1].map((side) => split.cases[side] + others.cases[side]) as [number, number])) continue;
+      likely.push({ part, own, rest, usable, odd, start, gap, weight });
     }
     likely.sort((a, b) => b.weight - a.weight);
     let best: { change: PartChange; part: LogPart } | null = null;
@@ -200,15 +203,15 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     return change ? { part: item.part, change } : null;
   }
 
-  function* changeOf({ part, own, rest, usable, start, gap }: { part: LogPart; own: Sums; rest: Sums; usable: number[]; start: number; gap: number }): Slices<PartChange | null> {
+  function* changeOf({ part, own, rest, usable, odd: oddOnes, start, gap }: Omit<Candidate, "weight">): Slices<PartChange | null> {
     // Among the cases left it is a finding of its own; it is told of all the part's cases, so it must hold for them: of the
     // telephone claims from Brisbane "14 minutes on average" was said of the fifth left once those decided were told.
-    const ownAll = found.length ? yield* tally(part.cases, every) : own, restAll = found.length ? without(whole, ownAll) : rest, counted = found.length ? usableOf(ownAll, restAll) : usable;
+    const ownAll = found.length ? yield* tally(part.cases, every) : own, restAll = found.length ? without(whole, ownAll) : rest, over = found.length ? usableOf(ownAll, restAll) : usable, odd = found.length ? oddOf(restAll, over) : oddOnes, counted = over.filter((at) => !odd.includes(at));
     const figures = held(ownAll, restAll, counted, start), [before, since] = figures.cases;
     if (found.length && !(Math.sign(figures.gap) === Math.sign(gap) && Math.sign(gap) * figures.beside < 0.75 * Math.abs(figures.gap) && figures.weight >= ERRORS && Math.abs(figures.gap) >= Math.max(Math.min(60, 0.2 * figures.mean[0]), 0.1 * figures.mean[0]) && meansDiffer(figures.sums[0], figures.squares[0], before, figures.sums[1], figures.squares[1], since, ERRORS))) return null;
     // Round OX: nor of cases that are quicker only as the slow ones are not over yet.
     if (figures.gap < 0 && measure && !(yield* quickerBy(figures.gap, part, counted, start, measure))) return null;
-    const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at) }));
+    const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at), ...(odd.includes(at) ? { odd: true as const } : {}) }));
     return { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start, ...halfOf(part.cases, counted, start, figures.mean), ...(part.by === "step" ? { ofStep: true as const } : {}) };
   }
 
@@ -248,9 +251,9 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
       const own = sidesOf(part.cases), rest = { cases: total.cases.map((cases, side) => cases - own.cases[side]), sums: total.sums.map((sum, side) => sum - own.sums[side]) }, longer = ({ cases, sums }: { cases: number[]; sums: number[] }) => Math.sign(gap) * (sums[1] / cases[1] - sums[0] / cases[0]);
       yield;
       if (Math.min(...own.cases, ...rest.cases) < FEWEST || !(longer(rest) <= STILL * Math.abs(gap)) || !(longer(own) >= Math.abs(gap))) continue;
-      const counted = yield* tally(part.cases, every), others = without(whole, counted), usable = usableOf(counted, others), { weight } = held(counted, others, usable, change.at);
+      const counted = yield* tally(part.cases, every), others = without(whole, counted), over = usableOf(counted, others), odd = oddOf(others, over), usable = over.filter((at) => !odd.includes(at)), { weight } = held(counted, others, usable, change.at);
       if (!(weight > clearest)) continue;
-      const told = yield* changeOf({ part, own: counted, rest: others, usable, start: change.at, gap });
+      const told = yield* changeOf({ part, own: counted, rest: others, usable, odd, start: change.at, gap });
       if (told && Math.min(...told.cases) >= FEWEST) { clearest = weight; best = { part, change: told }; }
     }
     return best;
@@ -311,12 +314,12 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeTold({ group, alike, since, mean, half, others, reasons, origins, hands, ended }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
+export function partChangeTold({ group, alike, since, mean, half, others, reasons, origins, hands, ended, periods }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration), causes = originTimes(origins, gap, names, duration, shares), without = goneWithout(origins, mean, names, duration, "they", shares);
   const where = reasons && names.length && !origins?.[0]?.gone ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
   const same = alike ? ` They are ${alike.all ? "" : "nearly "}the same as the ${alike.words}.` : "";
   if (without) return { head: [`${sinceWords(since)} `, { b: `${without[0]} ${group.name.words}` }, ` ${without[1]}`],
-    rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(who) };
+    rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`, oddText(periods)), why: texts(who) };
   return { head: [`${sinceWords(since)} `, { b: group.name.words }, ended ? " that get to the end take " : " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.${half === undefined ? "" : halfWords(half, duration)}`],
-    rest: texts(same, where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(same, mainlyFrom(causes, where, origins, reasons, gap, (at) => reasons![at]) || who) };
+    rest: texts(same, where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`, oddText(periods)), why: texts(same, mainlyFrom(causes, where, origins, reasons, gap, (at) => reasons![at]) || who) };
 }

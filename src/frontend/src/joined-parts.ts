@@ -23,7 +23,7 @@ export function joinedParts(found: readonly { change: PartChange; part: LogPart 
     out[out.length - 1] = {
       part: { ...part, group, cases: Int32Array.from([...new Set([...last.part.cases, ...part.cases])]).sort() },
       change: { ...change, group, joined: [...a.joined ?? [a.group], change.group], cases: [a.cases[0] + change.cases[0], a.cases[1] + change.cases[1]], mean: [side(0), side(1)],
-        periods: change.periods.map((period, at) => ({ ...period, cases: period.cases + a.periods[at].cases, mean: weighed(a.periods[at].mean, a.periods[at].cases, period.mean, period.cases), usable: period.usable && a.periods[at].usable })) },
+        periods: change.periods.map((period, at) => ({ ...period, cases: period.cases + a.periods[at].cases, mean: weighed(a.periods[at].mean, a.periods[at].cases, period.mean, period.cases), usable: period.usable && a.periods[at].usable, ...(period.odd || a.periods[at].odd ? { odd: true as const } : {}) })) },
     };
   }
   return out;
@@ -47,7 +47,7 @@ export function joinedShares(found: readonly ShareChange[], all: readonly LogPar
       const instead = other.instead && change.instead && other.instead.step === change.instead.step ? { step: change.instead.step, held: sum(other.instead.held, change.instead.held) } : null;
       part = both;
       change = { ...other, group: both.group, cases: sum(other.cases, change.cases), held: sum(other.held, change.held), instead, behind: Int32Array.from(new Set([...other.behind, ...change.behind])).sort(),
-        others: { cases: sum(other.others.cases, change.cases, -1), held: sum(other.others.held, change.held, -1) }, periods: other.periods.map((period, place) => { const own = change.periods[place]; return { ...period, cases: period.cases + own.cases, held: period.held + own.held, usable: period.usable && own.usable }; }) };
+        others: { cases: sum(other.others.cases, change.cases, -1), held: sum(other.others.held, change.held, -1) }, periods: other.periods.map((period, place) => { const own = change.periods[place]; return { ...period, cases: period.cases + own.cases, held: period.held + own.held, usable: period.usable && own.usable, ...(period.odd || own.odd ? { odd: true as const } : {}) }; }) };
       parts.delete(other); out.splice(at, 1); at = -1;
     }
     out.push(change);

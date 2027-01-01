@@ -12,6 +12,16 @@ import type { LogClock } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { underWaySlices, type UnderWay } from "./under-way";
 
+/** Round SU: how many times as many of the cases must come to a step since then for them to be mostly other ones than before. */
+const OTHER_ONES = 2;
+/**
+ * Round SU: few customers ask where their money is, those whose parcel is lost; since August one in five of Leipzig's does, whose returns wait to be looked at. "Cases going through
+ * “Customer asked” take 13 days less" was that they are others now. Whether so many more (or fewer) cases come to a step than before: `own` of `all`, before and since.
+ */
+export const mostlyOthers = (own: readonly [number, number], all: readonly [number, number]): boolean => { const [before, since] = own.map((cases, side) => cases / Math.max(1, all[side])); return Math.max(before, since) >= OTHER_ONES * Math.min(before, since); };
+/** And whether hardly any did before (one in ten at most), so that how those few went says nothing of the ones that do now. */
+export const hardlyBefore = (own: readonly [number, number], all: readonly [number, number]): boolean => own[0] < 0.1 * all[0] && mostlyOthers(own, all);
+
 /** Cases on each side of a change, at least; and parts looked at of each column, those with the most cases. */
 export const FEWEST = 30;
 /**

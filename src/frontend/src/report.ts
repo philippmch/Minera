@@ -1096,7 +1096,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
    * jobs do, 12% before: who has to come back more often has to do so the second time too. It stood in the place of what else is amiss.
    */
   const againOfNews = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && (comes.after === undefined || comes.after === comes.step) && !other && cause.kind === "value" && newly.some((line) => line.includes(`${cause.key} ${cause.words}`) && [`go through “${activityNames[comes.step]}”`, `more cases going through “${activityNames[comes.step]}”`].some((words) => line.includes(words))));
-  const pairKind = (item: CombinedCause) => againOfNews(item) ? "slight" : item.comes && nearlyAllDo(item.comes) ? "minor" : onceMore(item) || goesWithout(item) || laidOut(item) ? "here" : farApart(item.comes!) ? "plain" : pairManyTimes(item) ? "longer" : "here";
+  const pairKind = (item: CombinedCause) => againOfNews(item) ? "slight" : item.comes && nearlyAllDo(item.comes) || rarerOfFew(item.comes, data.activities, total) ? "minor" : onceMore(item) || goesWithout(item) || laidOut(item) ? "here" : farApart(item.comes!) ? "plain" : pairManyTimes(item) ? "longer" : "here";
   // Round LM-C274: nor that 31% of the calls with Menu “Other” and Topic “Billing” are answered more than once, where 41% of them are transferred, to be answered again.
   const saidOfPair = ({ causes, comes }: CombinedCause) => causes.length === 2 && comes !== undefined && Boolean(comes.again) && combined.some((other) => other.comes && !other.comes.again && other.comes.held * comes.cases >= comes.held * other.comes.cases && other.causes.length === 2 && JSON.stringify(other.causes) === JSON.stringify(causes));
   const saidByResult = ({ causes: [cause, other], comes }: CombinedCause) => !other && comes !== undefined && !comes.again && (cause.kind === "on" || cause.kind === "who") && followsResult(f.said, activityNames[cause.step], cause.kind === "on" ? `${cause.key} ${cause.words}` : cause.name, comes.held / comes.cases, comes.othersHeld / comes.others);
@@ -1138,7 +1138,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round OX: one bank answers late seven times as often, which is no step; of each column the clearest.
   for (const item of withoutNextOfPeople(withoutNextOfCases(f.said ?? [], combined, activityNames, f.outcomes ?? []), next ? [next] : [], activityNames).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
     const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others), often = apart >= MANY_TIMES_GAP && own >= MANY_TIMES * others || cameToNothing(item.value) && apart >= NOTHING_GAP && own >= NOTHING_TIMES * others;
-    tell({ view: "log", kind: apart >= FAR_APART || often && item.column === f.stepResults?.column && resultKind(item.value) === "bad" ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
+    // Round SU: nor does it say anything of Carla that 72% of the refunds are “Goodwill” where Carla pays them, when three more pay as many such: it is what those people are there for, the others are paid by the system.
+    const theirWork = item.key === "org:resource" && (item.more?.length ?? 0) >= 2 && resultKind(item.value) !== "bad";
+    tell({ view: "log", kind: theirWork ? "minor" : apart >= FAR_APART || often && item.column === f.stepResults?.column && resultKind(item.value) === "bad" ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
     // Round LM-C306: that a third of the roofers' tenders are called off was read, and could not be kept from there as every other line can.
     const at = item.on === undefined ? -1 : activityNames.indexOf(item.on);
     if (item.keep && (item.on === undefined || at >= 0)) of(casesWithValue({ key: item.key, label: item.label, ...item.keep }, total, item.on !== undefined && item.keep.level === "event" ? { index: at, name: item.on } : null));
@@ -1303,6 +1305,8 @@ const BESIDES = 2;
 const WITH_SLIGHT = 5;
 /** Round LM-C259: what is told of a smaller part of the cases than this stands below how the process goes and where it waits, but for a step nobody did for a while or whose queue grows: that is the process itself. */
 const FEW_CASES = 0.02;
+/** Round SU: and a step fewer come to than this is a rare one (as FEW_COME in outcomes.ts). */
+const FEW_ASKED = 0.1;
 /** Round LM-C255: the part of the cases that wait for a step which rests from some hour of one weekday on, for a line there. */
 const RESTS_CASES = 0.03;
 /** Round LM-C171: of what goes with one kind of cases before how the process goes and where it waits. */
@@ -1341,6 +1345,21 @@ function differenceFirst(lines: readonly SummaryItem["text"][], names: NonNullab
 }
 
 /**
+ * Round SU: many customers ask where a warehouse is slow, and so fewer of those who ask have lost a parcel there: that says nothing of its parcels. Whether the step that what is told is
+ * counted from is one few cases ever come to, and it comes less often after it.
+ */
+export const rarerOfFew = (comes: CombinedCause["comes"], activities: readonly { count: number }[], total: number): boolean => comes?.after !== undefined && !comes.again && activities[comes.after].count < FEW_ASKED * total && comes.held / comes.cases < comes.othersHeld / comes.others;
+
+/**
+ * Round SU: whether two lines of what changed are of one step that more cases come to, or of two ranges of one number: that more of the larger claims are looked into for fraud was told
+ * of two ranges of the estimate and of what was paid, three lines of one change.
+ */
+export function sameNews(one: string, other: string): boolean {
+  const alike = (said: RegExp) => { const [first, second] = [one, other].map((line) => said.exec(line)?.[1]); return first !== undefined && second !== undefined && (first.startsWith(second) || second.startsWith(first)); };
+  return alike(/% of the cases with .+? go through “([^”]*)”/u) || alike(/% of the cases with ([^“”]+?) (?:of|in|under) [\d.,]/u);
+}
+
+/**
  * Round LM-C135: what a log's other views found, for the page it opens on: what changed, what misses its target or
  * breaks a rule, the usual path and the longest wait. What the Event log says itself is left out, but for whose cases
  * take far longer, and whose go another way: before the last of the news where that is far more of them, else where there is room. `more`: findings only the report has.
@@ -1354,15 +1373,17 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   // Round PA: three lines on what takes longer in one repository since September left no room for whose tests fail four times as often: the first of them says it, the others come after all else.
   // Round SS: nor what the month of the hailstorm took longer because of its many claims for hail, right below that there were so many: it took the line of a workshop that has needed twice as long since October.
   const ofMore = (item: SummaryItem, before: readonly SummaryItem[]) => { const of = / comes from more cases with ([^“]*“[^”]*”)/u.exec(written(item))?.[1]; return of !== undefined && before.some((other) => written(other).includes(` additional ones were with ${of}`)); };
-  const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news"), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at || ofMore(item, changes.slice(0, at)); });
+  // Round SU: and what still is so comes before a month that is over: that January had twice as many returns stood before the warehouse that has taken five days since August.
+  const isOver = (item: SummaryItem) => item.at!.part === CHANGED.part && !written(item).startsWith("Since ");
+  const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news").sort((a, b) => Number(isOver(a)) - Number(isOver(b))), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at || changes.slice(0, at).some((other) => sameNews(written(item), written(other))) || ofMore(item, changes.slice(0, at)); });
   // Round LM-C251: which step takes the most work is told where nothing says where cases wait, else after what tells cases or people apart.
   const waits = kinds("wait").length ? kinds("wait") : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
-  const plain = kinds("plain"), ends = kinds("end"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).sort((a, b) => Number(b.at!.most ?? false) - Number(a.at!.most ?? false)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...ends.slice(0, 1), ...ends.slice(1).filter(({ at }) => at!.strong).slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...kinds("longer")];
+  const plain = kinds("plain"), ends = kinds("end"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).sort((a, b) => Number(b.at!.most ?? false) - Number(a.at!.most ?? false)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...ends.slice(0, 1), ...ends.slice(1).filter(({ at }) => at!.strong).slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...(changes.length > 1 ? kinds("longer").slice(0, 1) : kinds("longer"))];
   // Round LM-C288: that 12% do a step more than once, of nobody in particular, stood in the place of whose cases wait four times as long.
   const repeats = all.filter(({ at }) => at!.view === "dfg" && !at!.kind), redone = f.repeats?.by ? [] : repeats;
   const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], rest = changes.filter((item) => !first.includes(item) && !again.includes(item)), ranked = [...first, ...rest, ...all.filter((item) => !first.includes(item) && !rest.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && !redone.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...redone, ...again, ...kinds("slight")], most = MOST_IN_SHORT - beside.length, shown = ranked.slice(0, most);
   // Round SS: and the next of what has changed: that a workshop takes twice as long since October was left for the report by what has always been so.
-  shown.push(...[...rest.slice(0, 1), ...kinds("longer")].filter((item) => !shown.includes(item)).slice(0, BESIDES));
+  shown.push(...[...rest.filter((item) => !shown.includes(item)).filter((item, place) => place < (changes.length > 1 && !isOver(item) ? BESIDES : 1)), ...kinds("longer")].filter((item) => !shown.includes(item)).slice(0, BESIDES));
   // Round LM-C288: nor does the usual path, which says how the process goes and not what is amiss, take the place of whose cases differ: one line more for that.
   const figures = [...work, ...repeats, ...kinds("slight"), ...ends, ...waits], left = ranked.find((item) => !shown.includes(item) && !figures.includes(item));
   if (left && shown.length < most + BESIDES && shown.some(({ at }) => at!.kind === "path")) shown.push(left);
@@ -1924,17 +1945,17 @@ function changeBlocks({ changes: found, standstills, periods, data, duration }: 
   if (!found) return [];
   const changes = withoutStandstillSpells(found, standstills);
   const names = data.activities.map((activity) => activity.name), blocks: ReportBlock[] = [];
-  const shareBlocks = (list: readonly ShareChange[]) => { for (const share of list) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by ${periodsBy(share, names)}`, "share") }); };
+  const shareBlocks = (list: readonly ShareChange[]) => { for (const share of list) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable || row.odd === true })), share.at, `Share of the cases that do, by ${periodsBy(share, names)}`, "share") }); };
   shareBlocks(limitMoves(changes));
-  for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration, names) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), part.at, `Average duration of the ${part.group.name.words}, by when they started`, duration) });
+  for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration, names) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable || row.odd === true })), part.at, `Average duration of the ${part.group.name.words}, by when they started`, duration) });
   const spellBlocks = (list: readonly PassedSpell[]) => { for (const { text, periods: own, figure, what } of list) blocks.push({ kind: "text", text }, { kind: "picture", ...changePicture(own.map((row) => ({ name: row.name, value: row.value, words: figure === "cases" ? count(row.cases) : !row.cases ? "–" : figure === "share" ? shareCell(row.held!, row.cases) : duration(row.value), counted: row.usable })), (at) => own[at].within, what, figure === "cases" ? "count" : figure === "share" ? "share" : duration) }); };
   spellBlocks(passedSpells(changes, names, duration));
-  const further = furtherTimes(periods, changes), valueBlocks = (list: readonly ValueChange[]) => { for (const change of list) blocks.push({ kind: "text", text: valueChangeSentence(change, names, duration) }, { kind: "picture", ...changePicture(change.periods.map((row) => ({ name: row.name, value: row.cases ? row.median : 0, words: row.cases ? valueText(change, row.median, duration) : "–", counted: row.usable })), change.at, `${change.value.kind === "time" ? `Typical time ${timeWords(change.value, names)}` : `${change.value.label} of a typical case`}${change.group ? ` of the ${change.group.name.words}` : ""}, by when ${!change.started ? "they started" : "it began"}`, change.value.kind === "time" ? duration : "amount") }); };
+  const further = furtherTimes(periods, changes), valueBlocks = (list: readonly ValueChange[]) => { for (const change of list) blocks.push({ kind: "text", text: valueChangeSentence(change, names, duration) }, { kind: "picture", ...changePicture(change.periods.map((row) => ({ name: row.name, value: row.cases ? row.median : 0, words: row.cases ? valueText(change, row.median, duration) : "–", counted: row.usable || row.odd === true })), change.at, `${change.value.kind === "time" ? `Typical time ${timeWords(change.value, names)}` : `${change.value.label} of a typical case`}${change.group ? ` of the ${change.group.name.words}` : ""}, by when ${!change.started ? "they started" : "it began"}`, change.value.kind === "time" ? duration : "amount") }); };
   valueBlocks(further);
   shareBlocks(toldShares(changes));
   valueBlocks(changes.amounts);
   spellBlocks(passedShares(changes, names, duration));
-  const pale = [...changes.parts, ...(changes.spells ?? []), ...(changes.passed ?? []), ...further, ...limitMoves(changes), ...shareChanges(changes), ...changes.amounts].some((item) => item.periods.some((row) => !row.usable));
+  const pale = [...changes.parts, ...(changes.spells ?? []), ...(changes.passed ?? []), ...further, ...limitMoves(changes), ...shareChanges(changes), ...changes.amounts].some((item) => item.periods.some((row) => !row.usable && !("odd" in row && row.odd)));
   return blocks.length ? [{ kind: "subheading", text: "What changed" }, ...blocks, ...(pale ? [{ kind: "text" as const, small: true, text: ["The periods drawn paler are too recent: many of their cases still run or may yet go on when the log ends. They are not counted in the sentences."] }] : [])] : [];
 }
 
