@@ -17502,6 +17502,46 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SL, the two-hundred-fourteenth usability round: in the filters every value of a column can be found, with its number of cases, and numbers are asked for by a range; in Compare any vendor or person can be picked, and side by side it is told what the groups do differently
+(big logs/speed/memory line, on SK). C++ (the server tool only) and frontend.
+
+Walked were the filters and Compare on the order lines of a purchasing department (105,000 cases, 861,988 events; round-sk/gen_p2p.py). Speed was no problem there: a filter shows its numbers after 0.5 s, all is quiet after 8 s, a comparison takes 0.2 to 0.4 s. What got in the way was what could not be reached, and what was not said.
+
+| | before | now |
+|---|---|---|
+| Filters, 400 vendors | 25 of them, without a number; another one had to be typed in full | all, the most frequent first, each with its cases; "Find among 400 values", "Show 200 more of 400", "Pick all 100 with “v12”" |
+| Filters, an amount | 25 amounts of 90,447 | "Net value from … to …", with the smallest and the largest there are |
+| Compare by vendor | the first 100 to pick from; "60 more are left out" | all to pick from, or found by typing; "360 more are left out" |
+| Compare side by side | how long each group's cases take and how they end | also "What they do differently", a table of the steps the groups go through (or repeat) most differently, and "MRO: 29% of its cases go through “Payment block set”, 5% of the others." In the Excel file and the report too |
+| A difference whose times do not add up | "13 hours longer …: 3.8 days more … and 1.7 days more …" | "…, but 5.8 days less between “Invoice booked” and “Paid”" |
+| Compare by "The steps they take" | began with "Paid", whose other side are the cases still running | begins with the step that parts the cases that are over |
+| Compare with the rest, filtered by Category | "What kind of cases they are" was the five categories, 100% and 0% | the columns the filter names are left out of it |
+| Event log, what filtered cases differ most in | five lines for five ranges of Net value | "Net value under 400: 84% of these cases …"; no column takes more than two of the five lines while another has something to say |
+| The same, of the highest range | "400 or more" counted the whole log's cases only up to the highest amount among the filtered ones | counts what its name says |
+
+What changed:
+- column_values_route.hpp (new), POST /api/column-values: the values of one column of a log with the cases that have each, the most frequent first, and the smallest and largest number. Of the log as opened, before any filter; asked for once per column, when it is opened in the filters (column-values.ts).
+- ColumnValueFilter.tsx, condition-drafts.ts (`rangeOf`, `withRange`): a range is a line of "Conditions combined", so it is saved, counted and undone like one.
+- case-groups.ts, `Grouping.rest`: the groups beyond those listed, found when somebody asks for them. CompareView.tsx, `FindGroup`.
+- group-doings.ts (new): of the cases that are over. Not where the groups are told apart by what they do (a step, who did one). Steps the same cases go through are one column.
+- group-overview.ts `rowBesides`, compare.ts: the longest time that goes the other way is told where it is as much as the difference or more.
+- attribute-breakdown.ts: `standOutSlices` joins neighbouring ranges, `wholeCases` goes by a range's name.
+
+Checked: on the purchases in the browser, by hand: the counts beside the vendors, "Pick all 100 with “v12”" (1,201 cases), and a range of 100 to 400 (22,616 cases, the same as counted from the file). The report and a phone's width were looked at.
+Each of 16 rules was switched off once and makes a test fail (mut.py; two had no test at first, and a constant no test could tell was taken out again).
+The whole frontend test run in six shards: 17,696 of 17,697; the one failure was a mistake of the round (the new Excel sheet had no line on the cover), fixed. compare.ts, group-overview.ts and workbook-cover.ts changed a little during that run, so the 236 test files that use them ran again on the final code: 3,389 of 3,389. The whole suite was not run again. Type check clean.
+C++: the new test of the route and 14 server tests that deal with filters pass. The other server tests and the core library's were not built (nothing in the library changed), and there was no replay.
+
+With the import/export line: LM-C350 (247ca6e, claude/project-thread-nz6mf8), theirs merged into ours: SK's recipe below works unchanged, SL needs no script of its own. Tried in a copy: no conflict left, type check clean, 294 tests in 19 files of both lines pass.
+
+Not checked: no CI run for RO to SL. SL changes C++, in minera_server only (a new header and one line for the route), so the Windows and macOS builds are to be watched for it too; strtod is used in it, as std::from_chars for double is missing in libc++. app_folder.hpp (RU) has still never been compiled on macOS. The reports of the harness logs were not compared with SK's: the findings of "In short" are not changed, but the sentence with ", but … less" and the lines of "differ most in" are.
+
+Lessons:
+- A check that switches rules off proves nothing until the unchanged copy has been seen to pass: here every run failed for want of a folder, and read as "noticed".
+- After the speed rounds, look for what cannot be reached at all on a big log: every list that ends after 25 or 100 rows.
+
+Ideas for SM, biggest first: comparing two groups that are each put together from several values (three vendors against three others) is not possible; a filter cannot be set from Compare for several groups at once; the filters panel is long, and most of it is for specialists: what is used most (time, values, conditions) could stand apart from the rest; in Event log "differ most in" is missing when a filter is set within the first seconds after opening a big log; SK's leads on findings stand (two exceptions at once, an approver away for a month).
+
 Round SK, the two-hundred-thirteenth usability round: a purchase table opens by its order lines and no longer stops the page; cases that wait as long as they always do are not called stuck; a step that helps is told where the trouble is not the end; a cause, the step it leads to and what comes of that stand one below the other
 (big logs/speed/memory line, on SJ). Frontend only.
 
