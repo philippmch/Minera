@@ -1,6 +1,6 @@
 // Round LM-C235: where the reader's own columns (added-columns.ts) are added, changed and taken off.
 import { createContext, Fragment, useContext } from "react";
-import { columnWords, type AddedColumn } from "../added-columns";
+import { addedColumnRows, columnWords, type AddedColumn } from "../added-columns";
 
 export interface AddedColumnActions {
   columns: readonly AddedColumn[];
@@ -22,7 +22,7 @@ export function AddColumnButton({ className = "btn-ghost" }: { className?: strin
 /** Round LM-C347: a finding's own ("Appointment to Started (minutes)"), ready to be added. */
 export function AsColumnButton({ column }: { column: AddedColumn | null }) {
   const actions = useContext(AddedColumnsContext);
-  if (!actions || !column || actions.columns.some(({ terms }) => JSON.stringify(terms) === JSON.stringify(column.terms))) return null;
+  if (!actions || !column || actions.columns.some((own) => JSON.stringify(addedColumnRows([{ ...own, name: "" }])) === JSON.stringify(addedColumnRows([{ ...column, name: "" }])))) return null;
   return <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={actions.busy} onClick={() => actions.onForm(undefined, column)} title={`Add “${column.name}” as a column of every case, for tables, filters, Compare and the downloads`}>As a column…</button>;
 }
 

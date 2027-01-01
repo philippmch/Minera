@@ -1332,7 +1332,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
 }
 /** The steps that lines tell the cases of a value go through or end with. */
 export const stepsNamed = (items: readonly SummaryItem[]): Set<string> =>
-  new Set(items.flatMap(({ text }) => [...text.map((run) => typeof run === "string" ? run : run.b).join("").matchAll(/of the cases (?:with|that|by) .*?(?:go through|end with|never come to) “([^”]+)”/gu)].map(([, name]) => name)));
+  new Set(items.flatMap(({ text }) => [...text.map((run) => typeof run === "string" ? run : run.b).join("").matchAll(/of the cases (?:with|that|by|whose) .*?(?:go through|go on to|end with|never come to) “([^”]+)”/gu)].map(([, name]) => name)));
 /** Whether the cases that do a step more than once are those that go through one of these steps. */
 function goesOnThrough({ variants, activities }: Pick<MineraExport, "variants" | "activities">, names: ReadonlySet<string>): boolean {
   return [...names].some((name) => {

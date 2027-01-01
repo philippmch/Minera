@@ -15,6 +15,11 @@ const IN_HOURS = 120;
 export function besideColumn({ key, other, by, above, limit, unit, first, when, clock, since, again }: Beside, names: readonly string[], keyOf: (key: string) => string): AddedColumn | null {
   // Round LM-C348: how many cases the same customer had before, or how long since the last one.
   if (again) {
+    // Round LM-C349: or whether the last one came to a step, what it had in a column.
+    if (again.by === "step" || again.by === "value") {
+      const last: AddedColumn = { name: "", kind: "previous", among: keyOf(key), ...(again.step !== undefined ? { step: again.step } : { key: keyOf(again.column!) }) };
+      return { ...last, name: suggestedName(last) };
+    }
     const { by: way, each = "day" } = again, unitName = each === "minute" ? "minutes" : each === "hour" ? "hours" : "days", column: AddedColumn = { name: "", kind: "number", terms: [way === "ended" || way === "began" ? { sign: "+", kind: "since", key: keyOf(key), others: way, unit: UNITS[unitName], unitName } : { sign: "+", kind: "earlier", key: keyOf(key), others: way === "open" ? "open" : "any" }] };
     return { ...column, name: suggestedName(column) };
   }

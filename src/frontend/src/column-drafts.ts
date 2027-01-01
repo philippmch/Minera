@@ -13,7 +13,7 @@ export const COLUMN_CHOICES: readonly [ColumnChoice, string, string][] = [
   ["time", "A time", "from one moment to another, such as order to delivery"],
   ["number", "A calculation", "such as invoiced less ordered"],
   ["taken", "What a column says at one step", "such as who approved it"],
-  ["before", "The cases before it", "such as how many the same customer had, or how long since the last"],
+  ["before", "The cases before it", "such as how many the same customer had, or whether the last one was rejected"],
 ];
 
 /** Round LM-C238: the same of a column that has a value for every step, but for what a column says at one of them. */
@@ -30,8 +30,8 @@ export const columnChoices = (each: boolean): readonly [ColumnChoice, string, st
 export interface RuleDraft { value: string; lines: ConditionDraft[][] }
 
 /** Round LM-C348: what is asked of the earlier cases with the same value of a column. */
-export type BeforeWhat = "any" | "open" | "ended" | "began";
-export const BEFORE_WHAT: readonly [BeforeWhat, string][] = [["any", "How many there were"], ["open", "How many were still open"], ["ended", "The time since the last one ended"], ["began", "The time since the last one began"]];
+export type BeforeWhat = "any" | "open" | "ended" | "began" | "step" | "value";
+export const BEFORE_WHAT: readonly [BeforeWhat, string][] = [["any", "How many there were"], ["open", "How many were still open"], ["ended", "The time since the last one ended"], ["began", "The time since the last one began"], ["step", "Whether the last one came to a step"], ["value", "What the last one had in a column"]];
 
 /** `what`: "column:" and a key, "distinct:" and a key, "times", "events", "time", "constant", "turn" or "place". */
 export interface TermDraft { sign: TermSign; what: string; step: string; which: WhichValue; from: string; to: string; unit: DurationUnit; number: string }
@@ -53,6 +53,8 @@ export interface ColumnDraft {
   beside: "before" | "after";
   /** Round LM-C348, of the cases before it: with the same `key`. */
   before: BeforeWhat;
+  /** Round LM-C349: the column that is read of the last one (`step`: the step that is asked). */
+  beforeKey: string;
   beforeUnit: DurationUnit;
 }
 
@@ -60,7 +62,7 @@ export const newTerm = (sign: TermSign = "+", what = ""): TermDraft => ({ sign, 
 
 export function newColumnDraft(choice: ColumnChoice = "yes", name = "", each = false): ColumnDraft {
   return {
-    name, each, choice, otherwise: choice === "yes" ? "No" : "", bandsOf: "", limits: "", key: "", step: "", first: false, beside: "before", before: "any", beforeUnit: "days",
+    name, each, choice, otherwise: choice === "yes" ? "No" : "", bandsOf: "", limits: "", key: "", step: "", first: false, beside: "before", before: "any", beforeKey: "", beforeUnit: "days",
     rules: [{ value: choice === "yes" ? "Yes" : "", lines: [[newDraft()]] }],
     terms: choice === "time" ? [{ ...newTerm("+", "time"), ...(each ? { from: "before", to: "start" } : {}) }] : [newTerm(), newTerm("-")],
   };
@@ -120,7 +122,9 @@ function columnRead(draft: ColumnDraft, schedule: DraftSchedule): { column: Adde
   if (choice === "taken") return draft.key ? { column: { name, kind: "taken", key: draft.key, ...(draft.step ? { step: draft.step } : {}), ...(draft.first ? { first: true } : {}) } } : { lacks: "pick the column" };
   if (choice === "before") {
     if (!draft.key) return { lacks: "pick what they have in common, such as the customer" };
-    const { before, beforeUnit } = draft;
+    const { before, beforeUnit, beforeKey, step } = draft;
+    if (before === "step") return step ? { column: { name, kind: "previous", among: draft.key, step } } : { lacks: "pick the step" };
+    if (before === "value") return beforeKey ? { column: { name, kind: "previous", among: draft.key, key: beforeKey } } : { lacks: "pick what it had" };
     return { column: { name, kind: "number", terms: [before === "any" || before === "open" ? { sign: "+", kind: "earlier", key: draft.key, others: before } : { sign: "+", kind: "since", key: draft.key, others: before, unit: UNIT_SECONDS[beforeUnit] ?? 86_400, unitName: beforeUnit }] } };
   }
   if (choice === "bands") {
@@ -170,6 +174,7 @@ export function columnDraft(column: AddedColumn): ColumnDraft {
 function draftOf(column: AddedColumn): ColumnDraft {
   const { name, kind, rules = [], otherwise = "", terms = [] } = column;
   if (kind === "taken") return { ...newColumnDraft("taken", name), key: column.key ?? "", step: column.step ?? "", first: Boolean(column.first), beside: column.beside ?? "before" };
+  if (kind === "previous") return { ...newColumnDraft("before", name), key: column.among ?? "", ...(column.step ? { before: "step", step: column.step } : { before: "value", beforeKey: column.key ?? "" }) };
   if (kind === "number" && terms.length === 1 && (terms[0].kind === "earlier" || terms[0].kind === "since")) return { ...newColumnDraft("before", name), key: terms[0].key ?? "", before: terms[0].others ?? (terms[0].kind === "earlier" ? "any" : "ended"), beforeUnit: (terms[0].unitName ?? "days") as DurationUnit };
   if (kind === "number") return { ...newColumnDraft(terms.length === 1 && terms[0].kind === "time" && terms[0].sign === "+" ? "time" : "number", name), terms: terms.map(termDraft) };
   const key = rules[0]?.when[0]?.[0]?.key, limits = rules.flatMap(({ when }) => when.length === 1 && when[0].length === 1 && when[0][0].kind === "number" && when[0][0].min !== undefined ? [when[0][0].min] : []).sort((a, b) => a - b);
@@ -185,6 +190,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export function suggestedName(column: AddedColumn): string {
   const { kind, rules = [], terms = [], key = "", step } = column, bare = (own: string | undefined) => own === "org:resource" ? "Person" : bareColumn(own ?? "");
   if (column.beside) return key === "concept:name" ? column.beside === "before" ? "Step before" : "Next step" : `${bare(key)} at the step ${column.beside}`;
+  if (kind === "previous") return `${step || (key === "concept:name" ? "Last step" : bare(key))} last time (${bare(column.among)})`;
   if (kind === "taken") return step ? `${bare(key)} at ${step}` : `Last ${bare(key)}`;
   if (kind === "number") {
     const [first, second] = terms, words = (of: CaseMoment | undefined) => column.each && of?.kind === "start" ? "Step" : of?.kind === "start" ? "Start" : of?.kind === "end" ? "End" : besideMoment(of?.kind) ? sentence(besideMoment(of?.kind)!) : bareColumn(of?.name ?? "");

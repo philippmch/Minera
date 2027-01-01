@@ -16,7 +16,7 @@ bool reads_own_column(const std::vector<minera::OwnColumn>& columns) {
   const auto own = [&](const std::string& key) { return before.contains(key) || (key.starts_with("case:") && before.contains(key.substr(5))); };
   const auto moment = [&](const minera::CaseMoment& of) { return of.kind == minera::CaseMoment::Kind::column && own(of.name); };
   for (const auto& column : columns) {
-    if (own(column.key)) return true;
+    if (own(column.key) || own(column.among)) return true;
     for (const auto& term : column.terms)
       if (own(term.key) || moment(term.from) || moment(term.to)) return true;
     for (const auto& rule : column.rules)

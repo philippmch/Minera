@@ -42,8 +42,8 @@ export interface AddedColumn {
   name: string;
   /** Round LM-C238: every step has a value of its own (the team of whoever did it, price times quantity), worked out as if it were the only step of its case; else every case has one. */
   each?: boolean;
-  /** "rules": the value of the first rule a case meets; "number": what the terms come to; "taken": what `key` holds at `step`. */
-  kind: "rules" | "number" | "taken";
+  /** "rules": the value of the first rule a case meets; "number": what the terms come to; "taken": what `key` holds at `step`. Round LM-C349, "previous": of the last case with the same value of `among` whether it had come to `step` when this one began ("Yes" or "No"), or what it had in `key` by then ("concept:name": its last step). */
+  kind: "rules" | "number" | "taken" | "previous";
   rules?: ColumnRule[];
   /** The value where no rule holds (none when empty). */
   otherwise?: string;
@@ -51,6 +51,7 @@ export interface AddedColumn {
   key?: string;
   step?: string;
   first?: boolean;
+  among?: string;
   /** Round LM-C239, "taken" for every step: what `key` holds at the step right before or after it ("concept:name": which step that is). */
   beside?: "before" | "after";
 }
@@ -58,10 +59,10 @@ export interface AddedColumn {
 /** The columns as the server reads them (parse_mine_params). */
 export function addedColumnRows(columns: readonly AddedColumn[]): string[][] {
   const moment = (of: CaseMoment | undefined) => [of?.kind ?? "", of?.name ?? ""];
-  return columns.flatMap(({ name, each, kind, rules = [], otherwise = "", terms = [], key = "", step = "", first, beside }) => kind === "rules" ? [
+  return columns.flatMap(({ name, each, kind, rules = [], otherwise = "", terms = [], key = "", step = "", first, beside, among = "" }) => kind === "rules" ? [
     [each ? "step column" : "column", name, kind, otherwise],
     ...rules.flatMap(({ value, when }) => [["value", value], ...caseConditionRows(when).map((row) => ["when", ...row])]),
-  ] : kind === "taken" ? [[each ? "step column" : "column", name, kind, key, step, beside ?? (first ? "first" : "last")]] : [
+  ] : kind === "previous" ? [["column", name, kind, among, ...(step ? ["step", step] : ["value", key])]] : kind === "taken" ? [[each ? "step column" : "column", name, kind, key, step, beside ?? (first ? "first" : "last")]] : [
     [each ? "step column" : "column", name, kind],
     ...terms.map((term) => [term.sign, term.kind, ...term.kind === "value" ? [term.key ?? "", term.step ?? "", term.which ?? "last"]
       : term.kind === "times" ? [term.step ?? ""] : term.kind === "distinct" ? [term.key ?? "", term.step ?? ""] : term.kind === "constant" ? [String(term.number ?? 0)] : term.kind === "turn" || term.kind === "place" ? []
@@ -93,9 +94,12 @@ function termWords(term: ColumnTerm, each = false): string {
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+const previousWords = (key: string | undefined, last: string): string => key === "concept:name" ? `The step ${last} had come to when it began` : key === "org:resource" ? `Who had worked on ${last} when it began` : `${sentence(shown(key))} of ${last}, as it was when it began`;
+
 /** How a column is worked out, in words. */
 export function columnWords(column: AddedColumn): string {
-  const { kind, each, rules = [], otherwise, terms = [], key, step, first, beside } = column;
+  const { kind, each, rules = [], otherwise, terms = [], key, step, first, beside, among } = column;
+  if (kind === "previous") return step ? `Whether the last case with the same ${shown(among)} had come to “${step}” when it began` : previousWords(key, `the last case with the same ${shown(among)}`);
   if (beside) return key === "concept:name" ? `Which step comes right ${beside} it` : `${sentence(shown(key))} at the step ${beside}`;
   if (kind === "taken") return `${sentence(`${first ? "the first " : ""}${shown(key)}`)}${step ? ` at “${step}”` : ""}`;
   if (kind === "number") return sentence(terms.map((term, at) => `${at ? `${SIGNS[term.sign]} ` : term.sign === "-" ? "less " : ""}${termWords(term, each)}`).join(" "));
@@ -115,7 +119,7 @@ export const columnSteps = (column: AddedColumn): string[] => [...new Set([
 
 /** The columns it is worked out from, by their bare names. */
 export const columnSources = (column: AddedColumn): string[] => [...new Set([
-  ...conditionsOf(column).flatMap(({ kind, key, otherKey }) => kind === "duration" || kind === "phase" ? [] : [key, otherKey]), column.key, ...(column.terms ?? []).map(({ key }) => key),
+  ...conditionsOf(column).flatMap(({ kind, key, otherKey }) => kind === "duration" || kind === "phase" ? [] : [key, otherKey]), column.key === "concept:name" ? undefined : column.key, column.among, ...(column.terms ?? []).map(({ key }) => key),
   ...momentsOf(column).map((of) => of.kind === "column" ? of.name : undefined),
 ].filter((name): name is string => Boolean(name)).map(bareColumn))];
 
@@ -135,7 +139,7 @@ export function withColumnChanged<T extends FilterOptions>(filters: T, name: str
     const condition = (own: CaseCondition) => conditionWith(own, key);
     const moment = (of: CaseMoment | undefined) => of?.kind === "column" && of.name ? { ...of, name: key(of.name) } : of;
     const out: FilterOptions = { ...filters, addedColumns: (filters.addedColumns ?? []).map((column) => column.name === name ? next : {
-      ...column, ...(column.key ? { key: key(column.key) } : {}), ...(column.rules ? { rules: column.rules.map((rule) => ({ ...rule, when: rule.when.map((line) => line.map(condition)) })) } : {}),
+      ...column, ...(column.key ? { key: key(column.key) } : {}), ...(column.among ? { among: key(column.among) } : {}), ...(column.rules ? { rules: column.rules.map((rule) => ({ ...rule, when: rule.when.map((line) => line.map(condition)) })) } : {}),
       ...(column.terms ? { terms: column.terms.map((term) => ({ ...term, ...(term.key ? { key: key(term.key) } : {}), ...(term.from ? { from: moment(term.from) } : {}), ...(term.to ? { to: moment(term.to) } : {}) })) } : {}),
     }) };
     for (const family of KEYS) if (out[family.key]) (out as Record<string, unknown>)[family.key] = key(out[family.key] as string);

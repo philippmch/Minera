@@ -18,6 +18,7 @@ import type { LogCases } from "./over-time";
 import { stepsIn } from "./lean-cases";
 import { stepsNamed, type ReportText, type SummaryItem } from "./report";
 import { inChunks, type Slices } from "./slices";
+import { earlierOf } from "./time-columns";
 import type { ProcessTreeNode, Trace, VariantStat } from "./types";
 import { unusualAsRule, unusualCases, unusualSoFar, type UnusualStep } from "./unusual-times";
 
@@ -141,7 +142,8 @@ export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[
     const amounts = often && /^[\d.,\s]+$/.test(often.value) ? [often.label, often.label.replace(/\s*\([^)]*\)$/, "")] : [], inRange = lines.some((line) => amounts.some((name) => [" of ", " in ", " under ", " over "].some((word) => line.includes(`with ${name}${word}`))));
     // Nor that one of several processes goes another way than the one most cases follow.
     const process = often && kind === "way" && told.some(({ kinds }) => kinds?.includes(often.label));
-    if (often && !inRange && !process && !(kind === "way" && log && takeStepTold(cases, told, log)) && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
+    // Round LM-C349: nor by a column of what came before, which the customer's column tells.
+    if (often && earlierOf(often.label) === undefined && !inRange && !process && !(kind === "way" && log && takeStepTold(cases, told, log)) && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
       which.push([{ b: `${smallShare(often.broken, often.of)} of those with ${often.label} “${often.value}”` }, `, ${often.others.broken ? smallShare(often.others.broken, often.others.of) : "none"} of the others`]);
     if (since !== null && !(kind === "times" && lines.some((line) => line.startsWith(`Since ${since} `)))) {
       const shares = sinceShares(over!)!;

@@ -417,6 +417,12 @@ struct OwnColumn {
     // The value of `key` on `step` (the case's when empty), the last or first;
     // of a column of steps the one of the step `beside` it.
     taken,
+    // Round LM-C349, of a column of cases only: what the last case with the
+    // same value of `among` (a customer, a machine; see Term::Kind::earlier) that
+    // began before this one was like by the time this one did: "Yes" or "No"
+    // to whether it had come to `step`, or without one the last value it had in
+    // `key` ("concept:name": its last step). None for the first one.
+    previous,
   };
   enum class Beside { none, before, after };
   std::string name;
@@ -437,6 +443,7 @@ struct OwnColumn {
   std::string step;
   bool first = false;
   Beside beside = Beside::none;
+  std::string among;
 };
 
 struct LogFilterOptions {

@@ -1297,8 +1297,13 @@ std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
         column.first = which == "first";
         if (which == "before") column.beside = OwnColumn::Beside::before;
         if (which == "after") column.beside = OwnColumn::Beside::after;
+      } else if (kind == "previous") {
+        column.kind = OwnColumn::Kind::previous;
+        column.among = at(3);
+        if (at(4) != "step" && at(4) != "value") throw refuse("of the last case a step or a value is asked");
+        (at(4) == "step" ? column.step : column.key) = at(5);
       } else {
-        throw refuse("a column is of rules, a number or taken from a step");
+        throw refuse("a column is of rules, a number, taken from a step or of the last case");
       }
       continue;
     }

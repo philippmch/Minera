@@ -955,6 +955,12 @@ list of rows, each column followed by what it is worked out from:
   on the log as opened, before any filter, and are refused in a step column.
 - `["column","Approver","taken","org:resource","Approve","last"]` (what a column
   holds at a step, the last or the first time it is done).
+- `["column","Last one rejected","previous","Customer","step","Rejected"]` (`Yes`
+  or `No`: whether the last case of the same customer that began before this one
+  had come to the step when this one began) and
+  `["column","Last result","previous","Customer","value","Result"]` (what it held
+  in a column by then, `concept:name` for its last step). The first case of a
+  customer has no value. Worked out on the log as opened, as `earlier` is.
 
 Written as `"step column"` in place of `"column"`, a column has a value for every
 step and is worked out as if that step were the only one of its case: `gap` and

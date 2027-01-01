@@ -173,6 +173,10 @@ int main(int argc, char** argv) {
   const auto later_mined = mine(later);
   expect("filters ask about them", number(later_counted, "cases") == 36 && number(later_mined, "trace_count") == 36, describe(later_counted) + "\n  " + describe(later_mined));
 
+  // Round LM-C349: how far the last order of the region had come: all were placed at the same moment.
+  const auto last_one = post("/api/own-columns", columns(R"([["column","Came to","previous","Region","value","concept:name"],["column","Shipped","previous","Region","step","Ship"]])"));
+  expect("the last one of the same region", has(last_one, R"("name":"Came to","filled":58,"distinct":1,"values":[["Place",58]])") && has(last_one, R"("name":"Shipped","filled":58,"distinct":1,"values":[["No",58]])"), describe(last_one));
+
   const auto refused = [&](const std::string& what, const std::string& rows) {
     const auto answer = post("/api/own-columns", columns(rows));
     expect(what, answer && answer->status == 400 && has(answer, "\"error\""), describe(answer));

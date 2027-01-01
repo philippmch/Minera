@@ -8,6 +8,7 @@ import { type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown
 import { errorsAmong } from "./chance";
 import { codedColumn } from "./event-codes";
 import { cellAt } from "./lean-cases";
+import { lastWasSlices, MOST_ASKED, saidByOwnSlices, type LastWas } from "./last-case";
 import { leastGap, leastOfWaits } from "./least-gap";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
@@ -29,7 +30,9 @@ const UNIT_MS: Partial<Record<DateUnit, number>> = { day: 86_400_000, hour: 3_60
 /** What is left of a difference among cases of about the same time, and without the one customer most of them are of. */
 const PERIODS = 8, LEFT = 0.5, MOST_OF_ONE = 1 / 3;
 /** How many times as long it takes, and how much clearer one way to say it must be than another that comes first. */
-const LONGER = 1.5, FIRST = { open: 1.05, ended: 1.03, began: 1, nth: 1 } as const;
+const LONGER = 1.5, FIRST = { open: 1.05, ended: 1.03, began: 1, nth: 1, step: 1, value: 0.97 } as const;
+/** Where the last one came to two steps that say about the same, the one it came to first; and what comes of a case likewise. */
+const NEARLY = 0.97, SIMPLER = 0.9;
 
 type AgainBy = NonNullable<Beside["again"]>["by"];
 
@@ -47,6 +50,8 @@ export interface Earlier {
   open: Int32Array;
   /** When each began. */
   starts: Float64Array;
+  /** Round LM-C349: the last one that began before it, by its place in the whole log, whichever cases are shown; -1 for the first. */
+  last: Int32Array;
 }
 
 /** The smallest of some numbers first. */
@@ -71,7 +76,7 @@ class Heap {
 
 // Under a filter the case before may be one that is left out: what was found of the whole log holds then, as it does for a column of the reader's own.
 let log: { id: string | undefined; part: boolean } = { id: undefined, part: false };
-const known: { id: string | undefined; ids: readonly string[]; places: Map<string, number> | null; columns: Map<string, Earlier> } = { id: undefined, ids: [], places: null, columns: new Map() };
+const known: { id: string | undefined; ids: readonly string[]; places: Map<string, number> | null; columns: Map<string, Earlier>; lasts: Map<string, LastWas> } = { id: undefined, ids: [], places: null, columns: new Map(), lasts: new Map() };
 /** The open log, and whether only a part of its cases is shown. */
 export function showCasesOf(id: string | undefined, part: boolean): void { if (id !== log.id || part !== log.part) log = { id, part }; }
 
@@ -80,16 +85,32 @@ export function* earlierSlices(traces: readonly Trace[], table: LogCases["table"
   const { id, part } = log, name = `${entry.level}:${entry.key}`;
   if (!part) {
     const found = yield* ofWholeLog(traces, table, entry);
-    if (id !== undefined) { if (known.id !== id) { known.id = id; known.columns.clear(); } if (known.ids !== table.ids) { known.ids = table.ids; known.places = null; } known.columns.set(name, found); }
+    if (id !== undefined) { if (known.id !== id) { known.id = id; known.columns.clear(); known.lasts.clear(); } if (known.ids !== table.ids) { known.ids = table.ids; known.places = null; } known.columns.set(name, found); }
     return found;
   }
   const whole = known.id === id ? known.columns.get(name) : undefined;
   if (!whole || whole.of.length !== known.ids.length) return null;
-  const places = known.places ??= new Map(known.ids.map((own, place) => [own, place] as const)), from = Int32Array.from(table.ids, (own) => places.get(own) ?? -1);
-  yield;
-  if (from.includes(-1)) return null;
+  const from = yield* placesInWhole(table);
+  if (!from) return null;
   const numbers = (of: Float64Array) => Float64Array.from(from, (place) => of[place]), counts = (of: Int32Array) => Int32Array.from(from, (place) => of[place]);
-  return { of: counts(whole.of), values: whole.values, nth: counts(whole.nth), ended: numbers(whole.ended), began: numbers(whole.began), open: counts(whole.open), starts: numbers(whole.starts) };
+  return { of: counts(whole.of), values: whole.values, nth: counts(whole.nth), ended: numbers(whole.ended), began: numbers(whole.began), open: counts(whole.open), starts: numbers(whole.starts), last: counts(whole.last) };
+}
+/** The places of the cases shown in the whole log; null where one of them was not in it. */
+function* placesInWhole({ ids }: LogCases["table"]): Slices<Int32Array | null> {
+  const places = known.places ??= new Map(known.ids.map((own, place) => [own, place] as const)), from = Int32Array.from(ids, (own) => places.get(own) ?? -1);
+  yield;
+  return from.includes(-1) ? null : from;
+}
+/** Round LM-C349: and what the last one was like, of the whole log as well. */
+function* lastSlices(traces: readonly Trace[], table: LogCases["table"], earlier: Earlier, entry: AttributeBreakdown, breakdowns: readonly AttributeBreakdown[]): Slices<LastWas | null> {
+  const { id, part } = log, name = `${entry.level}:${entry.key}`;
+  if (!part) {
+    const found = yield* lastWasSlices(traces, table, earlier, entry, breakdowns);
+    if (id !== undefined && known.id === id) known.lasts.set(name, found);
+    return found;
+  }
+  const whole = known.id === id ? known.lasts.get(name) : undefined, from = whole && (yield* placesInWhole(table));
+  return whole && from ? { ...whole, was: Uint32Array.from(from, (place) => whole.was[place]) } : null;
 }
 
 function* ofWholeLog(traces: readonly Trace[], { offsets, ends }: LogCases["table"], { key, level }: Pick<AttributeBreakdown, "key" | "level">): Slices<Earlier> {
@@ -108,21 +129,21 @@ function* ofWholeLog(traces: readonly Trace[], { offsets, ends }: LogCases["tabl
     const { events } = traces[index];
     for (let at = 0; at < events.length && of[index] < 0; at++) of[index] = placeOf(cellAt(events[at], key));
   } });
-  const nth = new Int32Array(size), ended = new Float64Array(size).fill(NaN), began = new Float64Array(size).fill(NaN), open = new Int32Array(size), starts = new Float64Array(size).fill(NaN);
+  const nth = new Int32Array(size), ended = new Float64Array(size).fill(NaN), began = new Float64Array(size).fill(NaN), open = new Int32Array(size), starts = new Float64Array(size).fill(NaN), last = new Int32Array(size).fill(-1);
   for (let index = 0; index < size; index++) if (offsets[index] < offsets[index + 1]) starts[index] = ends[offsets[index]];
   const order = Int32Array.from(starts.keys()).filter((index) => of[index] >= 0 && !Number.isNaN(starts[index])).sort((a, b) => starts[a] - starts[b] || a - b);
   yield;
-  const lastEnd = new Float64Array(values.length).fill(NaN), lastStart = new Float64Array(values.length).fill(NaN), many = new Int32Array(values.length), goOn: (Heap | undefined)[] = [];
+  const lastEnd = new Float64Array(values.length).fill(NaN), lastStart = new Float64Array(values.length).fill(NaN), many = new Int32Array(values.length), latest = new Int32Array(values.length).fill(-1), goOn: (Heap | undefined)[] = [];
   yield* inChunks(order.length, (from, to) => { for (let at = from; at < to; at++) {
-    const index = order[at], value = of[index], start = starts[index], last = ends[offsets[index + 1] - 1], end = last > start ? last : start;
-    nth[index] = ++many[value];
+    const index = order[at], value = of[index], start = starts[index], done = ends[offsets[index + 1] - 1], end = done > start ? done : start;
+    nth[index] = ++many[value]; last[index] = latest[value]; latest[value] = index;
     if (many[value] > 1) { ended[index] = Math.max(0, start - lastEnd[value]); began[index] = start - lastStart[value]; }
     const own = goOn[value];
     if (own) { while (own.size && own.top <= start) own.pop(); open[index] = own.size; }
     if (end > start) (goOn[value] ??= new Heap()).push(end);
     lastEnd[value] = many[value] > 1 ? Math.max(lastEnd[value], end) : end; lastStart[value] = start;
   } });
-  return { of, values, nth, ended, began, open, starts };
+  return { of, values, nth, ended, began, open, starts, last };
 }
 
 /** The unit gaps are told in, by how long they typically are. */
@@ -131,7 +152,7 @@ function unitOf(gaps: Float64Array): DateUnit {
   return typical >= 2 * UNIT_MS.day! || Number.isNaN(typical) ? "day" : typical >= 2 * UNIT_MS.hour! ? "hour" : "minute";
 }
 
-interface Way { by: AgainBy; each?: DateUnit; /** By the place of a case in the log; NaN where nothing is known. */ values: Float64Array; }
+interface Way { by: AgainBy; each?: DateUnit; /** Round LM-C349: what is asked of the last one. */ asked?: number; /** By the place of a case in the log; NaN where nothing is known. */ values: Float64Array; }
 interface Found { way: Way; limit: number; beyond: number; }
 
 export function* againSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], measure: SpanMeasure): Slices<{ readings: BesideReading[]; waits: BesideWait[] }> {
@@ -146,18 +167,18 @@ export function* againSlices(traces: readonly Trace[], { table, running }: Pick<
   // How long each took, and each of the waits most of them have.
   const tookIn = (of: typeof some, wait: readonly [number, number] | null) => tookFrom(of, table, fromTheStart(of.offsets), measure, wait ?? undefined).took, took = waited.map((wait) => tookIn(some, wait)), least = leastOfWaits(leastGap(table));
   yield;
-  const errors = errorsAmong(columns.length * 4 * (count + waited.length) * 40);
+  const errors = errorsAmong(columns.length * 4 * (count + waited.length) * 40), lastErrors = errorsAmong(columns.length * MOST_ASKED * (count + waited.length));
   for (const { key, level } of columns) {
     const earlier = yield* earlierSlices(traces, table, { key, level });
     yield;
     if (!earlier) continue;
-    const { nth, open, starts } = earlier;
+    const { nth, open, starts } = earlier, lastOf = yield* lastSlices(traces, table, earlier, breakdowns.find((own) => own.key === key && own.level === level)!, breakdowns);
     const since = (by: "ended" | "began"): Way => { const gaps = earlier[by], each = unitOf(gaps); return { by, each, values: Float64Array.from(gaps, (gap, index) => !nth[index] ? NaN : Number.isNaN(gap) ? NEVER : Math.floor(gap / UNIT_MS[each]! + 1e-9)) }; };
     const ways: Way[] = [{ by: "open", values: Float64Array.from(open, (many, index) => nth[index] ? Number(many > 0) : NaN) }, since("ended"), since("began"), { by: "nth", values: Float64Array.from(nth, (place) => place || NaN) }];
     /** Whether a case is one of those told of. */
-    const holds = ({ way: { by, values }, limit }: Found, index: number): boolean => by === "open" ? values[index] > 0 : by === "nth" ? values[index] >= limit : values[index] < limit;
+    const holds = ({ way: { by, values }, limit }: Found, index: number): boolean => by === "open" || by === "step" || by === "value" ? values[index] > 0 : by === "nth" ? values[index] >= limit : values[index] < limit;
     /** The ways that part the cases, the clearest first. */
-    const found = function* (does: Uint8Array, each: number, of: Int32Array, along: ArrayLike<number>): Slices<(Found & { place: number })[]> {
+    const found = function* (does: Uint8Array, each: number, of: Int32Array, along: ArrayLike<number>, lastDoes = does, lastEach = each): Slices<(Found & { place: number })[]> {
       const all: (Found & { place: number })[] = [];
       for (const way of ways) {
         const cut = cutOf(Float64Array.from(of, (index) => way.values[index]), does, each, along, errors, false);
@@ -165,9 +186,20 @@ export function* againSlices(traces: readonly Trace[], { table, running }: Pick<
         const limit = cut && limitOf(way, cut);
         if (limit) all.push({ way, limit, beyond: cut.beyond, place: cut.place });
       }
+      // Round LM-C349: and what the last one was like, held against those whose last one was not.
+      const was = lastOf && lastLike(lastOf, lastDoes, lastEach, of, nth, along, lastErrors);
+      if (was) all.push({ way: { by: "step" in lastOf.asked[was.asked] ? "step" : "value", asked: was.asked, values: Float64Array.from(lastOf.was, (bits, index) => nth[index] > 1 ? Number((bits & 1 << was.asked) !== 0) : NaN) }, limit: 1, beyond: was.beyond, place: was.place });
+      yield;
       return all.sort((a, b) => FIRST[b.way.by] * b.beyond - FIRST[a.way.by] * a.beyond);
     };
-    const besideOf = ({ way: { by, each }, limit }: Found): Beside => ({ key, by: "again", above: by === "nth", limit, again: { by, ...(each ? { each } : {}) } });
+    const besideOf = ({ way: { by, each, asked: of }, limit }: Found): Beside => ({ key, by: "again", above: by === "nth", limit, again: { by, ...(each ? { each } : {}), ...(of === undefined ? {} : lastOf!.asked[of]) } });
+    /** Round LM-C349: that there was an earlier one at all is not what is told of the last one; nor what goes with the customer, whatever came before. */
+    const sideOf = (item: Found, index: number): number => !nth[index] || item.way.asked !== undefined && nth[index] < 2 ? -1 : Number(holds(item, index));
+    const byOwn = function* (item: Found, does: (one: number) => number, sideOf: (index: number, one: number) => number): Slices<boolean> {
+      if (item.way.asked === undefined) return false;
+      const ones = Int32Array.from(whole.cases.keys()).filter((one) => sideOf(whole.cases[one], one) >= 0);
+      return yield* saidByOwnSlices(traces, table, lastOf!.lasting, ones.map((one) => whole.cases[one]), Uint8Array.from(ones, (one) => sideOf(whole.cases[one], one)), Uint8Array.from(ones, does), breakdowns, { key, level }, lastOf!.asked[item.way.asked]);
+    };
     for (const item of count ? yield* found(came, count, some.cases, places) : []) {
       const step = asked[item.place], does = new Uint8Array(whole.cases.length), sides = [0, 0], held = [0, 0], ids: number[] = [];
       whole.cases.forEach((index, one) => {
@@ -177,31 +209,56 @@ export function* againSlices(traces: readonly Trace[], { table, running }: Pick<
         sides[side]++; held[side] += does[one]; if (side) ids.push(index);
       });
       yield;
-      if (!apart(held[1], sides[1], held[0], sides[0], errors) || held[1] * sides[0] < held[0] * sides[1] || !staysSo(whole.cases, (one) => does[one], (index) => nth[index] ? Number(holds(item, index)) : -1, earlier, starts)) continue;
+      if (!apart(held[1], sides[1], held[0], sides[0], errors) || held[1] * sides[0] < held[0] * sides[1] || !staysSo(whole.cases, (one) => does[one], (index) => sideOf(item, index), earlier, starts) || (yield* byOwn(item, (one) => does[one], (index) => sideOf(item, index)))) continue;
       readings.push({ beside: besideOf(item), step, cases: sides[1], held: held[1], others: sides[0], othersHeld: held[0], ids: Int32Array.from(ids), beyond: item.beyond });
       break;
     }
     // And whether they take longer: one wait, where that says it as well as all of the case does.
-    let best: (Found & { wait: readonly [number, number] | null }) | null = null;
+    let best: (Found & { place: number; wait: readonly [number, number] | null }) | null = null;
     for (const [at, wait] of waited.entries()) {
-      const middle = middleOf(inOrder(took[at].filter((seconds) => !Number.isNaN(seconds)))), known = some.cases.filter((_, one) => !Number.isNaN(took[at][one])), long = Uint8Array.from(took[at].filter((seconds) => !Number.isNaN(seconds)), (seconds) => Number(seconds > middle));
-      const [first] = yield* found(long, 1, known, [0]);
+      // Round LM-C349: longer than half of them; by what the last one was like also than three in four: where few cases all take long, nearly half of the others lie above the middle as well.
+      const times = took[at].filter((seconds) => !Number.isNaN(seconds)), known = some.cases.filter((_, one) => !Number.isNaN(took[at][one])), marks = marksOf(times), both = new Uint8Array(2 * times.length);
+      times.forEach((seconds, one) => { both[2 * one] = Number(seconds > marks[0]); both[2 * one + 1] = Number(seconds > marks[1]); });
+      const [first] = yield* found(Uint8Array.from(times, (seconds) => Number(seconds > marks[0])), 1, known, [0, 1], both, 2);
       if (first && (!best || first.beyond * (wait ? 1.1 : 1) > best.beyond * (best.wait ? 1.1 : 1))) best = { ...first, wait };
     }
     if (!best || best.wait === null && readings.some(({ beside }) => beside.key === key)) continue;
-    const chosen = best, seconds = whole === some ? took[waited.indexOf(chosen.wait)] : tookIn(whole, chosen.wait), sides: number[][] = [[], []], ids: number[] = [], middle = middleOf(inOrder(seconds.filter((own) => !Number.isNaN(own))));
+    const chosen = best, seconds = whole === some ? took[waited.indexOf(chosen.wait)] : tookIn(whole, chosen.wait), sides: number[][] = [[], []], ids: number[] = [], mark = marksOf(seconds.filter((own) => !Number.isNaN(own)))[chosen.place];
     seconds.forEach((own, one) => { const index = whole.cases[one]; if (Number.isNaN(own) || !nth[index]) return; const side = Number(holds(chosen, index)); sides[side].push(own); if (side) ids.push(index); });
     yield;
     const [othersMedian, median] = sides.map((own) => middleOf(inOrder(Float64Array.from(own)))), mean = (own: readonly number[]) => own.reduce((sum, one) => sum + one, 0) / own.length;
     if (Math.min(sides[0].length, sides[1].length) < FEWEST || median < LONGER * othersMedian || median - othersMedian < least(median, othersMedian)
-      || !staysSo(whole.cases, (one) => Number(seconds[one] > middle), (index, one) => nth[index] && !Number.isNaN(seconds[one]) ? Number(holds(chosen, index)) : -1, earlier, starts)) continue;
+      || !staysSo(whole.cases, (one) => Number(seconds[one] > mark), (index, one) => Number.isNaN(seconds[one]) ? -1 : sideOf(chosen, index), earlier, starts) || (yield* byOwn(chosen, (one) => Number(seconds[one] > mark), (index, one) => Number.isNaN(seconds[one]) ? -1 : sideOf(chosen, index)))) continue;
     waits.push({ beside: besideOf(chosen), step: chosen.wait?.[0] ?? null, other: chosen.wait?.[1] ?? null, times: sides[1].length, median, others: sides[0].length, othersMedian, lost: (mean(sides[1]) - mean(sides[0])) * sides[1].length, ids: Int32Array.from(ids) });
   }
   return { readings, waits };
 }
 
+/** How long half of them take at most, and three in four. */
+function marksOf(seconds: Float64Array): [number, number] { const sorted = inOrder(seconds.slice()); return [middleOf(sorted), sorted[Math.floor(0.75 * sorted.length)]]; }
+
 /** As if two numbers were known from each case's first event on. */
 const fromTheStart = (offsets: Int32Array): Pairs => { const from = offsets.slice(0, -1), none = new Float64Array(0); return { before: none, now: none, from }; };
+
+/** Round LM-C349: what the last one was like where what comes of this one hangs on it most. `does`: of each of the cases `of` whether it came to each of `each` steps, `along` how far on the way these are. */
+function lastLike({ asked, was }: LastWas, does: Uint8Array, each: number, of: Int32Array, nth: Int32Array, along: ArrayLike<number>, errors: number): { asked: number; place: number; beyond: number } | null {
+  const many = asked.length, all = new Int32Array(each), cases = new Int32Array(many), held = new Int32Array(many * each);
+  let known = 0;
+  for (let one = 0; one < of.length; one++) if (nth[of[one]] > 1) {
+    known++;
+    for (let place = 0; place < each; place++) all[place] += does[one * each + place];
+    for (let bits = was[of[one]]; bits; bits &= bits - 1) { const bit = 31 - Math.clz32(bits & -bits); cases[bit]++; for (let place = 0; place < each; place++) held[bit * each + place] += does[one * each + place]; }
+  }
+  const found: { asked: number; place: number; beyond: number }[] = [];
+  for (let bit = 0; bit < many; bit++) for (let place = 0; place < each; place++) {
+    const own = held[bit * each + place], beyond = own * known > all[place] * cases[bit] ? apart(own, cases[bit], all[place] - own, known - cases[bit], errors) : 0;
+    if (beyond) found.push({ asked: bit, place, beyond });
+  }
+  if (!found.length) return null;
+  const most = found.reduce((top, { beyond }) => Math.max(top, beyond), 0), { place } = found.filter(({ beyond }) => beyond >= SIMPLER * most).sort((a, b) => along[a.place] - along[b.place] || b.beyond - a.beyond)[0], likely = found.filter((item) => item.place === place), top = likely.reduce((best, { beyond }) => Math.max(best, beyond), 0);
+  // Of what says about the same of the last one, a step before a value, and the steps as they are listed: the one most cases come to first.
+  return likely.filter(({ beyond }) => beyond >= NEARLY * top)[0];
+}
 
 /** The limit to tell; null where it is none: those before it come less often, or what it says is only that there was an earlier one, which "not the first" says. */
 function limitOf({ by, each, values }: Way, { limit, low, high, more }: Cut): number | null {

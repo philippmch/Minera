@@ -583,12 +583,12 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   // ("Retourennummer"), be it that few of those came back yet.
   if (kept.caseColumn && !kept.activityColumn && rows.length >= 20 && /^(?:vorgang|prozess|process|operation)$/i.test(kept.caseColumn.trim())) {
     const cells = (name: string) => { const index = names.indexOf(name); return rows.map(row => (row[index] ?? "").trim()).filter(Boolean); };
-    const done = cells(kept.caseColumn), kinds = new Set(done).size;
+    const done = cells(kept.caseColumn), kinds = new Set(done).size, numbered = (cell: string) => /\d/.test(cell.replace(/^\d\.\s+(?=\p{L})/u, "")); // Round LM-C349: "2. Mahnung" is a step too: a list of invoices opened with the "Vorgang" for the case and as many steps as invoices.
     const number = names.find(name => name !== kept.caseColumn && caseNamed(name) && !personNamed(name) && !hinted(name, KIND_CODE) && (found => found.length >= rows.length * 0.9 && found.every(cell => /\d/.test(cell) && !looksLikeDate(cell)) && new Set(found).size >= 3 * kinds && new Set(found).size < found.length)(cells(name)));
-    if (number && kinds > 1 && !done.some(cell => /\d/.test(cell))) return {...kept, caseColumn: number, activityColumn: kept.caseColumn};
+    if (number && kinds > 1 && !done.some(numbered)) return {...kept, caseColumn: number, activityColumn: kept.caseColumn};
     // Round LM-C149: or a few words again and again ("Beladen", "Aufheizen") beside the furnace ("Anlage"), which was taken for the step.
     const machine = names.find(name => name !== kept.caseColumn && machineNamed(name));
-    if (kinds > 1 && kinds <= 20 && kinds <= done.length * 0.2 && !done.some(cell => /\d/.test(cell))) { const {caseColumn: step, ...rest} = kept; return {...rest, activityColumn: step, ...(machine ? {caseColumn: machine} : {})}; }
+    if (kinds > 1 && kinds <= 20 && kinds <= done.length * 0.2 && !done.some(numbered)) { const {caseColumn: step, ...rest} = kept; return {...rest, activityColumn: step, ...(machine ? {caseColumn: machine} : {})}; }
   }
   return flow && kept.caseColumn && /^vbeln$/i.test(kept.caseColumn.trim()) ? {...kept, caseColumn: flow} : kept;
 }

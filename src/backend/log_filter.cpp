@@ -2876,6 +2876,7 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
   };
   for (auto& column : options.own_columns) {
     column.key = found_in(column.key);
+    column.among = found_in(column.among);
     for (auto& rule : column.rules) find_columns(rule.when);
     for (auto& term : column.terms) {
       if (term.kind != OwnColumn::Term::Kind::time) term.key = found_in(term.key);
@@ -3273,44 +3274,108 @@ bool looks_at_others(const OwnColumn::Term& term) {
   return term.kind == OwnColumn::Term::Kind::earlier || term.kind == OwnColumn::Term::Kind::since;
 }
 
-// Round LM-C348: for every case of `log`, what a term says of the cases with the
-// same `key` that began before it (see OwnColumn::Term::Kind::earlier).
-std::vector<std::optional<double>> numbers_of_others(const EventLog& log, const OwnColumn::Term& term) {
-  using Kind = OwnColumn::Term::Kind;
-  using Which = OwnColumn::Term::Which;
+// When an event was done, in seconds; none without a time that can be read.
+std::optional<double> event_instant(const Event& event) {
+  const auto at = parse_timestamp_exact(event.timestamp);
+  return at ? std::optional<double>(clock_point(*at).instant) : std::nullopt;
+}
+
+// Round LM-C348: whose each case of a log is (what its first step with a value of
+// a column says), when it began and ended, and those with both in the order they
+// began.
+struct CasesOfEach {
   struct Case {
     std::string_view key;
     double began = 0.0;
     double ended = 0.0;
     bool timed = false;
   };
-  std::vector<Case> cases(log.traces.size());
-  const auto instant = [](const Event& event) -> std::optional<double> {
-    const auto at = parse_timestamp_exact(event.timestamp);
-    return at ? std::optional<double>(clock_point(*at).instant) : std::nullopt;
-  };
+  std::vector<Case> cases;
+  std::vector<std::size_t> order;
+};
+CasesOfEach cases_of_each(const EventLog& log, const std::string& key) {
+  CasesOfEach found;
+  auto& cases = found.cases;
+  cases.resize(log.traces.size());
   detail::in_parallel_parts(log.traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
     for (std::size_t t = begin; t < end; ++t) {
       const auto& trace = log.traces[t];
       auto& own = cases[t];
       if (trace.events.empty()) continue;
       for (const auto& event : trace.events) {
-        const auto* cell = dataframe_cell::row_value(trace, event, term.key);
+        const auto* cell = dataframe_cell::row_value(trace, event, key);
         if (!cell) continue;
         own.key = trimmed(*cell);
         if (!own.key.empty()) break;
       }
-      const auto first = instant(trace.events.front()), last = instant(trace.events.back());
+      const auto first = event_instant(trace.events.front()), last = event_instant(trace.events.back());
       if (!first) continue;
       own.began = *first;
       own.ended = std::max(*first, last.value_or(*first));
       own.timed = true;
     }
   });
-  std::vector<std::size_t> order;
   for (std::size_t t = 0; t < cases.size(); ++t)
-    if (cases[t].timed && !cases[t].key.empty()) order.push_back(t);
-  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return cases[a].began < cases[b].began; });
+    if (cases[t].timed && !cases[t].key.empty()) found.order.push_back(t);
+  std::stable_sort(found.order.begin(), found.order.end(), [&](std::size_t a, std::size_t b) { return cases[a].began < cases[b].began; });
+  return found;
+}
+
+// The cell a column has on a step, with the type the log holds it in.
+EventAttribute taken_cell(const std::string& name, const Event& event, const std::string& key, const std::string& text) {
+  for (const auto& attribute : event.attributes)
+    if (attribute.key == key && attribute.container == AttributeContainerKind::kScalar && attribute.children.empty() &&
+        attribute.first_class_role == FirstClassAttributeRole::kNone) {
+      EventAttribute cell{name, attribute.value, attribute.kind};
+      cell.typed_value = attribute.typed_value;
+      return cell;
+    }
+  return EventAttribute{name, text, AttributeKind::kString};
+}
+
+// Round LM-C349: what the last case of the same customer was like when each one began (see OwnColumn::Kind::previous).
+std::vector<std::optional<EventAttribute>> cells_of_previous(const EventLog& log, const OwnColumn& column) {
+  const auto found = cases_of_each(log, column.among);
+  const auto& cases = found.cases;
+  const auto& order = found.order;
+  constexpr auto none = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> previous(cases.size(), none);
+  std::unordered_map<std::string_view, std::size_t> latest;
+  for (const auto t : order) {
+    const auto last = latest.try_emplace(cases[t].key, t);
+    if (!last.second) previous[t] = std::exchange(last.first->second, t);
+  }
+  std::vector<std::optional<EventAttribute>> cells(cases.size());
+  detail::in_parallel_parts(cases.size(), 1024, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end; ++t) {
+      if (previous[t] == none) continue;
+      const auto& trace = log.traces[previous[t]];
+      // What is known of it at that moment: the steps done by then.
+      const auto by_then = [&](const Event& event) { const auto at = event_instant(event); return at && *at <= cases[t].began; };
+      if (!column.step.empty()) {
+        const bool did = std::any_of(trace.events.begin(), trace.events.end(), [&](const Event& event) { return event.activity == column.step && by_then(event); });
+        cells[t] = EventAttribute{column.name, did ? "Yes" : "No", AttributeKind::kString};
+        continue;
+      }
+      for (auto event = trace.events.rbegin(); event != trace.events.rend(); ++event) {
+        const auto* cell = dataframe_cell::row_value(trace, *event, column.key);
+        if (!cell || trimmed(*cell).empty() || !by_then(*event)) continue;
+        cells[t] = taken_cell(column.name, *event, column.key, *cell);
+        break;
+      }
+    }
+  });
+  return cells;
+}
+
+// Round LM-C348: for every case of `log`, what a term says of the cases with the
+// same `key` that began before it (see OwnColumn::Term::Kind::earlier).
+std::vector<std::optional<double>> numbers_of_others(const EventLog& log, const OwnColumn::Term& term) {
+  using Kind = OwnColumn::Term::Kind;
+  using Which = OwnColumn::Term::Which;
+  const auto found = cases_of_each(log, term.key);
+  const auto& cases = found.cases;
+  const auto& order = found.order;
   // Of each key the cases so far: how many, when the last one began, and when those not yet over by then end.
   struct Before {
     std::size_t many = 0;
@@ -3461,18 +3526,6 @@ StepNumber term_value(const OwnColumn& column, const OwnColumn::Term& term, cons
     if (seconds) *seconds /= unit;
     return seconds;
   };
-}
-
-// The cell a column has on a step, with the type the log holds it in.
-EventAttribute taken_cell(const std::string& name, const Event& event, const std::string& key, const std::string& text) {
-  for (const auto& attribute : event.attributes)
-    if (attribute.key == key && attribute.container == AttributeContainerKind::kScalar && attribute.children.empty() &&
-        attribute.first_class_role == FirstClassAttributeRole::kNone) {
-      EventAttribute cell{name, attribute.value, attribute.kind};
-      cell.typed_value = attribute.typed_value;
-      return cell;
-    }
-  return EventAttribute{name, text, AttributeKind::kString};
 }
 
 DataFrameColumnType own_column_type(const OwnColumn& column) {
@@ -3670,7 +3723,8 @@ std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(cons
 }
 
 bool looks_at_other_cases(const OwnColumn& column) {
-  return column.kind == OwnColumn::Kind::number && std::any_of(column.terms.begin(), column.terms.end(), looks_at_others);
+  return column.kind == OwnColumn::Kind::previous ||
+         (column.kind == OwnColumn::Kind::number && std::any_of(column.terms.begin(), column.terms.end(), looks_at_others));
 }
 
 std::function<std::optional<EventAttribute>(const Trace&, std::size_t)> own_column_values(const EventLog& log, const OwnColumn& column) {
@@ -3755,6 +3809,15 @@ StepCell own_column_cell(const OwnColumn& column, const EventLog* log) {
           if (cell && !trimmed(*cell).empty()) return taken_cell(name, event, key, *cell);
         }
         return std::nullopt;
+      };
+    case OwnColumn::Kind::previous:
+      if (column.among.empty()) throw own_column_refused(column, "a column that says whose the cases are is needed");
+      if (column.key.empty() && column.step.empty()) throw own_column_refused(column, "a step or a column is needed");
+      if (column.each_step) throw own_column_refused(column, "only a column of cases can look at the other cases");
+      if (!log) return [](const Trace&, const StepsBeside&) { return std::optional<EventAttribute>(); };
+      return [cells = std::make_shared<const std::vector<std::optional<EventAttribute>>>(cells_of_previous(*log, column))](
+                 const Trace&, const StepsBeside& beside) {
+        return beside.in_log && *beside.in_log < cells->size() ? (*cells)[*beside.in_log] : std::nullopt;
       };
   }
   throw own_column_refused(column, "unknown kind");
