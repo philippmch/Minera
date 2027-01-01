@@ -55,6 +55,8 @@ export interface PartChange {
 
 /** Standard errors a change must have: hundreds of parts are looked at. Parts told at most. */
 const ERRORS = 4.5, TOLD = 3;
+/** Round SJ: the part of the cases of a person and of a column's value of the same name that must be both, for the column to be told. */
+const SAME_ONES = 0.85;
 /** Of a step's change, how much there may be among the cases outside a column's part for it to lie in that part. */
 const STILL = 0.25;
 
@@ -106,6 +108,7 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
       if (change) { best = { part: item.part, change }; break; }
     }
     if (best?.change.ofStep) best = (yield* inColumn(best.part, best.change)) ?? best;
+    else if (best?.part.by === "resource") best = (yield* byItsColumn(best.part, likely)) ?? best;
     if (!best) break;
     const { change, part } = best, twin = part.column ? likely.find((item) => item.part.by !== part.by && item.part.column && onePart(...inBoth(item.part.cases, part.cases)))?.part : undefined;
     if (twin) { const [both, either] = inBoth(twin.cases, part.cases); change.alike = { words: twin.group.name.words, all: both === either }; }
@@ -115,6 +118,13 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     parts = again.filter((other) => other !== part);
   }
   return found;
+
+  /** Round SJ: "cases “Swift Parcel” worked on take 3.5 days longer" of the orders with the carrier “Swift Parcel”: what the cases are says it better than who was at work, where a column names the same one. */
+  function* byItsColumn(who: LogPart, likely: readonly Parameters<typeof changeOf>[0][]): Slices<{ part: LogPart; change: PartChange } | null> {
+    const named = `“${who.group.name.short}”`, item = likely.find(({ part }) => part.column && part.group.name.words.endsWith(` ${named}`) && ((both, either) => both >= SAME_ONES * either)(...inBoth(part.cases, who.cases)));
+    const change = item && (yield* changeOf(item));
+    return change ? { part: item.part, change } : null;
+  }
 
   function* changeOf({ part, own, rest, usable, start, gap }: { part: LogPart; own: Sums; rest: Sums; usable: number[]; start: number; gap: number }): Slices<PartChange | null> {
     // Among the cases left it is a finding of its own; it is told of all the part's cases, so it must hold for them: of the

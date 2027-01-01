@@ -48,7 +48,7 @@ import { readingSlices } from "./readings";
 import { earlySlices, ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, withoutLeftOut, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
-import { causeTable, withoutPairedSkips, withoutSaidAfter, withoutSentOn } from "./combined-causes";
+import { causeTable, withoutPairedSkips, withoutSaidAfter, withoutSentOn, withoutToldSkips } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
 import { newStepsBesides, newStepSlices, newStepTable } from "./new-steps";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "./standstills";
@@ -343,7 +343,7 @@ const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies 
 /** Those found so far as the report has them; what is told only beside another one once that is found too. */
 const differencesOf = ({ few, standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, own, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
   ...(few && { few }), ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
-  ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes: withoutCancelled(outcomes, said ?? []) }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(pairsWithoutCancelled(combined, said ?? []), outcomes), week) }),
+  ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes: withoutCancelled(outcomes, said ?? []) }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutToldSkips(withoutSaidAfter(pairsWithoutCancelled(combined, said ?? []), outcomes), skipped ?? []), week) }),
   ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: withoutPairedSkips(skipped, combined ?? []) }), ...(week && { weekTimes: withoutLeftOut(week, combined ?? []) }), ...(queues && { queues }), ...(growing && { growing }),
 });
 

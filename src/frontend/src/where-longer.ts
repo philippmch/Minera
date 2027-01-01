@@ -24,6 +24,8 @@ const ELSEWHERE = 0.3, THERE = 1.25;
 const EXCEPT = 0.15, FEW = 0.5;
 /** And how many times as long as elsewhere the others may take there: small claims that are settled at once by every shop say nothing of the slow one. */
 const ALIKE = 1.5;
+/** Round SJ: and the part of the difference elsewhere there must be with each other value of that column. */
+const EACH_ELSE = 0.5;
 const alike = (a: number, b: number) => Math.max(a, b) <= ALIKE * Math.min(a, b);
 
 /** Times in order, asked for by their place. */
@@ -94,7 +96,7 @@ export function* whereLongerSlices(findings: readonly TimedFinding[], columns: r
     for (const column of columns) {
       if (column.id === finding.column) continue;
       yield;
-      const rows = parted(order, column);
+      const rows = parted(order, column), gaps: number[] = [], exempt: { row: number; sure: number; left: number }[] = [];
       for (let row = 0; row < column.labels.length; row++) {
         const there = thereOf(order, rows, row);
         if (column.labels[row] === null || there[0].length < FEWEST || there[1].length < FEWEST) continue;
@@ -104,10 +106,12 @@ export function* whereLongerSlices(findings: readonly TimedFinding[], columns: r
         const [own, others] = [beside(...there), beside(...elsewhere)], wide = own.told.median - own.told.othersMedian, left = others.told.median - others.told.othersMedian;
         const placed = wide * whole > 0 && Math.abs(wide) >= THERE * Math.abs(whole) && Math.abs(left) <= ELSEWHERE * Math.abs(wide);
         const spared = !placed && left * whole > 0 && Math.abs(left) >= Math.abs(whole) && Math.abs(wide) <= EXCEPT * Math.abs(left) && there[0].length <= FEW * order[0].cases.length && alike(own.told.othersMedian, others.told.othersMedian);
+        gaps[row] = wide;
         if (!placed && !spared) continue;
-        const sure = Math.abs(own.above - others.above) / Math.sqrt(own.error + others.error), list = placed ? best : not, known = list[at];
-        if (!known || sure > known.sure) list[at] = { column, row, sure };
+        const sure = Math.abs(own.above - others.above) / Math.sqrt(own.error + others.error), known = best[at];
+        if (!placed) exempt.push({ row, sure, left }); else if (!known || sure > known.sure) best[at] = { column, row, sure };
       }
+      for (const { row, sure, left } of exempt) if ((not[at]?.sure ?? -1) < sure && gaps.every((gap, other) => other === row || gap * Math.sign(left) >= EACH_ELSE * Math.abs(left))) not[at] = { column, row, sure };
     }
   }
   const bar = errorsAmong(Math.max(1, tried)), sureOf = (place: Place | null) => place && place.sure >= bar ? place : null, places: (PlacedTimes | null)[] = [];

@@ -68,7 +68,7 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * week(prepared) { return yield* weekTimeSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule !== null); },
   * late(prepared) {
     const cases = yield* casesOf(prepared), measure = prepared.asked.measure ?? calendarSeconds;
-    return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null);
+    return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null, prepared.clock);
   },
   * skipped(prepared) {
     const cases = yield* casesOf(prepared), { traces, activities, logSpan } = prepared.asked;

@@ -143,7 +143,7 @@ export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> =>
 /** Round LM-C118: what comes of the cases that waited long; `dayHours`: in working hours, of a day this long. */
 export const longWaitSlices = (asked: Omit<FindingsAsked, "breakdowns">, cases: LogCases, clock: LogClock, dayHours: number | null): Slices<LateOutcome[]> => late(asked.traces, [...keyOf({ ...asked, breakdowns: [] }), dayHours], function* () {
   const measure = asked.measure ?? calendarSeconds;
-  return yield* helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, dayHours); }, clock);
+  return yield* helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, dayHours, clock); }, clock);
 });
 
 /** At which hours, on which days it goes otherwise. Round LM-C256: without what is only that more of them wait long then (late-reasons.ts). */

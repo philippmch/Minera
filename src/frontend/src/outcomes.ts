@@ -79,6 +79,8 @@ export interface OutcomeStandOut {
   /** Round LM-C119: the value of another column with which nearly all of the difference lies, and what is left without it. */
   /** Round LM-C183: or with one person (`by`) who does a step before it. */
   within?: { label: string; there: OutcomeShares; elsewhere: OutcomeShares; by?: string };
+  /** Round SJ: the value of another column with which there is no difference while there is one everywhere else. */
+  except?: { label: string; there: OutcomeShares; elsewhere: OutcomeShares };
   /** Round LM-C145: the step the cases part after, as many of either side come to it: the same counted among those that come to it. */
   after?: OutcomeShares & { step: number };
 }
@@ -135,6 +137,10 @@ const FURTHER = 0.1;
 const WIDER = 1.5;
 /** Where a difference lies: the part of it left elsewhere, and how much wider it is there than all in all. */
 const ELSEWHERE = 0.3, THERE = 1.25;
+/** Round SJ: and where it does not hold: the part of it there is there at most, the part of the value's cases that may be there, and how many times as often as elsewhere (or by how much more) the others may do it there. */
+const EXCEPT = 0.15, FEW = 0.5, ALIKE_THERE = 1.5, NEAR_THERE = 0.02;
+/** Round SJ: the part of the difference elsewhere there must be with each other value of that column: complaints from the balcony at musicals alone are not "not so with “Opera”", as they are not so with comedies either. */
+const EACH_ELSE = 0.5;
 
 /** Findings of what comes after a step that nothing is said of otherwise, and by how many standard errors more they must be there: all cases say nothing of them. */
 const MOST_AFTER = 2, SURER = 1;
@@ -419,7 +425,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   });
   // Round LM-C177: "74% with Fach “Medizin” go through “Abgelehnt”, 29% of the others; and 19% go through “Eingeschrieben”, 50%" is one thing: whoever is turned down does not enrol.
   for (const [item, other] of further) if (ends.has(asked[item.step]) && onlyWithout(item, other)) further.delete(item);
-  const parts = yield* whereTheyPart(), within = yield* whereItLies();
+  const parts = yield* whereTheyPart(), { out: within, not: except } = yield* whereItLies();
   // Round LM-C129: of a step nobody took before April the cases since April say how often: "42% of the cases with Category
   // “Electronics” go through “Quality inspection”" was all of them since then and none before.
   const came = new Map<Found, { cases: number; held: number; others: number; othersHeld: number; moved: NonNullable<OutcomeStandOut["moved"]> }>();
@@ -451,7 +457,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   return [...limited.filter((item, at) => !byItsKindAlone(item) && limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.filter((item) => !follows(item)).map((item): OutcomeStandOut => allFrom(item) ?? ({
     key: item.column.entry.key, level: item.column.entry.level, row: parts.get(item)?.from?.row ?? item.column.entry.values[item.row], label: parts.get(item)?.from?.label ?? labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
     ...othersOf(item), ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...lastThere(table, asked[item.step]), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
-    ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) && !parts.has(item) ? { within: within.get(item) } : {}), ...(came.has(item) ? came.get(item) : parts.has(item) ? { after: afterOf(parts.get(item)!) } : {}),
+    ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) && !parts.has(item) ? { within: within.get(item) } : {}), ...(except.has(item) && !within.has(item) && !parts.has(item) && !more.has(item) && !further.has(item) && !came.has(item) ? { except: except.get(item) } : {}), ...(came.has(item) ? came.get(item) : parts.has(item) ? { after: afterOf(parts.get(item)!) } : {}),
   })).map(byTheYes)];
 
   /**
@@ -460,7 +466,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
    */
   function byTheYes(item: OutcomeStandOut): OutcomeStandOut {
     const rows = read.find(({ entry }) => entry.key === item.key && entry.level === item.level)?.entry.values ?? [], yes = rows.length === 2 ? rows.find(({ value }) => value !== item.row.value) : undefined;
-    if (!yes || !NOT_SO.test(item.row.value) || !YES_NO.test(yes.value) || NOT_SO.test(yes.value) || item.others >= item.cases || item.more || item.also || item.within || item.moved || forSomeOnly(item) || alwaysThere(item)) return item;
+    if (!yes || !NOT_SO.test(item.row.value) || !YES_NO.test(yes.value) || NOT_SO.test(yes.value) || item.others >= item.cases || item.more || item.also || item.within || item.except || item.moved || forSomeOnly(item) || alwaysThere(item)) return item;
     // Round LM-C288: who has no savings plan for the funeral is reminded to pay in 23%, the others in 5%: that is what comes of "nein", and "5% of the cases with “ja”, 23% of the others" was taken for no news.
     const { cases, held, others, othersHeld } = item.after ?? item;
     if (others >= NOT_FEW * (cases + others) && held / cases - othersHeld / others >= NOT_SO_GAP && held * others >= OFTEN * othersHeld * cases) return item;
@@ -767,10 +773,13 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   function byMonth({ column, row, step }: Found): boolean { return onlyOtherMonths(goThrough(step), column.of.map((own) => own < 0 ? -1 : Number(own === row)), months); }
 
-  /** Where the difference of each finding lies: with one value of another column, and hardly elsewhere. */
-  function* whereItLies(): Slices<Map<Found, NonNullable<OutcomeStandOut["within"]>>> {
+  /**
+   * Where the difference of each finding lies: with one value of another column, and hardly elsewhere. Round SJ: `not`: or the value with which there is
+   * none: "21% of the cases with payment_method “Bank transfer” go through “Payment failed”, 4% of the others", but for the Dutch, whose transfers hardly ever fail.
+   */
+  function* whereItLies(): Slices<{ out: Map<Found, NonNullable<OutcomeStandOut["within"]>>; not: Map<Found, NonNullable<OutcomeStandOut["except"]>> }> {
     interface Place { item: Found; column: Column; row: number; there: OutcomeShares; elsewhere: OutcomeShares; sure: number; }
-    const places: Place[] = [], out = new Map<Found, NonNullable<OutcomeStandOut["within"]>>();
+    const places: Place[] = [], spared: Place[] = [], out = new Map<Found, NonNullable<OutcomeStandOut["within"]>>(), not = new Map<Found, NonNullable<OutcomeStandOut["except"]>>();
     let tried = 0;
     for (const item of told) {
       const does = goThrough(item.step), rest = item.column.allHeld[item.step] - item.held, gap = item.held / item.cases - rest / (item.column.all - item.cases);
@@ -781,20 +790,24 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
         for (let index = 0; index < size; index++) if (item.column.of[index] >= 0) counts[4 * (column.of[index] + 1) + (item.column.of[index] === item.row ? 0 : 2) + does[index]]++;
         const shares = (at: number): OutcomeShares => ({ cases: counts[at] + counts[at + 1], held: counts[at + 1], others: counts[at + 2] + counts[at + 3], othersHeld: counts[at + 3] });
         const every = [0, 0, 0, 0].map((_, at) => { let sum = 0; for (let row = 0; row <= rows + 1; row++) sum += counts[4 * row + at]; return sum; });
+        const apart = Array.from({ length: rows }, (_, row) => { const own = shares(4 * (row + 1)); return Math.min(own.cases, own.others) < fewest ? null : gapOf(own); });
         for (let row = 0; row < rows; row++) {
           const there = shares(4 * (row + 1)), elsewhere: OutcomeShares = { cases: every[0] + every[1] - there.cases, held: every[1] - there.held, others: every[2] + every[3] - there.others, othersHeld: every[3] - there.othersHeld };
           if (saysNothing(column.entry.values[row].value) || Math.min(there.cases, there.others, elsewhere.cases, elsewhere.others) < fewest) continue;
           tried++;
           const wideThere = there.held / there.cases - there.othersHeld / there.others, left = elsewhere.held / elsewhere.cases - elsewhere.othersHeld / elsewhere.others;
-          if (wideThere / gap < THERE || Math.abs(left) > ELSEWHERE * Math.abs(wideThere)) continue;
-          places.push({ item, column, row, there, elsewhere, sure: Math.abs(wideThere - left) / Math.sqrt(errorOf(there) + errorOf(elsewhere)) });
+          const besides = [there, elsewhere].map(({ others, othersHeld }) => othersHeld / others).sort((a, b) => a - b);
+          const exempt = left * gap > 0 && Math.abs(left) >= Math.abs(gap) && Math.abs(wideThere) <= EXCEPT * Math.abs(left) && there.cases <= FEW * item.cases && besides[1] <= Math.max(ALIKE_THERE * besides[0], besides[0] + NEAR_THERE) && apart.every((own, other) => other === row || own === null || own * Math.sign(left) >= EACH_ELSE * Math.abs(left));
+          if (!exempt && (wideThere / gap < THERE || Math.abs(left) > ELSEWHERE * Math.abs(wideThere))) continue;
+          (exempt ? spared : places).push({ item, column, row, there, elsewhere, sure: Math.abs(wideThere - left) / Math.sqrt(errorOf(there) + errorOf(elsewhere)) });
         }
       }
     }
     const bar = errorsAmong(Math.max(1, tried));
     for (const place of places.filter(({ sure }) => sure >= bar).sort((a, b) => b.sure - a.sure)) if (!out.has(place.item)) out.set(place.item, { label: labelOf(place), there: place.there, elsewhere: place.elsewhere });
+    for (const { item, column, row, there, elsewhere } of spared.filter(({ sure }) => sure >= bar).sort((a, b) => b.sure - a.sure)) if (!not.has(item)) not.set(item, { label: labelOf({ column, row }), there, elsewhere });
     yield* whoseItIs(out);
-    return out;
+    return { out, not };
   }
 
   /**
@@ -1027,8 +1040,8 @@ const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => 
 
 /** "; and 17% go through “Withdrawn”, 6% of the others", or nothing. */
 export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareOfCases(further.held, cases)} ${comesTo(activities, further)}, ${shareOfCases(further.othersHeld, others)} of the others` : "";
-/** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
-export const whereWords = ({ within }: Pick<OutcomeStandOut, "within">): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
+/** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", "Not so with country “NL”: there 4% either way; elsewhere 24% and 4%.", or nothing. */
+export const whereWords = ({ within, except }: Pick<OutcomeStandOut, "within" | "except">): string => except ? `Not so with ${except.label}: there ${bothWays(shareText(except.there.held, except.there.cases), shareText(except.there.othersHeld, except.there.others))}; elsewhere ${bothWays(shareText(except.elsewhere.held, except.elsewhere.cases), shareText(except.elsewhere.othersHeld, except.elsewhere.others))}.` : within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
 /** Round LM-C213: "100% of the cases with Zahlart “Lastschrift” do “Zahlung eingegangen” before “1. Mahnung”" was of the 12% that are reminded at all: where many have not both steps it says of which it is told. */
 const MOST_HAVE_BOTH = 0.8;
@@ -1060,8 +1073,8 @@ export function outcomeStandOutTable(items: readonly OutcomeStandOut[], activiti
     name: "What cases come to",
     columns: [{ header: "Value" }, { header: "Step" }, { header: "Cases with it, not running", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" },
       { header: "Other cases, not running", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" }, { header: "More or less often" }, { header: "Where" }],
-    rows: items.flatMap((item) => [item, ...(item.more ?? []).map((other): OutcomeStandOut => ({ ...item, also: undefined, within: undefined, after: undefined, row: other.row, label: `${item.key} ${other.label}`, cases: other.cases, held: other.held })),
-      ...(item.further ? [{ ...item, step: item.further.step, twin: item.further.twin, held: item.further.held, othersHeld: item.further.othersHeld, within: undefined, after: undefined }] : [])]).map((item) => ({ item, ...outcomeCounts(item) })).map(({ item, cases, held, others, othersHeld }) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, (item.before === undefined ? outcomeSteps(item, activities) : `${activities[item.step]} before ${activities[item.before]}`).replace(/^“|”$/g, "").replace("” and “", ", "), cases, held, held / cases, others, othersHeld, othersHeld / others, moreOften(item) ? "more" : "less", item.after ? `Counted are the cases${outcomeAmong(item, activities)}` : item.moved ? `Since ${item.moved.since}; before that ${beforeLimit(item.moved)}` : whereWords(item)]),
+    rows: items.flatMap((item) => [item, ...(item.more ?? []).map((other): OutcomeStandOut => ({ ...item, also: undefined, within: undefined, except: undefined, after: undefined, row: other.row, label: `${item.key} ${other.label}`, cases: other.cases, held: other.held })),
+      ...(item.further ? [{ ...item, step: item.further.step, twin: item.further.twin, held: item.further.held, othersHeld: item.further.othersHeld, within: undefined, except: undefined, after: undefined }] : [])]).map((item) => ({ item, ...outcomeCounts(item) })).map(({ item, cases, held, others, othersHeld }) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, (item.before === undefined ? outcomeSteps(item, activities) : `${activities[item.step]} before ${activities[item.before]}`).replace(/^“|”$/g, "").replace("” and “", ", "), cases, held, held / cases, others, othersHeld, othersHeld / others, moreOften(item) ? "more" : "less", item.after ? `Counted are the cases${outcomeAmong(item, activities)}` : item.moved ? `Since ${item.moved.since}; before that ${beforeLimit(item.moved)}` : whereWords(item)]),
   };
 }
 

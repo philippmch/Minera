@@ -109,7 +109,7 @@ export function* ownerCaseSlices(asked: Omit<FindingsAsked, "breakdowns">, durat
   return {
     ends,
     lines: [
-      ...outcomes.map((item): ComparisonText[] => { const [share, others] = outcomeShares(item, true); return [`${share} of the cases of `, { b: item.row.value }, `${outcomeAmong(item, activities)} ${outcomeDeed(item, activities)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activities)}${comesWords(item, activities, duration)}.${item.within ? ` ${whereWords(item)}` : ""}`]; }),
+      ...outcomes.map((item): ComparisonText[] => { const [share, others] = outcomeShares(item, true); return [`${share} of the cases of `, { b: item.row.value }, `${outcomeAmong(item, activities)} ${outcomeDeed(item, activities)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activities)}${comesWords(item, activities, duration)}.${item.within || item.except ? ` ${whereWords(item)}` : ""}`]; }),
       ...longer.map((item): ComparisonText[] => ["The cases of ", { b: item.row.value }, `${item.reached ? " that get to the end" : ""} typically take ${duration(item.median)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`]),
     ],
   };

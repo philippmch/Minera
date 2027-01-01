@@ -110,6 +110,8 @@ describe("round SI: what makes cases wait, but not everywhere", () => {
   });
   it("and not where it is one place alone that waits, where it is so everywhere, or by chance", () => {
     expect(asked(4000, 11, (electric, site) => electric && site === 1 ? 12 : 0)?.not).toBeUndefined();
+    // Round SJ: nor where with one of the others there is hardly any difference, either.
+    expect(asked(4000, 11, (electric, site) => !electric || site === 0 ? 0 : site === 1 ? 1.7 : 5)?.not).toBeUndefined();
     for (let seed = 1; seed <= 20; seed++) expect(asked(3000, seed, (electric) => electric ? 1.5 : 0)).toBeNull();
   });
   it("nor with a place where all of them are quick", () => {

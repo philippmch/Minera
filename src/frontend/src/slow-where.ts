@@ -352,8 +352,8 @@ export function mostSlowWords({ reasons, slow, limit, far }: SlowCases, names: r
   const [first] = [...reasons].sort((a, b) => b.cases.length - a.cases.length);
   if (first.kind === "steps" || first.kind === "rest" || first.cases.length < HALF * slow.length) return "";
   const share = shareText(first.kind === "wait" ? first.cases.length : inAll(first) ?? first.cases.length, slow.length), name = `“${names[first.step]}”`, those = `of the slowest cases, which took longer than ${duration(limit)},`;
-  if (first.kind === "wait") return names[first.step] === told ? ` In ${share} ${those} it is typically ${duration(first.here)}.` : ` ${share} ${those} lost most of that time waiting for ${name}, typically ${duration(first.here)} there.`;
-  return ` ${share} ${those} ${first.kind === "through" ? `go through ${name}` : `do ${name} more than once`}, ${shareText(first.share, 1)} of all.`;
+  if (first.kind === "wait") return names[first.step] === told ? ` In ${share} ${those} it is typically ${duration(first.here)}.` : ` ${share[0].toUpperCase()}${share.slice(1)} ${those} lost most of that time waiting for ${name}, typically ${duration(first.here)} there.`;
+  return ` ${share[0].toUpperCase()}${share.slice(1)} ${those} ${first.kind === "through" ? `go through ${name}` : `do ${name} more than once`}, ${shareText(first.share, 1)} of all.`;
 }
 /** Round QS: a few cases took far longer though all others are alike, for a line of its own; what made at least half of them slow, or the two reasons most have. */
 export function farSlowSentence({ reasons, slow, over, limit, median }: SlowCases, shared: readonly (SlowShared | null)[] | null | undefined, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {

@@ -27,6 +27,7 @@ import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
 import { FEWEST, UNFINISHED, type CasePeriods } from "./log-parts";
 import { areYears, belowWords, fromWords } from "./number-bands";
+import { clockWall, type LogClock } from "./log-clock";
 import { numberList, numbersOf, placeList } from "./number-list";
 import type { LogCases } from "./over-time";
 import { caseKindSlices, leftOnKinds, saysWhatTheyThought } from "./same-kinds";
@@ -93,7 +94,7 @@ interface Found { way: Way; cut: RoundTime; then: number; said?: Said; late: { c
 /** How well a time parts the cases, a rounder one before others about as good. */
 const clear = ({ cut, weight }: Pick<Found, "cut" | "weight">): number => cut.odd ? weight / BETTER : weight;
 
-export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods | null, measure: Measure, dayHours: number | null = null): Slices<LateOutcome[]> {
+export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods | null, measure: Measure, dayHours: number | null = null, /** Round SJ: the clock hours are read by; without one they are not asked about. */ clock?: LogClock): Slices<LateOutcome[]> {
   const { names, offsets, steps, ends, starts, columns, people } = table, size = table.ids.length, width = names.length;
   if (width < 2 || size < 4 * FEWEST) return [];
   // Of the cases started last only the quick ones are over: a period is asked once most of its cases are.
@@ -303,6 +304,13 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     // Where nearly every case has other steps behind it, how many they are stands for them.
     if (!(stands(sets.size, (at) => behind[at]) ?? stands(21, (at) => length[at]))) return false;
     for (const { count, of } of kinds) { yield; if (!stands(count, (at) => of(way.cases[at]))) return false; }
+    // Round SJ: aircraft cleaned more than 15 minutes after their fuelling were de-iced three times as often as the others: both are so in the early hours, and at any one hour it makes no
+    // difference. Where an hour has none to hold them against, as what waits for the morning does, it says nothing.
+    if (clock) {
+      const hour = new Int32Array(size);
+      yield* inChunks(size, (start, stop) => { for (let at = start; at < stop; at++) { let event = offsets[way.cases[at]]; while (steps[event] !== way.to) event++; hour[at] = clockWall(clock, ends[event]).getUTCHours(); } });
+      if (leftOnKinds(told, did, gap, { count: 24, of: (at) => hour[at] }) === false) return false;
+    }
     // Round LM-C137: tickets a robot resolves within the hour come back more often than those of people, who take longer: that
     // is the robot's doing, and no wait's. So those who do much of it are held to themselves, and all others together.
     if (people && people.names.length <= MOST_DOERS) {
