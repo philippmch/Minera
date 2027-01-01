@@ -17526,7 +17526,7 @@ The search for two things together against SO's on 160 random logs of 1,500 to 4
 20 changes that break a rule were made one by one in a copy: a test fails for all but four, which change nothing that is told (two only make it slower, two ask for what these logs cannot show).
 The whole frontend test run, in nine shards: 17,752 of 17,752 (three lanes, 16 minutes); one line of InShort.tsx was moved below the next after it, and the tests that draw it pass again. Type check clean.
 
-With the import/export line: LM-C355 (43040b2b, claude/project-thread-5d1q5c), theirs merged into ours: SK's recipe below works unchanged, the same 13 files, SP needs no script of its own. Tried in a copy: no conflict left, type check clean, 1,067 tests in 68 files of both lines pass.
+With the import/export line: LM-C355 (43040b2b, claude/project-thread-5d1q5c), theirs merged into ours: SK's recipe below works unchanged, the same 13 files, SP needs no script of its own. Tried in a copy: no conflict left, type check clean, 1,067 tests in 68 files of both lines pass. LM-C356 (dba43fe4, claude/project-thread-7q0o5x) on top of that, as its own notes say: commit the merge with LM-C355, merge LM-C356 and run its resolve_356.py (three files). Type check clean, 1,454 tests in 96 files pass.
 
 Not checked: no CI run for RO to SP, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SP changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with SP.
 
