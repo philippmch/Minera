@@ -17529,7 +17529,7 @@ Each new rule's test fails without it.
 The whole frontend test run, in nine shards: 17,764 of 17,764 (three lanes, 17 minutes). After it only ends-together.ts was changed: the 171 test files that go through it pass, 2,405 tests. Type check clean.
 Two older tests (usability-rz, usability-sa) took 4 to 6 s with and without SQ and passed 5 s in a full container: they have 30 s now.
 
-With the import/export line, tried in a copy: LM-C355 (43040b2b) with SK's recipe as before, then round-sq/resolve_sq.py for the one file more (finding-help.ts: both the span kept and the processes' settings), commit, then LM-C356 (dba43fe4) with its resolve_356.py. No conflict left, type check clean, 2,645 tests in 90 files of both lines pass. LM-C357 was not pushed yet.
+With the import/export line, tried in a copy: LM-C355 (43040b2b) with SK's recipe as before, then round-sq/resolve_sq.py for the one file more (finding-help.ts: both the span kept and the processes' settings), commit, then LM-C356 (dba43fe4) with its resolve_356.py. No conflict left, type check clean, 2,645 tests in 90 files of both lines pass. LM-C357 (93c1ede5, claude/project-thread-ut42np) merges on top of that without a conflict: type check clean, 2,729 tests in 97 files pass.
 
 Not checked: no CI run for RO to SQ, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SQ changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with SQ. A computer with fewer than four cores or little memory has no helper threads, and there the page works the processes out as in SP.
 
