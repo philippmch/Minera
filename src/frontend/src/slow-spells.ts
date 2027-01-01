@@ -8,7 +8,7 @@
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
-import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type Told } from "./compare";
+import { inFull, meansDiffer, reasonsText, texts, timeWords, type ComparisonText, type Told } from "./compare";
 import { leastGap } from "./least-gap";
 import { FEWEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
@@ -46,6 +46,8 @@ export interface SlowSpell {
   off?: { seconds: number; days: readonly string[] };
   /** Round LM-C166: only the cases that get to the end are counted (as `PartChange.ended`). */
   ended?: true;
+  /** Round ST: not how long the cases take, but how long they typically spend at this place (wait-spells.ts): `mean` and `others` are the middle ones. */
+  wait?: CaseTime;
 }
 
 /** Standard errors on each side, and how much longer they take at least. */
@@ -124,7 +126,11 @@ export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "r
 /** "Cases started in Aug 2024 and Aug 2025 took 5 days longer than those before and after: 15 days on average, 10 days otherwise. 4 days more between …" */
 export const slowSpellSentence = (spell: SlowSpell, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => inFull(slowSpellTold(spell, names, duration));
 
-export function slowSpellTold({ group, when, mean, others, reasons, origins, off, ended }: SlowSpell, names: readonly string[], duration: (seconds: number) => string): Told {
+export function slowSpellTold({ group, when, mean, others, reasons, origins, off, ended, wait }: SlowSpell, names: readonly string[], duration: (seconds: number) => string): Told {
+  if (wait) {
+    const [around, within] = mean.map(duration), [usual, then] = others?.map(duration) ?? [];
+    return { head: [`${group ? `${group.name.words.charAt(0).toUpperCase()}${group.name.words.slice(1)}` : "Cases"} started in `, { b: when }, " typically spent ", { b: `${within} ${timeWords(wait, names)}` }, `, ${around} before and after.`], why: [], rest: texts(others && ` The other cases spent ${usual === then ? `${then} as ever` : `${then}, not ${usual}`}.`) };
+  }
   const gap = mean[1] - mean[0], who = `${group ? group.name.words : "cases"}${ended ? " that get to the end," : ""}`, [around, within] = others?.map(duration) ?? [];
   const where = reasonsText(reasons, names, duration, "spent"), from = originTimes(origins, gap, names, duration);
   const free = off ? ` ${off.seconds >= MOSTLY * Math.abs(gap) ? "That comes from" : `${duration(off.seconds)} of that ${duration(off.seconds) === "1 day" ? "is" : "are"}`} days nobody worked: ${daysOffWords(off.days)}.` : "";

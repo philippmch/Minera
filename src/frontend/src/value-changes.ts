@@ -21,11 +21,12 @@ import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Tol
 import { changePoint } from "./group-overview";
 import { joinedPart, withRuns } from "./joined-parts";
 import { BY_ITSELF, A_FEW, enoughFor, errorsOfFew, FEWEST, sinceWords, SMALLEST, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { besideOddPeriod, type PeriodRow } from "./odd-period";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
-import { originShares, type ChangeOrigin } from "./share-changes";
+import { originShares, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
 import { sparedTimeText, type SparedTime } from "./times-spared";
 import { windowWords } from "./week-times";
@@ -73,6 +74,8 @@ const ERRORS = 4.5, PART_ERRORS = 4.5, TIMES = 3, AMOUNTS = 1;
  * waited 3 days too until July. It is one question of a few: `SPLITS` places to part the periods for each such part.
  */
 const SPLITS = 10, ERRORS_SINCE = 3;
+/** Round ST: how far off their usual rank (0 to 1) the others must be in a period for it to be an odd one (odd-period.ts). */
+const A_SPELL = 0.1;
 /** Round LM-C214: and the part of what sets them apart from the others that must have come or gone since then: agencies that waited 5 days, then 4.5, the others 2.2, have always waited longer. */
 const SET_APART = 1 / 3;
 /** The part of what a typical case takes a time must have changed by to be told. */
@@ -85,7 +88,7 @@ const LEAST_PART = 0.02;
  */
 const TIMES_OVER = 3, TWICE = 2;
 export const AN_HOUR = 3600;
-const farOver = ([before, since]: readonly [number, number]) => {
+export const farOver = ([before, since]: readonly [number, number]) => {
   const apart = Math.abs(since - before), times = Math.max(before, since) / Math.min(before, since);
   return (apart >= AN_HOUR && times >= TIMES_OVER) || (apart >= 2 * AN_HOUR && times >= TWICE);
 };
@@ -157,7 +160,7 @@ const A_PART = 0.001;
  * tickets were reopened twice, "cases typically spend 20 hours between “Resolved” and “Reopened”, 17 before" said that
  * each of those waits had become longer. That steps come again more often is told by itself (share-changes.ts).
  */
-function* timeNumbers({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, measure: SpanMeasure): Slices<Numbers> {
+export function* timeNumbers({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, measure: SpanMeasure): Slices<Numbers> {
   const walk = yield* caseTimesWalk(table, measure), size = table.ids.length, count = table.names.length, spent = new Spent((table.names.length + 1) ** 2);
   const keyOf = (from: number | null, to: number) => (from ?? count) * (count + 1) + to;
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => {
@@ -262,8 +265,9 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       const known = rest !== null && differs(mine, rest, one, usual);
       if (known) differing++;
       const split = (usable: readonly number[], errors: number) => {
-        const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]);
-        const point = has.length < 4 ? null : changePoint(pick(mine.cases), pick(mine.sums), pick(mine.squares), errors, wide, values[one].kind === "time" ? "more" : "either");
+        const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]), last = values[one].kind === "time" ? "more" : "either";
+        const row = { timed: pick(mine.cases), sums: pick(mine.sums), squares: pick(mine.squares) }, parting = ({ timed, sums, squares }: PeriodRow) => changePoint(timed, sums, squares, errors, wide, last);
+        const point = has.length < 4 ? null : parting(row) ?? (rest && has.every((at) => rest.cases[one * count + at] >= A_FEW) ? besideOddPeriod(row, has.map((at) => meanOf(rest, one, [at])), () => A_SPELL, 0.5, parting) : null);
         // A few cases that happen to lie close together make their own spread small: that of both sides together counts too.
         // Round LM-C222: and an average of 22 cases needs more than one of a hundred: "Since Mar cases with Amount under 220,000 wait 5 days, 2.9 before" was luck.
         const own = point && [has.slice(0, point.at), has.slice(point.at)].reduce((sum, side) => sum + varianceOf(mine, one, side), 0);
@@ -437,10 +441,10 @@ export const valueText = ({ value }: Pick<ValueChange, "value">, number: number,
 /** "Since Oct 2025 cases with Plant “Lyon” typically spend 3 days between “Send order” and “Goods receipt”, 1.6 days before. The other cases spend 1.5 days, as before." */
 export const valueChangeSentence = (change: ValueChange, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => inFull(valueChangeTold(change, names, duration));
 
-export function valueChangeTold(change: ValueChange, names: readonly string[], duration: (seconds: number) => string): Told {
+export function valueChangeTold(change: ValueChange, names: readonly string[], duration: (seconds: number) => string, shares?: (deed: CaseDeed) => string): Told {
   const { value, group, since, median: [before, now], others, also, beside: along, origins } = change, said = (number: number) => valueText(change, number, duration), rest = others?.map(said), gap = now - before;
   const beside = rest && (rest[0] === rest[1] ? `${rest[1]}, as before` : `${rest[1]}, ${rest[0]} before`);
-  const from = origins?.length ? originShares(origins, names) : "";
+  const from = origins?.length ? originShares(origins, names, shares) : "";
   if (value.kind === "time") {
     const hands = change.hands ? handsText(change.hands, names, group !== null) : change.doer ? doerText(change.doer, names, duration) : "";
     // Round LM-C248: "52 minutes, 45 before" is true of no hour where the nights take two hours and the days what they did.

@@ -144,7 +144,7 @@ const listed = (names: readonly string[], most = NAMED): string => {
   return more ? `${told.join(", ")} and ${more} more` : told.length > 1 ? `${told.slice(0, -1).join(", ")} and ${told[told.length - 1]}` : told[0];
 };
 /** Whether it takes fewer words to say who does not go there. */
-const allButOne = ({ rest, cases, held, othersHeld }: OnlyTheirs): boolean => rest.length === 1 && held === cases && !othersHeld;
+export const allButOne = ({ rest, cases, held, othersHeld }: OnlyTheirs): boolean => rest.length === 1 && held === cases && !othersHeld;
 /**
  * "All cases with Country “CN”, “GB”, “CH” and “US” go through “Customs declared” and “Customs cleared”, none of the others. They typically take 3.8 days, the others 2.7 days."
  * "All cases but those with Change type “Emergency” go through “Change scheduled”. They typically take 11 days, those with “Emergency” 7 days."

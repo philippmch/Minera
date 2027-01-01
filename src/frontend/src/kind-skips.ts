@@ -10,7 +10,7 @@
 // of theirs on without, those of the others none, and as no one of the six stands out nothing was said. Nor was it known whom the step is for, as a third of the
 // large claims are refused and never come to where it is asked for: where no kind of case is found among all, it is looked for among those that came that far.
 import { errorsAmong } from "./chance";
-import { kindColumns, NO_VALUE, saysOpinion } from "./case-columns";
+import { kindColumns, NO_VALUE, saysOpinion, type CaseColumn } from "./case-columns";
 import { sharesApart } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import { givenAfter } from "./given-late";
@@ -46,6 +46,19 @@ interface Kind { label: string; words: string; holds: Uint8Array; apart: number;
 
 const amountGivenAfter = (traces: readonly Trace[], id: string) => { const [level, key] = id.split(/:(.*)/su); return level === "case" || level === "event" ? givenAfter(traces, { level, key }) : null; };
 
+/**
+ * Round ST: the columns whose values say what came of something on a case's way ("Result", "Decision"), which make no kind of case of their own, and after which steps they
+ * came. One laboratory doctor of five leaves out the call to the ward in 45% of the critical results, the others never; nothing was said of it, as nobody knew whom the call is for.
+ */
+function foundOnTheWay(columns: readonly (readonly [string, CaseColumn])[], traces: readonly Trace[], kinds: ReadonlySet<CaseColumn>): { column: CaseColumn; after: (step: number) => boolean }[] {
+  return columns.flatMap(([id, column]) => {
+    if (!id.startsWith("event:") || kinds.has(column) || column.values.length < 2 || column.values.length > MOST_VALUES || saysOpinion(column.label)) return [];
+    const after = amountGivenAfter(traces, id);
+    // One that stands in every row from the first on was filled in when all was over, or is not known to have been there before the step.
+    return after ? [{ column, after }] : [];
+  });
+}
+
 /** `apart`: the systems and those outside, by their names in small letters. */
 export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: ReadonlySet<string>): Slices<HandsNext[]> {
   const { names, offsets, steps, ids, people, columns, amounts } = table, width = names.length, size = ids.length;
@@ -57,8 +70,9 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
   const asked = names.map((_, step) => step).filter((step) => often[step] >= FEWEST && often[step] < SOME_ONLY * finished);
   if (!asked.length) return [];
   const values = kindColumns(columns, people?.names ?? []).filter((column) => column.values.length <= MOST_VALUES && !column.late && !saysOpinion(column.label));
+  // Round ST: and what was found out about a case on its way, for the steps that come after: the ward is called about a critical result.
   // The cases by each amount, from the lowest up.
-  const traces = casesOfTable(table), numbers: { label: string; /** Round SS: whether it is known only after a step: what is paid in the end is not what its approval was asked for. */ after: (step: number) => boolean; last: Float64Array; order: ReturnType<typeof orderOf> }[] = [];
+  const traces = casesOfTable(table), findings = traces ? foundOnTheWay([...columns ?? []], traces, new Set(values)) : [], numbers: { label: string; /** Round SS: whether it is known only after a step: what is paid in the end is not what its approval was asked for. */ after: (step: number) => boolean; last: Float64Array; order: ReturnType<typeof orderOf> }[] = [];
   // Round SS: and by a number that each case has one of, whatever its name says ("Estimate").
   for (const { id, label, last, likely, added, running: balance } of amounts?.columns ?? []) if ((likely !== null || added === null) && !balance) { numbers.push({ label, after: (traces && amountGivenAfter(traces, id)) ?? (() => false), last, order: orderOf(last).filter((index) => over[index] && !Number.isNaN(last[index])) }); yield; }
   const found: (HandsNext & { weight: number })[] = [], staff = (staffed?.names ?? []).map((name) => !apart.has(name));
@@ -87,7 +101,7 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
   function meantFor(step: number, does: Uint8Array, over: Uint8Array, finished: number): Kind | null {
     let best: Kind | null = null;
     const total = does.reduce((sum, own, index) => sum + (over[index] ? own : 0), 0);
-    for (const { label, values: texts, of } of values) {
+    for (const { label, values: texts, of } of [...values, ...findings.filter(({ after }) => !after(step)).map(({ column }) => column)]) {
       const all = new Float64Array(texts.length), held = new Float64Array(texts.length);
       for (let index = 0; index < size; index++) if (over[index] && of[index] < texts.length && of[index] !== NO_VALUE) { all[of[index]]++; held[of[index]] += does[index]; }
       const own = texts.map((_, value) => value).filter((value) => all[value] > 0 && held[value] >= MEANT * all[value]);

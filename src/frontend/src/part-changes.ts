@@ -13,6 +13,7 @@ import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type Grou
 import { changePoint, fewMake, halfWords } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { besideOddPeriod } from "./odd-period";
 import type { LogCases } from "./over-time";
 import { withSameWorkSlices } from "./same-work";
 import { goneWithout, mainlyFrom, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
@@ -64,6 +65,8 @@ const STAYS_BESIDE = 0.35;
 const A_SPELL = 0.2;
 /** Of one kind the others there must be in each period, and the part of its cases that must be of such kinds. */
 const BESIDE = 5, SHARED = 0.8;
+/** Round ST: the part of a person's change from which on it only comes of the kinds of case they get since then. */
+const OF_THEIR_KINDS = 0.6;
 /** Of a step's change, how much there may be among the cases outside a column's part for it to lie in that part. */
 const STILL = 0.25;
 
@@ -123,18 +126,37 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     return true;
   }
   /**
+   * Round ST: since June normal blood counts are released by themselves, and a laboratory's doctors see the cultures, which take a day and a half, and few others: "Since Jun 2026 cases
+   * “Dr. Otte” worked on take 5.7 hours longer", and the same of three colleagues. Nobody is told of for what only comes of the kinds of case they get now: how long each kind took them before says how much.
+   */
+  function* getsOtherCases({ part, own, usable, start }: Candidate): Slices<boolean> {
+    if (part.by !== "resource") return false;
+    const side = new Int8Array(periods.length).fill(-1), sides = (values: readonly number[]) => [false, true].map((late) => usable.reduce((total, at) => total + (at >= start === late ? values[at] : 0), 0));
+    for (const at of usable) side[at] = Number(at >= start);
+    const cases = sides(own.timed), sums = sides(own.sums), gap = sums[1] / cases[1] - sums[0] / cases[0];
+    for (const { of: kind, values } of kindColumns(table.columns, table.people?.names ?? []).filter((column) => column.tells && !column.late)) {
+      const width = values.length, times = [new Float64Array(width), new Float64Array(width)], took = new Float64Array(width);
+      yield* inChunks(part.cases.length, (from, until) => { for (let place = from; place < until; place++) {
+        const index = part.cases[place], at = of[index] < 0 ? -1 : side[of[index]], value = kind[index];
+        if (at < 0 || value >= width || told[index] || Number.isNaN(seconds[index])) continue;
+        times[at][value]++;
+        if (!at) took[value] += seconds[index];
+      } });
+      // Of the kinds they had before as well.
+      let moved = 0, known = 0;
+      for (let value = 0; value < width; value++) if (times[0][value] >= BESIDE) { known += times[1][value]; moved += (times[1][value] / cases[1] - times[0][value] / cases[0]) * (took[value] / times[0][value] - sums[0] / cases[0]); }
+      if (known >= SHARED * cases[1] && moved / gap >= OF_THEIR_KINDS) return true;
+    }
+    return false;
+  }
+  /**
    * Round SS: a hailstorm in March brought claims that take a week more, in every workshop. One of them has needed nine days more since June, and as its cases of March had
    * taken as long nothing was told of it, but that "cases with Claim type “Collision” take 2.8 days longer". So where the others had such a month, it is looked for beside them.
    */
   function withoutSpell(own: Sums, rest: Sums, usable: readonly number[]): ReturnType<typeof changePoint> {
-    const shown = usable.filter((at) => rest.timed[at] >= BESIDE), usual = middleOf(ascending(shown.map((at) => rest.sums[at] / rest.timed[at])));
-    if (shown.length < usable.length || !shown.some((at) => Math.abs(rest.sums[at] / rest.timed[at] - usual) >= A_SPELL * usual)) return null;
-    const less = usable.map((at) => rest.sums[at] / rest.timed[at] - usual), timed = usable.map((at) => own.timed[at]);
-    const split = changePoint(timed, usable.map((at, place) => own.sums[at] - less[place] * own.timed[at]), usable.map((at, place) => own.squares[at] - 2 * less[place] * own.sums[at] + own.timed[at] * less[place] ** 2), ERRORS, undefined, "more");
-    // A spell is over by then: where the others are quicker for good since a month, this part did not get slower. And its own cases must take longer as they are.
-    if (!split || less.some((gap, place) => place >= split.at && Math.abs(gap) >= A_SPELL / 2 * usual)) return null;
-    const beside = split.mean[1] - split.mean[0];
-    return Math.sign(beside) * held(own, rest, usable, usable[split.at]).gap >= 0.5 * Math.abs(beside) ? split : null;
+    if (usable.some((at) => rest.timed[at] < BESIDE)) return null;
+    const pick = (values: readonly number[]) => usable.map((at) => values[at]);
+    return besideOddPeriod({ timed: pick(own.timed), sums: pick(own.sums), squares: pick(own.squares) }, usable.map((at) => rest.sums[at] / rest.timed[at]), (usual) => A_SPELL * usual, 0.5, ({ timed, sums, squares }) => changePoint(timed, sums, squares, ERRORS, undefined, "more"));
   }
   const whole = yield* tally(null, every);
   let parts = [...all];
@@ -155,7 +177,7 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     likely.sort((a, b) => b.weight - a.weight);
     let best: { change: PartChange; part: LogPart } | null = null;
     for (const item of likely) {
-      if (!(yield* lastsBeside(item))) continue;
+      if (!(yield* lastsBeside(item)) || (yield* getsOtherCases(item))) continue;
       const change = yield* changeOf(item);
       if (change) { best = { part: item.part, change }; break; }
     }

@@ -154,7 +154,8 @@ describe("round SS: the first page", () => {
     expect(lines[0]).toMatch(/^Since Jun 2026 cases with Workshop “Carfix” take [\d.]+ days longer: /);
     expect(lines).toContainEqual(expect.stringContaining("started in Mar 2026 were ones with Claim type “Hail”"));
     expect(lines).toContainEqual(expect.stringMatching(/^With Estimate of 10,000 or more, .* with Team “West” it is left out in/));
-    expect(lines.filter((line) => line.startsWith("Since Jun 2026 cases with Claim type"))).toHaveLength(1);
+    // Round ST: until then the collisions, most of which that workshop repairs, were named for its longer repairs.
+    expect(lines.filter((line) => line.startsWith("Since Jun 2026 cases with Claim type"))).toEqual([]);
   }, 60_000);
   it("names who was away below what else there is to say", () => {
     const shown = firstPage(claims(6000)), line = shown.find(({ text }) => plainText(text).startsWith("M. Sommer did nothing"));

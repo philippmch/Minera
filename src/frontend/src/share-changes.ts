@@ -9,17 +9,18 @@
 // first count against what is told (a step is taken less often only if they all get to it yet), the second are left out.
 import { moreAfterText, type MoreAfter } from "./change-hands";
 import { asSoonSlices, BEFORE, shareHoldsSlices, SINCE, statusAsSoonSlices, type AsSoon, type Doing, type SideOf } from "./as-soon";
-import { saysOutcome } from "./case-columns";
+import { kindColumns, saysOutcome } from "./case-columns";
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import type { LastDone } from "./last-done";
 import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, type TargetResult } from "./case-target";
 import { looksLikeDate } from "./csv-column-guess";
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
-import { changePoint } from "./group-overview";
+import { changePoint, type ChangePoint } from "./group-overview";
 import { leastGap } from "./least-gap";
 import { BY_ITSELF, A_FEW, FEWEST, sinceWords, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
+import { besideOddPeriod, type PeriodRow } from "./odd-period";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { sameEndSlices } from "./same-ends";
@@ -202,6 +203,8 @@ function* recentOf({ later, ahead, open }: Deeds, { recent, of }: CasePeriods, {
 
 interface Candidate { deed: number; part: LogPart | null; before: number[]; after: number[]; gap: number; weight: number; usable: number[]; own: Tally; rest: Tally | null; /** Round LM-C194: whether it is only told as its part is known to differ, and by a change of this many standard errors. */ since?: (errors: number) => boolean; /** Round LM-C302: seen only with periods many of whose cases may yet do it. */ early?: true; }
 
+/** Round ST: how far off their usual share the others must be in a period for it to be an odd one (odd-period.ts). */
+const A_SPELL = 0.05;
 /** Round LM-C305: how near what more cases do must come to what fewer do, and how sure it must be beside that, for it to be told in its place. */
 const AS_MANY_MORE = 0.25, NEARLY_AS_SURE = 0.7;
 /** What cases do more or less often since some period, the clearest first: `most` findings at most, none that the ones before it explain. */
@@ -237,7 +240,12 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
         if (might.reduce((one, other) => one + other, 0) < HOLDERS || total === sum(own.all, usable)) continue;
         // Round SR: the last period speaks by itself only where no later one that is nearly over says more.
         const last = !known && !early && over(deed, MAY_YET).length > usable.length ? null : "either";
-        const splitBy = (errors: number) => { const more = changePoint(all, does, does, errors, wide, last), fewer = more && more.mean[1] > more.mean[0] ? null : changePoint(all, might, might, errors, wide, last); return more && more.mean[1] > more.mean[0] ? more : fewer && fewer.mean[1] < fewer.mean[0] ? fewer : null; };
+        const splitBy = (errors: number) => {
+          const among = (find: (does: readonly number[], fewer: boolean) => ChangePoint | null) => { const more = find(does, false), fewer = more && more.mean[1] > more.mean[0] ? null : find(might, true); return more && more.mean[1] > more.mean[0] ? more : fewer && fewer.mean[1] < fewer.mean[0] ? fewer : null; };
+          const parting = ({ timed, sums, squares }: PeriodRow) => changePoint(timed, sums, squares, errors, wide, last);
+          // Round ST: or beside the others, where these had an odd month.
+          return among((held) => parting({ timed: all, sums: held, squares: held })) ?? (rest && usable.every((at) => rest.all[at] >= FEWEST) ? among((held, fewer) => besideOddPeriod({ timed: all, sums: held, squares: held }, usable.map((at) => shareOf(rest, deed, [at], fewer)), () => A_SPELL, 1, parting)) : null);
+        };
         const differs = rest !== null && differ(own, rest, deed, usable), sure = splitBy(errors), split = sure ?? (differs ? splitBy(ERRORS_SINCE) : null);
         if (differs && !counted) { differing++; counted = true; }
         if (!split || Math.min(...split.cases) < FEWEST || Math.max(split.mean[0] * split.cases[0], split.mean[1] * split.cases[1]) < HOLDERS) continue;
@@ -840,6 +848,8 @@ const TIMED = 20;
 const HARDLY_ANY = 0.01;
 /** Round LM-C266: of the cases that do a step, the part that comes to the one after it, and of the others the part from which on they are as far. */
 const GOES_ON = 0.9, AS_FAR_ON = 0.75;
+/** Round ST: the part of what the cases that do it take longer that their kinds took longer before. */
+const OF_THEIR_KIND = 0.6;
 /** Round LM-C104: the finding with what it comes to: of the cases started since then, how long those take that do it, and the others. */
 export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<LogCases, "table" | "running" | "later" | "goOn">, { periods, of, seconds, recent }: CasePeriods): Slices<ShareChange> {
   const { deed, group } = change;
@@ -848,7 +858,7 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
   // Round LM-C266: of a step given up those that still did it are the ones that began first: how long either took says nothing of it.
   // Round LM-C302: nor where many of the others still run.
   if (change.lastDone || change.atLeast) return change;
-  const count = [0, 0], sums = [0, 0], squares = [0, 0], doing = yield* deedSlices(deed, table);
+  const count = [0, 0], sums = [0, 0], squares = [0, 0], doing = yield* deedSlices(deed, table), sides = new Int8Array(doing.length).fill(-1);
   // Round LM-C137: which cases came is known of the last months too, how long they take is not.
   const started = periods.map(() => 0), still = periods.map(() => 0);
   yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) if (of[index] >= 0) { started[of[index]]++; if (running[index] === RUNNING) still[of[index]]++; } });
@@ -866,12 +876,34 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
     const since = of[index] >= change.at;
     if (replaced ? !since ? !replaced[index] : !doing[index] : beyond ? !beyond.comes[index] || !since && (doing[index] === 1 || without >= TIMED) : !since) continue;
     const side = (replaced ? since : doing[index]) ? 0 : 1, took = seconds[index];
-    count[side]++; sums[side] += took; squares[side] += took * took;
+    sides[index] = side; count[side]++; sums[side] += took; squares[side] += took * took;
   } });
   const does = sums[0] / count[0], others = sums[1] / count[1];
   // Round LM-C261: "1.1 hours on average since then, 0 seconds without it": those without it stopped at their first step.
   const told = Math.min(...count) >= TIMED && Math.min(does, others) > HARDLY_ANY * Math.max(does, others) && Math.abs(does - others) >= Math.max(leastGap(table), 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
-  return told ? { ...change, takes: [does, others], ...(beyond ? { takesTo: beyond.step } : {}) } : change;
+  return told && !(yield* asTheirKindsTook(does - others)) ? { ...change, takes: [does, others], ...(beyond ? { takesTo: beyond.step } : {}) } : change;
+
+  /**
+   * Round ST: since August normal results are released by themselves, in the chemistry and the blood counts. "Those with “Released automatically” take 19 hours less: 2.9 hours
+   * on average since then, 22 hours without it": the others are the cultures, which had taken a day and a half all along. So where the kinds of case that do it were as much
+   * quicker (or slower) than the kinds that do not before any of them did, nothing is said of how long they take.
+   */
+  function* asTheirKindsTook(gap: number): Slices<boolean> {
+    if (deed.kind === "of" || replaced) return false;
+    for (const column of kindColumns(table.columns, table.people?.names ?? [])) {
+      if (column.late || !column.tells) continue;
+      const width = column.values.length, cases = [new Float64Array(width), new Float64Array(width)], before = new Float64Array(width), took = new Float64Array(width);
+      yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) {
+        const value = column.of[index];
+        if (value >= width) continue;
+        if (sides[index] >= 0) cases[sides[index]][value]++;
+        if (!doing[index] && of[index] >= 0 && of[index] < change.at && counts(index)) { before[value]++; took[value] += seconds[index]; }
+      } });
+      const usual = cases.map((own) => { let known = 0, sum = 0, all = 0; own.forEach((times, value) => { all += times; if (before[value] >= TIMED) { known += times; sum += times * took[value] / before[value]; } }); return known >= GOES_ON * all && known ? sum / known : NaN; });
+      if ((usual[0] - usual[1]) / gap >= OF_THEIR_KIND) return true;
+    }
+    return false;
+  }
 }
 
 const risen = ({ cases, held }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
@@ -954,8 +986,8 @@ export function goneWithout(origins: readonly ChangeOrigin[] | undefined, mean: 
 const MOST_SAVED = 0.6, MUCH_SAVED = 0.4;
 
 /** " Most of that comes from more cases with Channel “Broker”.", of a change that is no average. */
-export const originShares = (origins: readonly ChangeOrigin[], names: readonly string[]): string =>
-  ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`;
+export const originShares = (origins: readonly ChangeOrigin[], names: readonly string[], shares: (deed: CaseDeed) => string = () => ""): string =>
+  ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => `${originWords(origin, names)}${shares(origin.deed)}`).join(" and ")}.`;
 
 /**
  * Round SG: "Since Sep cases with app_version “7.2” make up 54% of all, none before. 18% of them go through “Payment failed”, 3% of the others: 11% of all

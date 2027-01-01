@@ -1,0 +1,105 @@
+// Round ST: months in which cases waited longer at one place than before and after.
+//
+// A laboratory's centrifuge broke in March: for a month every sample stood there for two hours, 35 minutes before and after. Cases take three hours or two days, by what
+// is looked for in them, so the average of March was not far enough off for slow-spells.ts, and nothing on any page said that there had been such a month. Here the times
+// cases spend at each place of the process are held against those of the months just before and just after, as their ranks (value-changes.ts says why); what is told is the
+// middle one of each.
+import type { SpanMeasure } from "./attribute-breakdown";
+import { errorsAmong } from "./chance";
+import { meansDiffer } from "./compare";
+import { FEWEST, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { numbersOf } from "./number-list";
+import type { LogCases } from "./over-time";
+import { inChunks, type Slices } from "./slices";
+import type { SlowSpell } from "./slow-spells";
+import { ascending } from "./sorted";
+import { clearestRun, over, passes, runsOf, whenWords, type Figures, type Run, type Sums } from "./spells";
+import { middleOf } from "./timing-overview";
+import { farOver, leastTime, tells, timeNumbers, type CaseTime } from "./value-changes";
+
+/** Standard errors on each side at least, how far apart the average ranks (0 to 1) must be, and how many times as long the middle one. */
+const ERRORS = 4.5, WIDE = 0.1, TIMES = 1.5;
+/** Findings at most. */
+const TOLD = 2;
+/** So little of a part's spell may lie in the others for it to be that part's. */
+const STILL = 0.3;
+
+const apart = (errors: number) => (a: Figures, b: Figures) => Math.abs(a.mean - b.mean) >= WIDE && meansDiffer(a.sum, a.square, a.cases, b.sum, b.square, b.cases, errors);
+
+interface Found { one: number; part: LogPart | null; run: Run; }
+
+/** The times between steps that were longer (or shorter) for some months, in all cases or in a part of them, the clearest first; with what each case spent there, NaN where it did not come. */
+export function* waitSpellSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "later">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure): Slices<{ spell: SlowSpell; spent: Float64Array }[]> {
+  const { periods, of } = when;
+  // Of days and hours the weekend and the night would be told.
+  if (!passes(periods)) return [];
+  const { values, until, which, numbers, ranks, open, yet, odds } = yield* timeNumbers(cases, measure), size = of.length, count = periods.length, wide = values.length;
+  if (!wide) return [];
+  interface Tally { timed: Float64Array; sums: Float64Array; squares: Float64Array; open: Float64Array; all: Float64Array; }
+  function* tally(members: Int32Array | null): Slices<Tally> {
+    const cells = wide * count, to: Tally = { timed: new Float64Array(cells), sums: new Float64Array(cells), squares: new Float64Array(cells), open: new Float64Array(cells), all: new Float64Array(count) };
+    yield* inChunks(members?.length ?? size, (from, last) => { for (let place = from; place < last; place++) {
+      const index = members ? members[place] : place, at = of[index];
+      if (at < 0) continue;
+      to.all[at]++;
+      for (let next = until[index]; next < until[index + 1]; next++) { const cell = which[next] * count + at; to.timed[cell]++; to.sums[cell] += ranks[next]; to.squares[cell] += ranks[next] * ranks[next]; }
+      if (open && yet) for (let next = open[index]; next < open[index + 1]; next++) { const chance = odds ? odds[next] : NaN; if (Number.isNaN(chance) || chance >= TO_COME) to.open[yet[next] * count + at]++; }
+    } });
+    return to;
+  }
+  const row = (from: Tally, one: number): Sums => { const [start, end] = [one * count, (one + 1) * count]; return { timed: from.timed.subarray(start, end), sums: from.sums.subarray(start, end), squares: from.squares.subarray(start, end) }; };
+  const without = (all: Sums, own: Sums): Sums => { const less = (key: keyof Sums) => numbersOf(Float64Array, all[key], (value, at) => value - own[key][at]); return { timed: less("timed"), sums: less("sums"), squares: less("squares") }; };
+  const usableOf = (from: Tally, one: number) => periods.map((_, at) => at).filter((at) => from.timed[one * count + at] > 0 && from.open[one * count + at] < UNFINISHED * from.all[at]);
+  const gapOf = (own: Sums, { within, around }: Run) => over(own, within).mean - over(own, around).mean;
+  const middleTimes = (one: number, members: Int32Array | null, sides: readonly (readonly number[])[], left?: Uint8Array): number[] => {
+    const side = new Int16Array(count).fill(-1), lists: number[][] = sides.map(() => []);
+    sides.forEach((places, at) => { for (const place of places) side[place] = at; });
+    for (let place = 0; place < (members?.length ?? size); place++) {
+      const index = members ? members[place] : place, at = of[index] < 0 ? -1 : side[of[index]];
+      if (at >= 0 && !left?.[index]) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) lists[at].push(numbers[next]);
+    }
+    return lists.map((list) => list.length ? middleOf(ascending(list)) : NaN);
+  };
+
+  const whole = yield* tally(null), tries = runsOf(count) * wide, none = new Set<number>(), found: (Found & { weight: number })[] = [], least = leastTime(when), rows = values.map((_, one) => row(whole, one));
+  const add = (one: number, part: LogPart | null, run: Run) => {
+    const [around, within] = middleTimes(one, part?.cases ?? null, [run.around, run.within]), middle = [around, within] as const, far = Math.max(around, within) >= TIMES * Math.min(around, within);
+    if (far && tells(values[one], middle) && (Math.abs(within - around) >= least || farOver(middle))) found.push({ one, part, run, weight: run.weight });
+  };
+  values.forEach((_, one) => { const run = clearestRun(rows[one], usableOf(whole, one), apart(Math.max(ERRORS, errorsAmong(tries))), none); if (run) add(one, null, run); });
+  const errors = Math.max(ERRORS, errorsAmong(Math.max(1, tries * parts.length)));
+  for (const part of parts) {
+    const own = yield* tally(part.cases);
+    for (let one = 0; one < wide; one++) {
+      const mine = row(own, one), run = clearestRun(mine, usableOf(own, one), apart(errors), none);
+      if (!run) continue;
+      const rest = without(rows[one], mine);
+      if (Math.min(over(rest, run.within).cases, over(rest, run.around).cases) >= FEWEST && Math.sign(run.mean[1] - run.mean[0]) * gapOf(rest, run) <= STILL * Math.abs(run.mean[1] - run.mean[0])) add(one, part, run);
+    }
+    yield;
+  }
+  found.sort((a, b) => b.weight - a.weight);
+  const told: Found[] = [], meet = (a: Run, b: Run) => a.within.some((at) => b.within.includes(at));
+  for (const item of found) {
+    // One month's trouble is told once, at the place where it shows most; and that all waited longer there is a part's where the others did not.
+    if (told.length < TOLD && !told.some((other) => meet(other.run, item.run) && (other.one === item.one || next(values[other.one] as CaseTime, values[item.one] as CaseTime)))) told.push(item.part ? item : found.find((other) => other.part && other.one === item.one && meet(other.run, item.run)) ?? item);
+  }
+  const out: { spell: SlowSpell; spent: Float64Array }[] = [];
+  for (const { one, part, run: { within, around } } of told) {
+    const value = values[one] as CaseTime, members = part?.cases ?? null, inside = new Set(within), spent = new Float64Array(size).fill(NaN), behind: number[] = [], timed = [0, 0], left = part && new Uint8Array(size);
+    if (left) for (const index of part.cases) left[index] = 1;
+    yield* inChunks(size, (from, last) => { for (let index = from; index < last; index++) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) spent[index] = numbers[next]; });
+    const beside = new Set(around);
+    for (let index = 0; index < size; index++) if (!Number.isNaN(spent[index]) && (!left || left[index])) { if (inside.has(of[index])) { behind.push(index); timed[1]++; } else if (beside.has(of[index])) timed[0]++; }
+    const mean = middleTimes(one, members, [around, within]) as [number, number], each = middleTimes(one, members, periods.map((_, at) => [at])), counted = new Set(usableOf(members ? yield* tally(members) : whole, one));
+    const cases = numbersOf(Int32Array, count, () => 0);
+    for (let index = 0; index < size; index++) if (of[index] >= 0 && !Number.isNaN(spent[index]) && (!left || left[index])) cases[of[index]]++;
+    out.push({ spent, spell: {
+      group: part?.group ?? null, when: whenWords(within, periods), from: periods[within[0]].from!, cases: [timed[0], timed[1]], mean, others: left && middleTimes(one, null, [around, within], left) as [number, number], wait: value, reasons: [{ ...value, gap: mean[1] - mean[0] }],
+      periods: periods.map(({ name }, at) => ({ name: name.short, cases: cases[at], mean: each[at], usable: counted.has(at), within: inside.has(at) })), behind: Int32Array.from(behind), within, around,
+    } });
+  }
+  return out;
+}
+
+const next = (a: CaseTime, b: CaseTime) => [b.from, b.to].some((step) => step !== null && (step === a.from || step === a.to));
