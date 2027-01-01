@@ -17528,7 +17528,7 @@ What changed:
 - attribute-breakdown.ts: `standOutSlices` joins neighbouring ranges, `wholeCases` goes by a range's name.
 
 Checked: on the purchases in the browser, by hand: the counts beside the vendors, "Pick all 100 with “v12”" (1,201 cases), and a range of 100 to 400 (22,616 cases, the same as counted from the file). The report and a phone's width were looked at.
-Each of 16 rules was switched off once and makes a test fail (mut.py; two had no test at first, and a constant no test could tell was taken out again).
+Each of the about 15 new rules was switched off once and makes a test fail (mut.py, which holds the last four of them; two had no test at first, and a constant no test could tell was taken out again).
 The whole frontend test run in six shards: 17,696 of 17,697; the one failure was a mistake of the round (the new Excel sheet had no line on the cover), fixed. compare.ts, group-overview.ts and workbook-cover.ts changed a little during that run, so the 236 test files that use them ran again on the final code: 3,389 of 3,389. The whole suite was not run again. Type check clean.
 C++: the new test of the route and 14 server tests that deal with filters pass. The other server tests and the core library's were not built (nothing in the library changed), and there was no replay.
 
