@@ -9,7 +9,7 @@ import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, sharedByAll, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
-  logStartSource,
+  logStartSource, type SpanMeasure,
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
@@ -67,6 +67,19 @@ const remembered: { picked: string | null; step: number | null; dueSteps: Map<st
 const wholeLog: { id: string | null; counts: WholeLogCounts | null; source: readonly Trace[] | null; activities: readonly string[]; lists: WholeLogCounts["lists"] | undefined } = { id: null, counts: null, source: null, activities: [], lists: undefined };
 /** Round NM: the counts under way after a Keep that came before them. The filter goes ahead, and its view says the shares once they are there. */
 let countingWhole: { id: string; done: Promise<void> } | null = null;
+type UncountedLog = { id: string; traces: readonly Trace[]; activities: readonly string[]; measure: SpanMeasure | undefined; counted: readonly AttributeBreakdown[] | null };
+/** Round SM: the log as opened while its counts are still to come: whoever set a filter in the Filters panel in the first seconds was never told what sets those cases apart. */
+let uncounted: UncountedLog | null = null;
+const keepCounts = (counts: WholeLogCounts, { id, traces, activities }: Pick<UncountedLog, "id" | "traces" | "activities">) => { Object.assign(wholeLog, { counts, id, source: traces, activities, lists: counts.lists }); if (uncounted?.id === id) uncounted = null; };
+/** Round NM: beside the filter: on 913,000 events of 24 columns the page stood still for 2.6 s before the filter was even sent. */
+function countBeside(log: UncountedLog): void {
+  const { id, traces, activities, measure, counted } = log;
+  Object.assign(wholeLog, { counts: null, id, source: traces, activities, lists: counted ? new Map(counted.flatMap((entry) => entry.list ? [[`${entry.level}:${entry.key}`, entry.list.separator] as const] : [])) : undefined });
+  uncounted = null;
+  const mine = { id, done: inSlices(function* () { return yield* wholeLogCountSlices(traces, counted ?? (yield* attributeBreakdownSlices(traces, { measure }))); }())
+    .then((counts) => { if (countingWhole === mine) keepCounts(counts, log); }, () => { if (countingWhole === mine) wholeLog.source = null; }).finally(() => { if (countingWhole === mine) countingWhole = null; }) };
+  countingWhole = mine;
+}
 
 /** Values shown before "Show all". */
 const SHOWN = 8;
@@ -170,18 +183,17 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Counted when the browser is idle after the panel shows (half a second on 100,000 cases), or at once when a Keep comes first.
   const countsWhole = !filtered && wholeId !== undefined && traces.length > 0;
   const keptWhole = () => wholeLog.source === traces && wholeLog.id === wholeId;
-  const setWhole = (counts: WholeLogCounts) => { wholeLog.counts = counts; wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities; wholeLog.lists = counts.lists; };
+  const setWhole = (counts: WholeLogCounts) => keepCounts(counts, { id: wholeId!, traces, activities });
   const keepWhole = () => {
     if (!countsWhole || keptWhole()) return;
     // A Keep before the columns were counted (or the whole log's counts kept) counts them now.
     if (small) { setWhole(wholeLogCounts(traces, counted ?? attributeBreakdowns(traces, { measure }))); return; }
-    // Round NM: beside the filter: on 913,000 events of 24 columns the page stood still for 2.6 s before the filter was even sent.
-    wholeLog.counts = null; wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities;
-    wholeLog.lists = counted ? new Map(counted.flatMap((entry) => entry.list ? [[`${entry.level}:${entry.key}`, entry.list.separator] as const] : [])) : undefined;
-    const mine = { id: wholeId!, done: inSlices(function* () { return yield* wholeLogCountSlices(traces, counted ?? (yield* attributeBreakdownSlices(traces, { measure }))); }())
-      .then((counts) => { if (countingWhole === mine) setWhole(counts); }, () => { if (countingWhole === mine) wholeLog.source = null; }).finally(() => { if (countingWhole === mine) countingWhole = null; }) };
-    countingWhole = mine;
+    countBeside({ id: wholeId!, traces, activities, measure, counted });
   };
+  useEffect(() => {
+    if (countsWhole && !keptWhole()) uncounted = { id: wholeId!, traces, activities, measure, counted };
+    else if (filtered && uncounted && uncounted.id === wholeId) countBeside(uncounted);
+  });
   const [, setWholeThere] = useState(0);
   useEffect(() => {
     if (!filtered || countingWhole?.id !== wholeId) return;

@@ -1,5 +1,6 @@
 // Round QQ: why the slowest cases take so long. Timing had a table of the ten slowest, and the waits that add up to most over all
 // cases; what makes a slow case slow is neither: of 457 slow claims 106 had waited for one repair shop's estimate, and nothing said so.
+import { isGiven, type Given } from "./given-steps";
 import { saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseSpanSlices } from "./case-groups";
 import { kindColumns, NO_VALUE, saysOutcome } from "./case-columns";
@@ -308,7 +309,7 @@ export interface SlowBeside {
 /** Each group needs so many slow cases for their reasons to be held against each other. */
 const SLOW_BESIDE = 12;
 /** Null where hardly any case of one of them is slow, or the slow ones say no reason. `given`: a step all cases of one go through. */
-export function* slowBesideSlices(cases: Pick<LogCases, "table" | "running">, sides: CaseSides, measure: SpanMeasure, given: number | null): Slices<SlowBeside | null> {
+export function* slowBesideSlices(cases: Pick<LogCases, "table" | "running">, sides: CaseSides, measure: SpanMeasure, given: Given): Slices<SlowBeside | null> {
   const { table, running } = cases, compared = running.map((state, index) => sides[index] ? state : RUNNING), { seconds } = yield* caseSpanSlices(table, measure);
   const found = yield* slowCasesOf({ table, running: compared }, seconds, measure);
   if (!found) return null;
@@ -316,7 +317,7 @@ export function* slowBesideSlices(cases: Pick<LogCases, "table" | "running">, si
   for (let index = 0; index < sides.length; index++) if (sides[index] && running[index] !== RUNNING && !Number.isNaN(seconds[index])) over[sides[index] - 1]++;
   for (const index of found.slow) slow[sides[index] - 1]++;
   if (Math.min(...slow) < SLOW_BESIDE) return null;
-  const reasons = found.reasons.filter((reason) => !(reason.kind === "through" && reason.step === given)), errors = errorsAmong(reasons.length);
+  const reasons = found.reasons.filter((reason) => !(reason.kind === "through" && isGiven(given, reason.step))), errors = errorsAmong(reasons.length);
   const rows = reasons.map((reason) => { const own: [number, number] = [0, 0]; for (const index of reason.cases) own[sides[index] - 1]++; return { words: deedWords(reason, table.names), cases: own, last: reason.kind === "rest" || reason.kind === "steps", notable: reason.kind !== "rest" && sharesApart(own[0], slow[0], own[1], slow[1], errors) }; });
   const gap = ({ cases: [a, b] }: (typeof rows)[number]) => Math.abs(a / slow[0] - b / slow[1]);
   return rows.length ? { limit: found.limit, far: found.far, slow, over, rows: rows.sort((a, b) => Number(a.last) - Number(b.last) || gap(b) - gap(a)).map(({ words, cases, notable }) => ({ words, cases, notable })) } : null;

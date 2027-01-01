@@ -28,7 +28,7 @@ const FarCells = ({ far }: { far: FarCounts & Partial<Pick<NonNullable<OverviewR
   return <td key={at} className={far.apart?.left[at] ? more ? "num compare-more" : "num compare-less" : "num"} title={`${count(came)} of ${count(far.of[at])} cases come to it; ${count(far.left[at])} go no further`}>{far.of[at] ? shareCell(came, far.of[at]) : "–"}{far.left[at] > 0 && <small>{far.apart?.left[at] ? <b>{shareCell(far.left[at], far.past[at])} leave off</b> : <>{shareCell(far.left[at], far.past[at])} leave off</>}</small>}</td>; })}</>;
 
 /** Round LM-C67: every group of a grouping side by side: how long its cases take and what that time is made up of. */
-export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, changes, duration, working, actions, onPick, onPickOf, onPart }: {
+export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, changes, duration, working, actions, ticked, onPick, onPickOf, onPart }: {
   overview: GroupOverview;
   /** What the groups tell apart ("Region"). */
   label: string;
@@ -42,6 +42,8 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
   working: boolean;
   /** Round QY: what can be done about the sentences. */
   actions?: ReactNode;
+  /** Round SM: the groups ticked, and what can be done with them together. */
+  ticked?: { ids: ReadonlySet<string>; onTick: (id: string) => void; bar: ReactNode };
   /** Compare one group with the other cases. */
   onPick: (id: string) => void;
   /** Round LM-C124: compare a group of another grouping (by its id) with the other cases. */
@@ -77,10 +79,11 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         {targets.length > 0 && overview.all.running > 0 && <p className="filters-hint">Cases still running within the target are not counted for or against it.</p>}
         {board ? null : <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>}
         {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
+        {ticked && (ticked.bar || <p className="filters-hint compare-tick-hint">Click one to compare it with the other cases, or tick several to take them together.</p>)}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th>{overview.beside && <th className="num compare-time">{HELD_BESIDE}</th>}<th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>{board ? "Share of the cases that are over" : "What an average case's time is made up of"}</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
-            <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent to tell" : `${shareCell(row.running, row.cases)} still running`}</small>}</td>
+            <td className="compare-label">{ticked && <input type="checkbox" className="compare-tick" checked={ticked.ids.has(row.id)} aria-label={`Take “${row.name.short}” together with others`} onChange={() => ticked.onTick(row.id)} />}<button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent to tell" : `${shareCell(row.running, row.cases)} still running`}</small>}</td>
             {heldCells(row).map((cases, place) => <td key={place} className="num">{count(cases)}</td>)}<td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}
             {board ? <EndShare board={board} id={row.id} /> : <td className="compare-made"><div className={row.unfinished ? "period-unfinished" : undefined} style={{ width: `${100 * (row.mean || 0) / longest}%` }}>
               {told.map((_, index) => row.perCase[index] > 0 && <i key={index} title={`${words[index]}: ${time(row.perCase[index])}`} style={{ flexGrow: row.perCase[index], background: timeColor(index) }} />)}

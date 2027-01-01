@@ -192,6 +192,7 @@ import { filtersWithPhases, putPhases, withCondition } from "./phase-conditions"
 import type { CaseCondition } from "./case-conditions";
 import { type MapOf, MapOfSwitch, PhaseMap } from "./components/PhaseMap";
 import { downloadBlob } from "./download";
+import { withValues } from "./keep-groups";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
 import { followAmountPicks } from "./case-amounts";
 import { CELL, pickCell, type PickedCell } from "./compared-cell";
@@ -1750,6 +1751,8 @@ export default function App() {
   const applySearchFilters = (filters: FilterOptions & MinerOptions) => { seedForm(filters); applyFilters(filters); };
   // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
   const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+  // Round SM: the cases with any of a column's values, from Compare.
+  const filterValues = (key: string, values: readonly string[], keep: boolean) => { const filters = withValues(appliedFilters, key, values, keep); if (filters) putFilters(filters); return filters !== null; };
   // Round LM-C237: the phases of the open log; the filters and own columns that ask about one follow it when it is changed.
   const phasedLog = data ? shownLogName(data.dataset) : "", logPhases = usePhases(phasedLog), [mapOf, setMapOf] = useState<MapOf>("steps");
   const changePhases = (phases: readonly Phase[], renamed: ReadonlyMap<string, string>) => {
@@ -3001,7 +3004,7 @@ export default function App() {
       )}
       {shownTab === "compare" && !crowded && (
         <main className="layout-log">
-          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} part={partShown} filterWords={filterWords} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
+          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} part={partShown} filterWords={filterWords} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onFilterValues={source ? filterValues : undefined} onShowReport={() => selectView("report")}
             onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} onTogether={source ? openTogether : undefined} onHold={source ? holdBeside : undefined} />
         </main>
       )}

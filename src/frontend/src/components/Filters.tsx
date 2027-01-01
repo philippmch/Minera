@@ -819,6 +819,10 @@ function BusinessHoursNote({value, enabled}: {value: string; enabled: boolean}) 
   return <small className="filters-hint business-hours-note" role={field.error ? "alert" : undefined}>{field.error ?? `Counts ${field.words}.`}</small>;
 }
 
+const STEP_FIELDS = ["removeActivities", "keepActivities", "removeResources", "keepResources", "removeLifecycles", "keepLifecycles", "renameActivities", "renameResources", "renameValues", "keepHandovers", "removeHandovers", "stepConditions"] as const;
+/** Whether the filters hold something the fields under "Steps and people" set. */
+export const stepFieldsSet = (filters: FilterOptions): boolean => STEP_FIELDS.some((name) => (filters[name]?.length ?? 0) > 0) || filters.activityWithLifecycle === true || filters.attributeKey === "concept:name";
+
 // A compact, collapsible bar for the log filters and the miner settings.
 // Every apply re-mines the original upload with the full spec, so nothing
 // compounds and every setting can always be widened again.
@@ -2737,6 +2741,8 @@ export function Filters({
   const numberFieldsUsed = Boolean(initialFilters?.numericAttributeKey), spanFieldsUsed = Boolean(initialFilters?.stepSpan);
   // Round LM-C238: nor do those of the first and last step, which the conditions ask for with several steps at once.
   const endFieldsUsed = Boolean(initialFilters?.startActivities?.length || initialFilters?.endActivities?.length);
+  // Round SM: chips of every step and every person stood between what most filters are made of. They are folded unless one of them is set.
+  const stepsFieldsUsed = stepFieldsSet(initialFilters ?? {}) || (initialRemovedLifecycles?.length ?? 0) > 0 || Boolean(initialActivityWithLifecycle);
   const endFields = (
     <>
       <div className="filters-subhead">Start and end</div>
@@ -2991,62 +2997,7 @@ export function Filters({
           <ConditionFilterList conditions={conditions} onChange={setConditions} />
           {numberFieldsUsed && numberFields}
 
-          <div className="filters-subhead">Conditions combined</div>
-          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns} perCase={perCase} phases={phases}
-            schedule={linesSchedule} counts={counted?.conditions ? Object.fromEntries(linePlaces.map((place, at) => [place, counted.conditions[at]])) : {}}
-            hours={<input type="text" aria-label="Working hours for the conditions" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00" onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />} />
-
-          <div className="filters-subhead">Only some of the steps</div>
-          <CaseConditions each lines={stepLines} onChange={(next) => { setStepLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns}
-            schedule={linesSchedule} counts={counted?.steps ? Object.fromEntries(stepPlaces.map((place, at) => [place, counted.steps![at]])) : {}} hours={null} />
-
-          <div className="filters-subhead">Variants</div>
-          {variantLists.length > 0 && (
-            <div className="filters-variant-pick" data-place="variants-picked">
-              <span>
-                {variantListsKeep ? "Only the cases of " : "Without the cases of "}
-                {variantLists.length === 1 ? `the variant ${variantLists[0].join(" → ") || "(no events)"}` : `${variantLists.length} variants`}
-              </span>
-              <button type="button" className="btn-ghost" onClick={() => {setVariantLists([]); setVariantListsKeep(true);}}>Forget</button>
-            </div>
-          )}
-          <div className="filters-row" data-place="variants">
-            <label className="filters-field">
-              <span>Most common variants</span>
-              <input
-                type="number"
-                min={1}
-                placeholder="all"
-                title="Keep the cases of this many most common variants"
-                value={topVariants}
-                onChange={(e) => setTopVariants(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Min cases per variant</span>
-              <input
-                type="number"
-                min={2}
-                placeholder="none"
-                value={minFrequency}
-                onChange={(e) => setMinFrequency(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Variant coverage %</span>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                placeholder="all"
-                title="Keep the most frequent variants that together cover this share of cases"
-                value={variantCoverage}
-                onChange={(e) => setVariantCoverage(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="filters-subhead">Case length</div>
+          <div className="filters-subhead">How long cases take</div>
           {startColumn && <small className="filters-hint start-column-hint">The duration counts from each case's first step start (“{startColumn}”) to its last end, as Timing measures it.</small>}
           <div className="filters-row" data-place="length">
             <label className="filters-field">
@@ -3110,9 +3061,66 @@ export function Filters({
             </label>
           </div>
 
+          <div className="filters-subhead">Conditions combined</div>
+          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns} perCase={perCase} phases={phases}
+            schedule={linesSchedule} counts={counted?.conditions ? Object.fromEntries(linePlaces.map((place, at) => [place, counted.conditions[at]])) : {}}
+            hours={<input type="text" aria-label="Working hours for the conditions" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00" onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />} />
+
           {spanFieldsUsed && spanFields}
 
           {endFieldsUsed && endFields}
+
+          <div className="filters-subhead">Variants</div>
+          {variantLists.length > 0 && (
+            <div className="filters-variant-pick" data-place="variants-picked">
+              <span>
+                {variantListsKeep ? "Only the cases of " : "Without the cases of "}
+                {variantLists.length === 1 ? `the variant ${variantLists[0].join(" → ") || "(no events)"}` : `${variantLists.length} variants`}
+              </span>
+              <button type="button" className="btn-ghost" onClick={() => {setVariantLists([]); setVariantListsKeep(true);}}>Forget</button>
+            </div>
+          )}
+          <div className="filters-row" data-place="variants">
+            <label className="filters-field">
+              <span>Most common variants</span>
+              <input
+                type="number"
+                min={1}
+                placeholder="all"
+                title="Keep the cases of this many most common variants"
+                value={topVariants}
+                onChange={(e) => setTopVariants(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Min cases per variant</span>
+              <input
+                type="number"
+                min={2}
+                placeholder="none"
+                value={minFrequency}
+                onChange={(e) => setMinFrequency(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Variant coverage %</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                placeholder="all"
+                title="Keep the most frequent variants that together cover this share of cases"
+                value={variantCoverage}
+                onChange={(e) => setVariantCoverage(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <Advanced className="filters-more" title="Steps and people" defaultOpen={stepsFieldsUsed} hint="Drop, rename or put together steps and people, keep only some of the steps, read a step done several times in a row as one">
+          <div className="filters-more-body">
+          <div className="filters-subhead">Only some of the steps</div>
+          <CaseConditions each lines={stepLines} onChange={(next) => { setStepLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns}
+            schedule={linesSchedule} counts={counted?.steps ? Object.fromEntries(stepPlaces.map((place, at) => [place, counted.steps![at]])) : {}} hours={null} />
 
           <div className="filters-subhead">Activities and people</div>
           <div className="filters-activities" data-place="activities">
@@ -3191,6 +3199,8 @@ export function Filters({
               )}
             </div>
           )}
+          </div>
+          </Advanced>
 
           <Advanced className="filters-more" title="More log filters" hint="A range of numbers, time between two steps, the first and last step, dropping events by attribute, variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
           <div className="filters-more-body">

@@ -86,7 +86,7 @@ describe("a search kept or left out as the filters themselves (round LM-C55)", (
   it("keeps a column's value through the attribute filter, in every spelling the log has", () => {
     const filters = searchFilters(null, parse("Category: VPN"), true, context)!;
     expect(filters).toMatchObject({ attributeKey: "Category", attributeMode: "traces", keepAttributeValues: ["VPN", "vpn"] });
-    expect(describeFilters(filters)).toEqual(["only cases with Category any of “VPN” and “vpn”"]);
+    expect(describeFilters(filters)).toEqual(["only cases with Category “VPN” or “vpn”"]);
     expect(describeFilters(searchFilters(null, parse("priority: p1"), true, context)!)).toEqual(["only cases with Priority “P1”"]);
   });
   it("finds with the filters the same cases as the search, kept or left out", () => {
@@ -112,10 +112,10 @@ describe("a search kept or left out as the filters themselves (round LM-C55)", (
     const applied = { attributeKey: "Priority", attributeMode: "traces" as const, keepAttributeValues: ["P1", "P2"] };
     const filters = searchFilters(applied, parse("Step: Reopened"), false, context)!;
     expect(filters).toEqual({ ...applied, attributeConditions: [{ key: "concept:name", remove: ["Reopened"] }] });
-    expect(describeFilters(filters)).toEqual(["only cases with Priority any of “P1” and “P2”", "cases without “Reopened”"]);
+    expect(describeFilters(filters)).toEqual(["only cases with Priority “P1” or “P2”", "cases without “Reopened”"]);
     const two = searchFilters(null, parse("Category: VPN Priority: P1"), true, context)!;
     expect(two.attributeConditions).toEqual([{ key: "Priority", keep: ["P1"] }]);
-    expect(describeFilters(two)).toEqual(["only cases with Category any of “VPN” and “vpn”", "only cases with Priority “P1”"]);
+    expect(describeFilters(two)).toEqual(["only cases with Category “VPN” or “vpn”", "only cases with Priority “P1”"]);
   });
   it("goes by id for words, parts of values, dates, numbers compared, two event columns or a filter already in use", () => {
     for (const query of ["vpn", "Category: VPN vpn", "Events != 4", "Case ID: INC1", "Categry: VPN", "Duration > 1d Duration > 2d"])
@@ -200,7 +200,7 @@ describe("more columns' values on whole cases (round LM-C55)", () => {
     expect(mineFormEntries({ attributeConditions: [] }).some(([key]) => key.includes("conditions"))).toBe(false);
     expect(hasActiveFilters({ attributeConditions: conditions })).toBeTruthy();
     expect(describeFilters({ attributeConditions: conditions })).toEqual([
-      "only cases with Priority any of “P1” and “P2”", "cases with Team “North, East” on “Approve” left out", "cases with “A”", "cases without “B”"]);
+      "only cases with Priority “P1” or “P2”", "cases with Team “North, East” on “Approve” left out", "cases with “A”", "cases without “B”"]);
     expect(describeFilters({ attributeConditions: [{ key: "org:resource", keep: ["Dan Evans"] }] })).toEqual(["only cases “Dan Evans” worked on"]);
   });
   it("joins a value to a condition on the same column and step, a value kept no longer left out", () => {
@@ -219,7 +219,7 @@ describe("more columns' values on whole cases (round LM-C55)", () => {
     const html = renderToStaticMarkup(createElement(ConditionFilterList, { conditions, onChange: () => {} }));
     expect(html).toContain("Picked");
     expect(html).toContain("cases with Team “North, East” on “Approve” left out");
-    expect(html).toContain("Drop the filter: only cases with Priority any of “P1” and “P2”");
+    expect(html).toContain("Drop the filter: only cases with Priority “P1” or “P2”");
     expect(renderToStaticMarkup(createElement(ConditionFilterList, { conditions: [], onChange: () => {} }))).toBe("");
   });
   it("checks a carried condition's steps and resources on the next log", () => {

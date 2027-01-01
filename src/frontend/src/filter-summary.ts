@@ -39,6 +39,10 @@ export function workingDuration(seconds: number, dayHours: number): string {
 const names = (values: readonly string[], noun: string) =>
   values.length <= 2 ? values.map((value) => `“${value}”`).join(" and ") : `${count(values.length)} ${noun}`;
 
+/** Round SM: one of several, by name up to three ("“A”, “B” or “C”"), as groups kept together from Compare are; above that by their number. */
+const anyOf = (values: readonly string[], noun: string) => values.length > 3 || (values.length > 1 && values.join("").length > 90) ? `any of ${count(values.length)} ${noun}`
+  : values.map((value) => `“${value}”`).join(", ").replace(/, (“[^“]*”)$/, " or $1");
+
 // A time sent with the log's offset reads as typed ("2011-03-15 10:04").
 const date = (value: string) => wallInputText(value).replace("T", " ");
 
@@ -126,12 +130,12 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.endActivities?.length)
     phrases.push(`${f.endActivitiesPositive === false ? "not ending" : "ending"} with ${names(f.endActivities, "activities")}`);
   if (f.attributeKey === "concept:name" && f.attributeMode === "traces" && (f.keepAttributeValues?.length || f.removeAttributeValues?.length)) {
-    if (f.keepAttributeValues?.length) phrases.push(`cases with ${f.keepAttributeValues.length === 1 ? names(f.keepAttributeValues, "") : `any of ${names(f.keepAttributeValues, "activities")}`}`);
+    if (f.keepAttributeValues?.length) phrases.push(`cases with ${anyOf(f.keepAttributeValues, "activities")}`);
     if (f.removeAttributeValues?.length) phrases.push(`cases without ${names(f.removeAttributeValues, "activities")}`);
   } else if (f.attributeKey === "org:resource" && f.attributeMode === "traces" && !f.attributeActivity && !f.attributeValuesText
     && (f.keepAttributeValues?.length || f.removeAttributeValues?.length)) {
     // Round LM-C45: a resource's cases kept or left out from its row on the Resources view.
-    const who = (values: readonly string[]) => values.length <= 2 ? values.map((value) => `“${value}”`).join(" or ") : `any of ${names(values, "resources")}`;
+    const who = (values: readonly string[]) => anyOf(values, "resources");
     if (f.keepAttributeValues?.length) phrases.push(`only cases ${who(f.keepAttributeValues)} worked on`);
     if (f.removeAttributeValues?.length) phrases.push(`cases ${who(f.removeAttributeValues)} worked on left out`);
   } else if (f.attributeKey) {
@@ -142,10 +146,10 @@ export function describeFilters(filters: FilterOptions): string[] {
     // Round LM-C17: a value read on one step says the step ("only cases with Team “North” on “Approve”").
     const on = f.attributeActivity && f.attributeMode === "traces" ? ` on “${f.attributeActivity}”` : "";
     if (kept) phrases.push(f.attributeValuesText ? `only ${unit} with ${f.attributeKey} ${inText(f.attributeValuesText)}${on}`
-      : `only ${unit} with ${f.attributeKey} ${kept === 1 ? names(f.keepAttributeValues!, "") : `any of ${names(f.keepAttributeValues!, "values")}`}${on}`);
+      : `only ${unit} with ${f.attributeKey} ${anyOf(f.keepAttributeValues!, "values")}${on}`);
     if (dropped) phrases.push(f.attributeValuesText && !kept ? `${unit} with ${f.attributeKey} ${inText(f.attributeValuesText)}${on} left out`
       // Round LM-C55: whole cases left out read so ("cases with Category “VPN” left out").
-      : on || f.attributeMode === "traces" ? `cases with ${f.attributeKey} ${dropped === 1 ? names(f.removeAttributeValues!, "") : `any of ${names(f.removeAttributeValues!, "values")}`}${on} left out`
+      : on || f.attributeMode === "traces" ? `cases with ${f.attributeKey} ${anyOf(f.removeAttributeValues!, "values")}${on} left out`
       : `${f.attributeKey}: ${names(f.removeAttributeValues!, "values")} ${unit} removed`);
     if (!kept && !dropped) phrases.push(`${f.attributeKey} filtered`);
   }
@@ -183,7 +187,7 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.addedColumns?.length) phrases.push(`column${f.addedColumns.length === 1 ? "" : "s"} ${names(f.addedColumns.map(({ name }) => name), "columns")} added`);
   if (f.caseAttributeKey && f.keepCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText ? `only cases with ${f.caseAttributeKey} ${inText(f.caseAttributeValuesText)}`
-      : `only cases with ${f.caseAttributeKey} ${f.keepCaseAttributeValues.length === 1 ? names(f.keepCaseAttributeValues, "") : `any of ${names(f.keepCaseAttributeValues, "values")}`}`);
+      : `only cases with ${f.caseAttributeKey} ${anyOf(f.keepCaseAttributeValues, "values")}`);
   if (f.caseAttributeKey && f.removeCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText && !f.keepCaseAttributeValues?.length ? `cases with ${f.caseAttributeKey} ${inText(f.caseAttributeValuesText)} left out`
       : `${f.caseAttributeKey}: ${names(f.removeCaseAttributeValues, "values")} removed`);
@@ -362,14 +366,14 @@ export function conditionPhrases(condition: AttributeCondition): string[] {
   const out: string[] = [];
   const keep = condition.keep ?? [], remove = condition.remove ?? [];
   const on = condition.activity ? ` on “${condition.activity}”` : "";
-  const any = (values: readonly string[], unit: string) => values.length === 1 ? names(values, "") : `any of ${names(values, unit)}`;
+  const any = anyOf;
   // Round LM-C85: a case's own attribute under the name the views and the filter panel give it ("channel", not "case:channel").
   const column = condition.key.replace(/^case:(?=.)/, "");
   if (condition.key === "concept:name" && !on) {
     if (keep.length) out.push(`cases with ${any(keep, "activities")}`);
     if (remove.length) out.push(`cases without ${names(remove, "activities")}`);
   } else if (condition.key === "org:resource" && !on) {
-    const who = (values: readonly string[]) => values.length <= 2 ? values.map((value) => `“${value}”`).join(" or ") : `any of ${names(values, "resources")}`;
+    const who = (values: readonly string[]) => anyOf(values, "resources");
     if (keep.length) out.push(`only cases ${who(keep)} worked on`);
     if (remove.length) out.push(`cases ${who(remove)} worked on left out`);
   } else {

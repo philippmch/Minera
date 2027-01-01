@@ -23,6 +23,7 @@ import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHea
 import type { SlowBeside } from "./slow-where";
 import type { FlatCases } from "./flat-cases";
 import type { WithinTime } from "./late-starts";
+import { isGiven, type Given } from "./given-steps";
 import { leastGap, leastGapBeside } from "./least-gap";
 import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
@@ -255,18 +256,18 @@ export function durationFigures(compared: Pick<Comparison, "ends" | "groups" | "
 }
 
 /** Round LM-C178: the end that their durations differ by and that is told of as the reason; not one the first group was picked by (`given`). */
-const endTold = ({ ends, durationsApart, meansApart }: Pick<Comparison, "ends" | "durationsApart" | "meansApart">, given?: number | null) =>
-  !durationsApart && !meansApart || ends.behind === undefined || ends.behind === given ? undefined : ends.steps.find(({ step }) => step === ends.behind);
+const endTold = ({ ends, durationsApart, meansApart }: Pick<Comparison, "ends" | "durationsApart" | "meansApart">, given?: Given) =>
+  !durationsApart && !meansApart || ends.behind === undefined || isGiven(given, ends.behind) ? undefined : ends.steps.find(({ step }) => step === ends.behind);
 
 /**
  * Round LM-C165: whether an average case says nothing of the two: many still run, or left off before it came to the waits. How long each wait takes does.
  * Round LM-C178: or more of the one are cancelled: below "as more of them end with “Cancelled”" stood that they spend 11 days less until “Check-in”, where nobody who cancels gets.
  * Round LM-C179: or none of the one comes to the steps the others wait for.
  */
-export const eachTime = (compared: Comparison, given?: number | null): boolean => mostlyOpen(compared) || Boolean(compared.far) || endTold(compared, given) !== undefined || neverReached(compared).length > 0;
+export const eachTime = (compared: Comparison, given?: Given): boolean => mostlyOpen(compared) || Boolean(compared.far) || endTold(compared, given) !== undefined || neverReached(compared).length > 0;
 
 /** Why it is told how long each time takes, where that is how the cases end: "More of the cases shown end with “Cancelled” and never come to the waits after it, which an average case would count as time saved. " */
-export function eachTimeWhy(compared: Comparison, group: Pair<GroupName>, given?: number | null): string {
+export function eachTimeWhy(compared: Comparison, group: Pair<GroupName>, given?: Given): string {
   const end = mostlyOpen(compared) || compared.far ? undefined : endTold(compared, given), { over } = compared.ends;
   const more = end && group[end.cases[0] / over[0] > end.cases[1] / over[1] ? 0 : 1].words;
   const [beyond] = end || mostlyOpen(compared) || compared.far ? [] : neverReached(compared);
@@ -772,7 +773,7 @@ export const comparisonSentences = (...asked: Parameters<typeof comparisonLines>
 /** Round RA: a sentence, and which of the first group's cases it is about, where there are more of them than among the others (side-cases.ts). */
 export interface ComparisonLine { text: ComparisonText[]; cases?: SideCases }
 export function comparisonLines(compared: Comparison, group: Pair<GroupName>, options: {
-  duration: (seconds: number) => string; share: (part: number, whole: number) => string; given?: number | null; byDuration?: boolean;
+  duration: (seconds: number) => string; share: (part: number, whole: number) => string; given?: Given; byDuration?: boolean;
   /** Round LM-C122: the first group is the cases of one end: how far they come, and what they never get to, is no news. */ byEnd?: boolean;
   /** Round LM-C157: the filters the first group is kept by, in words. Where they name a step, one that all or none of these cases go through is what they were kept by ("0% of them go through “Question”" of approvals that came right after the entry); and so is an amount they name. */ keptBy?: readonly string[];
 }): ComparisonLine[] {
@@ -905,7 +906,7 @@ export function comparisonLines(compared: Comparison, group: Pair<GroupName>, op
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
     // Round LM-C252: "100% of them are cases with no vendor, 84% of the others" is that none of them waits for one.
-    if (kind.none && compared.steps.some(({ step, notable, cases: through }) => notable && step !== options.given && through.every((count, side) => Math.abs(compared.groups[side].cases - count - cases[side]) <= 0.02 * compared.groups[side].cases + 1))) continue;
+    if (kind.none && compared.steps.some(({ step, notable, cases: through }) => notable && !isGiven(options.given, step) && through.every((count, side) => Math.abs(compared.groups[side].cases - count - cases[side]) <= 0.02 * compared.groups[side].cases + 1))) continue;
     if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind) || ofNumber.has(kind.id)) continue;
     if (!kinds.some((other) => other.id === kind.id || other.cases[0] === cases[0] && other.cases[1] === cases[1])) kinds.push(kind);
   }
@@ -914,7 +915,7 @@ export function comparisonLines(compared: Comparison, group: Pair<GroupName>, op
   const beforeKinds = out.length, widestKind = Math.max(0, ...kinds.map(({ cases, of }) => Math.abs(cases[0] / of[0] - cases[1] / of[1])));
   for (const kind of kinds) {
     const { cases, of, steps = [] } = kind;
-    const all = steps.filter((step) => step !== options.given).sort(inOrder), more = all.length > TOGETHER ? all.length - TOGETHER + 1 : 0, named = (more ? all.slice(0, TOGETHER - 1) : all).map((step) => `“${names[step]}”`);
+    const all = steps.filter((step) => !isGiven(options.given, step)).sort(inOrder), more = all.length > TOGETHER ? all.length - TOGETHER + 1 : 0, named = (more ? all.slice(0, TOGETHER - 1) : all).map((step) => `“${names[step]}”`);
     const these = named.length ? ` It is these that go through ${more ? `${named.join(", ")} and ${more} more steps` : named.join(", ").replace(/, (“[^“]*”)$/, " and $1")}.` : "";
     out.push(about([{ b: share(cases[0], of[0]) }, " of them are cases with ", { b: kindWords(kind) }, `, ${share(cases[1], of[1])} of ${others}.${these}`], cases, of, `with ${kindWords(kind)}`, hasValue(kind.id, kind.value, kind.none === true)));
   }
@@ -949,7 +950,7 @@ export function comparisonLines(compared: Comparison, group: Pair<GroupName>, op
   const leadsTo = (from: StepShare, to: StepShare) => from.cases.every((count, side) => count > 0 && to.cases[side] <= count && to.cases[side] >= 0.8 * count) 
     && compared.times.some((time) => time.from === from.step && time.to === to.step) && compared.next.every((way) => way.from !== from.step || way.to !== to.step || way.cases.every((count, side) => count >= 0.8 * way.of[side]));
   for (const step of compared.steps) {
-    if (!step.notable || nothingMore(step.step) || otherWay(step) || step.step === options.given || theirs.has(step.step) || onTheWay.has(step.step) || instead.some((rest) => alike(rest, step.cases)) || endsTold && step.byEnds || behind?.step === step.step || endSaid(step) || never(step.cases, [a.cases, b.cases])) continue;
+    if (!step.notable || nothingMore(step.step) || otherWay(step) || isGiven(options.given, step.step) || theirs.has(step.step) || onTheWay.has(step.step) || instead.some((rest) => alike(rest, step.cases)) || endsTold && step.byEnds || behind?.step === step.step || endSaid(step) || never(step.cases, [a.cases, b.cases])) continue;
     // Round LM-C219: nor are "89% go through “CAPA completed”, 15%" and "89% go through “CAPA assigned”, 18%" two things, where a few of those assigned still run.
     const same = told.find(([first]) => alike(first.cases, step.cases)) ?? told.find((steps) => steps.some((other) => leadsTo(other, step) || leadsTo(step, other)));
     if (same) same.push(step); else if (told.length < STEPS) told.push([step]);
@@ -989,7 +990,7 @@ export function comparisonLines(compared: Comparison, group: Pair<GroupName>, op
   // Round LM-C176: "0% of them do “In progress” more than once" of those that never come to it says nothing of its own.
   // Round LM-C214: nor where it is told how often each does it.
   const inRounds = new Set(numbers.flatMap(({ round = [] }) => round));
-  for (const step of compared.steps.filter((step) => step.notableAgain && !nothingMore(step.step, true) && step.step !== options.given && step.cases[0] > 0 && !inRounds.has(step.step)).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases))) {
+  for (const step of compared.steps.filter((step) => step.notableAgain && !nothingMore(step.step, true) && !isGiven(options.given, step.step) && step.cases[0] > 0 && !inRounds.has(step.step)).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases))) {
     const same = again.find(([first]) => together(first.again, step.again));
     if (same) { if (same.length < 2) same.push(step); }
     else if (again.length < 2 && !told.some(([{ cases }]) => alike(cases, step.again)) && !ways.some(({ cases }) => together(cases, step.again))) again.push([step]);
@@ -1032,10 +1033,10 @@ function farLines(far: ComparedFar, names: readonly string[], first: string, oth
 const ENDS = 2;
 
 /** Round LM-C121: the ends the first group comes to more often, else the one it comes to less often; not the step it was picked by, nor what all of one and none of the other do. */
-function toldEnds({ steps, over }: CaseEnds, given: number | null | undefined): CaseEnds["steps"] {
+function toldEnds({ steps, over }: CaseEnds, given: Given): CaseEnds["steps"] {
   const gap = ({ cases }: CaseEnds["steps"][number]) => cases[0] / over[0] - cases[1] / over[1];
   const apart = steps.filter((end) => end.notable && Math.abs(gap(end)) < 1);
-  if (steps.some(({ step }) => step === given)) return [];
+  if (steps.some(({ step }) => isGiven(given, step))) return [];
   const more = apart.filter((end) => gap(end) > 0);
   return more.length ? more.slice(0, ENDS) : apart.slice(0, 1);
 }

@@ -4,6 +4,7 @@
 // gathers what those views show (the same functions compute it) as blocks
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
+import { isGiven, type Given } from "./given-steps";
 import { WENT_WRONG } from "./verdict-words";
 import { hardlyAny } from "./least-gap";
 import { handsTogether, handSteps } from "./who-did";
@@ -322,7 +323,7 @@ export interface ReportFindings {
   complete?: readonly ReportSectionId[];
 }
 
-export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; byEnd?: boolean; /** Round QC: see begun-before.ts. */ begunBefore?: string; }
+export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: Given; byDuration: boolean; byEnd?: boolean; /** Round QC: see begun-before.ts. */ begunBefore?: string; }
 
 const ROWS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
@@ -1718,8 +1719,8 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
-  const open = eachTime(compared, given), { far } = compared, each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
-  const numbers = (compared.numbers ?? []).filter((item) => item.notable).slice(0, ROWS), hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
+  const open = eachTime(compared, given), { far } = compared, each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => !isGiven(given, item.step) && (item.notable || item.notableAgain)).slice(0, ROWS);
+  const numbers = (compared.numbers ?? []).filter((item) => item.notable).slice(0, ROWS), hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && !isGiven(given, item.from) && !isGiven(given, item.to)).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(compared.all?.[0] ?? a.cases)} beside ${count(compared.all?.[1] ?? b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, ...(names[0].words === FILTER_NAMES[0].words ? { keptBy: f.filters } : {}) }) },

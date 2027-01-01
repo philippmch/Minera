@@ -3444,13 +3444,30 @@ a.btn-ghost { text-decoration: none; }
 .report-controls .query-actions { align-items: center; }
 .report-controls .query-actions .btn-ghost { font-size: 12px; padding: 6px 12px; }
 /* Round LM-C66: two groups of cases side by side. */
-.compare-controls { padding: 18px 0; display: grid; gap: 12px; }
+.compare-controls { scroll-margin-top: 38px; padding: 18px 0; display: grid; gap: 12px; }
 .compare-controls .timing-working-hours { margin: 0; }
 .compare-pick { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-start; }
 .compare-side { flex: 1 1 220px; min-width: 0; max-width: 420px; }
 .compare-side .filters-field { max-width: none; }
 .compare-find { display: grid; gap: 4px; margin-top: 6px; }
 .compare-find small { color: var(--ink-45); font-size: 11.5px; }
+.compare-gather-open { margin-top: 6px; font-size: 12.5px; }
+.compare-gather { display: grid; gap: 10px; justify-items: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius, 6px); }
+.compare-gather .filters-hint, .compare-controls .compare-gather .compare-part { margin: 0; }
+.compare-ticked { position: sticky; top: 38px; z-index: 20; padding: 8px 12px; background: var(--paper); border: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 4px 0 8px; font-size: 13.5px; }
+.compare-ticked .btn-ghost { font-size: 12px; padding: 6px 12px; }
+.compare-back { justify-self: start; }
+/* As high as the bar that takes its place: the rows stay where they are when the first is ticked. */
+.compare-ticked, .compare-tick-hint { box-sizing: border-box; min-height: 48px; }
+.compare-tick-hint { display: flex; align-items: center; margin: 4px 0 8px; }
+.compare-tick { width: auto; margin: 0 8px 0 0; vertical-align: -2px; }
+@media (max-width: 900px) {
+  .compare-controls { scroll-margin-top: 90px; }
+  .compare-ticked { top: 90px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  .compare-ticked > * { flex: none; }
+  .compare-tick { width: 20px; height: 20px; vertical-align: -5px; }
+  .compare-tick-hint { font-size: 13px; line-height: 1.45; }
+}
 .compare-pick .filters-field { flex: 1 1 220px; min-width: 0; max-width: 420px; }
 .compare-pick select, .compare-pick input { width: 100%; min-width: 0; box-sizing: border-box; }
 .compare-controls .query-actions { align-items: center; }

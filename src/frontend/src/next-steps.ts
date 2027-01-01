@@ -4,6 +4,7 @@
 // “Contract signed”, 14.5% of the other cases", which is as true of fewer offers made: how the cases that reached the
 // step went on was told nowhere. Each step a case may leave in several ways is looked at here, among the cases that
 // reach it.
+import { isGiven, type Given } from "./given-steps";
 import { sharesApart, type CaseSides, type Pair } from "./compare";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
@@ -75,14 +76,14 @@ export function* nextStepSlices({ names, offsets, steps, ids }: FlatCases, sides
  * The ways worth a sentence, `most` of them: one for each step they start from, the one the first group takes more often;
  * not the step the group was picked by, nor what all of one and none of the other do.
  */
-export function toldNext(ways: readonly NextShare[], given: number | null | undefined, most: number): NextShare[] {
+export function toldNext(ways: readonly NextShare[], given: Given, most: number): NextShare[] {
   const told: NextShare[] = [];
   for (const way of ways) {
     if (told.length === most) break;
     const gap = nextGap(way);
-    if (!way.notable || way.from === given || way.to === given || Math.abs(gap) === 1 || told.some(({ from }) => from === way.from)) continue;
+    if (!way.notable || isGiven(given, way.from) || isGiven(given, way.to) || Math.abs(gap) === 1 || told.some(({ from }) => from === way.from)) continue;
     // Two ways that share what is left: the one more of the first group take says it.
-    const other = gap < 0 ? ways.find((item) => item.from === way.from && item.to !== given && item.notable && nextGap(item) >= -0.8 * gap) : undefined;
+    const other = gap < 0 ? ways.find((item) => item.from === way.from && !isGiven(given, item.to) && item.notable && nextGap(item) >= -0.8 * gap) : undefined;
     told.push(other ?? way);
   }
   return told;

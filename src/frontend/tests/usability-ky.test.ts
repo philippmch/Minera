@@ -74,7 +74,7 @@ describe("the applied filters in words", () => {
     expect(describeFilters({caseDurationMin: 86400})).toEqual(["duration at least 1 day"]);
     expect(describeFilters({topVariants: 5, minLength: 3})).toEqual(["the 5 most common variants", "at least 3 events per case"]);
     expect(describeFilters(activityCaseFilter("keep_cases", ["A_ACCEPTED"]))).toEqual(["cases with “A_ACCEPTED”"]);
-    expect(describeFilters(activityCaseFilter("keep_cases", ["A", "B"]))).toEqual(["cases with any of “A” and “B”"]);
+    expect(describeFilters(activityCaseFilter("keep_cases", ["A", "B"]))).toEqual(["cases with “A” or “B”"]);
     expect(describeFilters(activityCaseFilter("remove_cases", ["A", "B", "C"]))).toEqual(["cases without 3 activities"]);
     expect(describeFilters({removeLifecycles: ["schedule", "start"]})).toEqual(["“schedule” and “start” events dropped"]);
     expect(describeFilters({startActivities: ["A"], startActivitiesPositive: false})).toEqual(["not starting with “A”"]);
