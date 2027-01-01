@@ -17502,6 +17502,46 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round ST, the two-hundred-twenty-second usability round: one odd month of everybody's no longer hides, or blames on the wrong cases, a wait or a step that changed for one part of the log; a month in which cases waited at one place is told
+(big logs/speed/memory line, on SS). Frontend only.
+
+Walked was a log of a kind not tried before: a hospital laboratory's samples (130,000 samples, 1,045,669 events; round-st/gen_lab.py). Planted among others: normal results released by themselves since August, a centrifuge broken in March, an analyser whose analyses are repeated four times as often since May, cultures that take days where the rest takes hours, one doctor who does not telephone critical results to the ward. And SS's insurance log, with more workshops and written in other ways (round-st/mkvw.py).
+
+| | before | now |
+|---|---|---|
+| A workshop that needs 12 days instead of 3 since June, in a log with a month of hail | not told, or "cases with Claim type “Collision” typically spend 3.7 days between “Repair started” and “Repair finished”, 3 days before" | "Since Jun 2026 cases with Workshop “Carfix” typically spend 12 days between “Repair started” and “Repair finished”, 3.5 days before." |
+| A step that one part does more often since June, in the same log | not told | "at least 25% … go through “Documents requested”, 15% before" |
+| The centrifuge broken in March | on no page | "Cases started in Mar 2026 typically spent 1.6 hours between “Sample received” and “Centrifuged”, 33 minutes before and after.", on Timing with its months and a button that keeps these 10,339 cases, and in the report and its workbook |
+| The analyser that repeats | not on the first page | "Since May 2026 16% of the cases with Device “CHEM-2” go through “Repeat ordered”, 3% before." |
+| Critical results nobody telephoned | not told | "With Result “Critical”, “Ward called” usually comes before “Report sent”: Dr. Pohl leaves it out in 45% of the cases, the others in none." |
+| Results released by themselves | "Those that do take 19 hours less": they are the samples that always were quick | the share is told, no time is called saved |
+| The same, its time and its share | two of the five lines on what changed | one line: the time, and "(78%, none before)" |
+
+What changed:
+- odd-period.ts (new) `besideOddPeriod`: where one period of all others lies far off, a part's row is asked beside them. It is `withoutSpell` of SS, now also for the times between two steps (value-changes.ts) and for what cases do (share-changes.ts). The figures told are the part's own.
+- wait-spells.ts (new): months in which cases waited longer (or shorter) at one place, by the ranks of the times, as cases of one log take hours or days. Not told where a slow month or a lasting change says it, where only other kinds of cases came, or where days off explain it. slow-spells.ts says it, log-changes.ts has it after what changed for good.
+- share-changes.ts `asTheirKindsTook`: "Those that do take X less" is not said where their kinds of cases were as much quicker before.
+- part-changes.ts `getsOtherCases`: a person is not called slower since a month from which on they get other kinds of cases.
+- log-changes.ts `changesInBrief`: a time that changed only because of a step told of as well is one line with it.
+- kind-skips.ts `foundOnTheWay`: a value found on the way ("Result") may say whom a step is meant for, where it is known before that step.
+- report.ts `laid`: "All cases but those with X go through Y" stands last among its kind: it is how the process is laid out.
+
+Checked: the sentences of "In short" and of the report with SS's code and with ST's, on every fourth case of the insurance and the factory log (before `getsOtherCases`, which only takes lines away, was added) and on a hospital's (30,000 cases), a service desk's (45,000), a bank's (55,000) and a purchasing log (30,000): word for word the same, and no slower. The laboratory log whole in the browser: first lines after 3 s, all of "In short" after 29 s, no stop above 0.4 s, the new lines' buttons, Undo and the report work.
+usability-st.test.ts holds a small repair log and a small laboratory with the same things planted, and logs in which nothing may be told. Twelve rules were switched off one by one in copies. A test fails for nine (the one for waits between steps is in usability-ss.test.ts). None does for the place of "All cases but those with X go through Y", for a time and its share as one line, and for the share in brackets behind it: these were seen on the laboratory log only.
+The whole frontend test run, in nine shards: 17,803 tests, of which two failed (three lanes, about 23 minutes). One showed a mistake of the round (usability-lmc272): joined to its time, the line that goods are shipped before they were looked at was gone from the report; where two steps changed places it stays a line of its own. The other (usability-ss) had SS's known wrong line written down, that collisions wait longer for their repair since June; it now wants none. After that the 202 test files that name log-changes.ts, report.ts or ocel-in-short.ts were run again: 2,844 tests, all pass; the rest was not, as only log-changes.ts changed. Type check clean.
+
+With the import/export line: tried in a copy on LM-C360 (25da839b, claude/project-thread-8lt1mq). LM-C355 to LM-C359 as written under "Round SS", each committed, then LM-C360 without a conflict; ST adds no conflict of its own and needs no script. Type check clean, 2,040 tests in 146 files of both lines: all pass but the sentence of usability-ss named above, and that file passes since.
+
+Not checked: no CI run for RO to ST, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). ST changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with ST. SS's own build was not walked on the laboratory log in the browser, only its sentences compared.
+
+Lessons:
+- The same test log with three doctors instead of many showed a false blame at once ("cases “Dr. Otte” worked on take 5.7 hours longer"): few people in a log means each gets a large part of any change of kinds.
+- Where cases take hours or days by their kind, ask ranks, not averages: the month at the centrifuge tripled a wait and did not move the average.
+- Look at what disappears when two lines are made one: the second may be the more important one.
+- "Since then X% do it" and "since then it takes less" are often one change. Two lines of five for it hide the third change.
+
+Ideas for SU, biggest first: figures "before" still count the odd month ("17% before" where it is 8% without March); "When “Result validated” comes more than 1 hour after …, “Result” is “Critical” in under 1%" has cause and effect the wrong way round (critical ones are done first); Behavior's "most often between “Analysis started” and “Analysis done”: 36% of those with Ordered by “Dr. Brehm”" joins two things that have nothing to do with each other; urgent samples that wait at night are not told of by their priority; the report says of cultures the same under "Microbiology" and under "Culture started". Older: the order's Quantity instead of "Good of 500 or more"; a machine's average need not stand beside its standstill; Process models could draw the processes beside each other; Compare could offer them as groups first; ends-together.ts could ask as `namesKind` does; "“Claim closed” came without “Claim approved”" are refused claims.
+
 Round SS, the two-hundred-twenty-first usability round: one person who was away, or one machine that stood still, is told while the others went on; so are the group that leaves a step out and what comes of leaving it out
 (big logs/speed/memory line, on SR). Frontend only.
 
