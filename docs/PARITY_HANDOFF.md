@@ -17502,6 +17502,42 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SN, the two-hundred-sixteenth usability round: in Compare the many small groups stand together in one row, and groups put together get a name that stays; "Show in the report" opens at the comparison; what a filter leaves out is at hand after a reload and in the first seconds
+(big logs/speed/memory line, on SM). Frontend only.
+
+Walked were Compare, the report and reloading on the order lines of a purchasing department (105,000 cases, 861,988 events; round-sk/gen_p2p.py), and every view on a larger export of the same kind (373,000 cases, 3,060,625 events, 386 MB).
+
+| | before | now |
+|---|---|---|
+| Side by side, 400 vendors | 40 rows, "360 more are left out" | 40 rows and "The other 360 together" (12,756 cases) as the last one; it can be picked, ticked, kept or left out like any other. The first 15 stand in the table, "Show all 40" the rest. Report and Excel have the row too |
+| Three vendors put together | "V1041, V1033 or V1042", gone with the next comparison | "Name…" (in the bar of what is ticked, and in "Put several together…"): "Partners" is the value of a column "Vendor group", so every view can filter, count and compare by it, a saved analysis and the next export have it, and Compare and the report call the same vendors by it. "Compare them with each other" sets the named groups side by side |
+| "Show in the report" in Compare and Tables | the report's first page, the comparison three screens down | "Writing the report… It opens at your comparison as soon as that is there.", then the page is there (11 s on 861,988 events); turning the wheel, a key or a click before that stays where one is. A part that was left out of the report is ticked again |
+| On a phone, groups ticked | "Keep only these" and "Leave them out" lay to the right, out of sight | the count and "Clear" on one line, "Compare", "Keep", "Leave out", "Name…" on the next |
+| A reload with a filter set, then Compare | "clear the filters and set them again" to compare with the rest | the comparison with the rest 0.4 s after the log is back (1.2 s on 3,060,625 events) |
+| A filter set before a big log's cases were all read | the same | the cases are read to the end; 2.4 s after the filter (7.6 s on 3,060,625 events) |
+
+What changed:
+- smaller-groups.ts (new): the groups beyond the 40 largest as one `CaseGroup` with its `parts`, for columns and people; none where more than a tenth of its cases are in a larger group too (people who work on the same cases), since "together" would then count them twice. Worked out once per grouping.
+- named-groups.ts (new), NameGroup.tsx (new): a name is a column of one's own (kind "rules", otherwise "Others"), nothing new is stored. A value is in one named group only, the last one it was put in; a filter on an old name follows a rename. Naming mines the log again with the column (5 s on 861,988 events).
+- report-part.ts (new), ReportView.tsx `at`; App.tsx `showReportAt`. report.ts: of many groups it says before the table which ones it shows.
+- last-log.ts `readOwnCases`, `MOST_KEPT_EVENTS` 1.5 to 4 million; KeepWholeCases.tsx reads on when a filter comes; App.tsx `asOpened`. Keeping the cases of 3,060,625 events holds the page for 0.34 s at most.
+
+Checked: by hand in the browser as in the table, and every view of the 3,060,625 events without a filter: all open within 0 to 7 s (Event log is quiet after 13 s), the longest stop of the page is 0.73 s (Timeline), and the server holds 4.2 GB.
+16 of the new rules were switched off one by one in a copy; the unchanged copy passes, 10 made a test fail, five had none that told and got one, and the last ("Others" is no name for a group) needs somebody to type and was tried in the browser.
+The whole frontend test run on the final code, in six shards: 17,728 of 17,728; assertions were added to two tests after it, both files pass. Type check clean.
+
+With the import/export line: LM-C353 (3ace2f52, claude/project-thread-mcdcq4), theirs merged into ours: SK's recipe below works unchanged, SN needs no script of its own. Tried in a copy: no conflict left, type check clean, 145 tests in 10 files of both lines pass.
+
+Not checked: no CI run for RO to SN, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SN changes no C++: ctest and the replay were last run on SM's code, which is the same there. A name was given on a computer only, not with a finger; Safari and Firefox were not tried.
+
+Lessons:
+- "N more are left out" is a question the page does not answer. One row for all of them answers it, and the rows add up.
+- What a page remembers only while no filter is set is gone for whoever reloads or is quick. Try each comparison after a reload and within the first seconds.
+- A walk that looks for the page to be at a heading must ask for the heading's place, not for its words: twice the walk said no and the picture showed it was right.
+- Do not change a source file while the whole test run goes on: start it after the last edit, and switch rules off in a copy.
+
+Ideas for SO, biggest first: naming a group mines the whole log again though only a column is added (5 s); "Conditions combined" has no "any of these values" for several columns at once from Compare; the report of a big log is written in one go and takes 11 s, the part asked for could be written first; on a phone the last column of the report's tables is cut until one scrolls sideways; SK's leads on findings stand (two exceptions at once, an approver away for a month).
+
 Round SM, the two-hundred-fifteenth usability round: in Compare several groups can be taken together on either side, and kept or left out of every view at once; the filters panel begins with what is used most; a filter says which values it keeps
 (big logs/speed/memory line, on SL). Frontend only.
 
