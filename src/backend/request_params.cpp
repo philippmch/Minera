@@ -1359,6 +1359,14 @@ std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
       if (at(3) != "ended" && at(3) != "began") throw refuse("the time since the last case is counted from when it ended or began");
       term.which = at(3) == "began" ? Term::Which::began : Term::Which::ended;
       term.unit = parse_finite_double(trim_text(at(4)), kName);
+    } else if (kind == "took") {
+      term.kind = Term::Kind::took;
+      term.key = at(2);
+      term.unit = parse_finite_double(trim_text(at(3)), kName);
+    } else if (kind == "streak") {
+      term.kind = Term::Kind::streak;
+      term.key = at(2);
+      term.step = at(3);
     } else if (kind == "constant") {
       term.kind = Term::Kind::constant;
       term.number = parse_finite_double(trim_text(at(2)), kName);

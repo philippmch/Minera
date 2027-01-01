@@ -30,8 +30,8 @@ export const columnChoices = (each: boolean): readonly [ColumnChoice, string, st
 export interface RuleDraft { value: string; lines: ConditionDraft[][] }
 
 /** Round LM-C348: what is asked of the earlier cases with the same value of a column. */
-export type BeforeWhat = "any" | "open" | "ended" | "began" | "step" | "value";
-export const BEFORE_WHAT: readonly [BeforeWhat, string][] = [["any", "How many there were"], ["open", "How many were still open"], ["ended", "The time since the last one ended"], ["began", "The time since the last one began"], ["step", "Whether the last one came to a step"], ["value", "What the last one had in a column"]];
+export type BeforeWhat = "any" | "open" | "ended" | "began" | "took" | "step" | "streak" | "value";
+export const BEFORE_WHAT: readonly [BeforeWhat, string][] = [["any", "How many there were"], ["open", "How many were still open"], ["ended", "The time since the last one ended"], ["began", "The time since the last one began"], ["took", "How long the last one took"], ["step", "Whether the last one came to a step"], ["streak", "How many in a row came to a step"], ["value", "What the last one had in a column"]];
 
 /** `what`: "column:" and a key, "distinct:" and a key, "times", "events", "time", "constant", "turn" or "place". */
 export interface TermDraft { sign: TermSign; what: string; step: string; which: WhichValue; from: string; to: string; unit: DurationUnit; number: string }
@@ -124,6 +124,8 @@ function columnRead(draft: ColumnDraft, schedule: DraftSchedule): { column: Adde
     if (!draft.key) return { lacks: "pick what they have in common, such as the customer" };
     const { before, beforeUnit, beforeKey, step } = draft;
     if (before === "step") return step ? { column: { name, kind: "previous", among: draft.key, step } } : { lacks: "pick the step" };
+    if (before === "streak") return step ? { column: { name, kind: "number", terms: [{ sign: "+", kind: "streak", key: draft.key, step }] } } : { lacks: "pick the step" };
+    if (before === "took") return { column: { name, kind: "number", terms: [{ sign: "+", kind: "took", key: draft.key, unit: UNIT_SECONDS[beforeUnit] ?? 86_400, unitName: beforeUnit }] } };
     if (before === "value") return beforeKey ? { column: { name, kind: "previous", among: draft.key, key: beforeKey } } : { lacks: "pick what it had" };
     return { column: { name, kind: "number", terms: [before === "any" || before === "open" ? { sign: "+", kind: "earlier", key: draft.key, others: before } : { sign: "+", kind: "since", key: draft.key, others: before, unit: UNIT_SECONDS[beforeUnit] ?? 86_400, unitName: beforeUnit }] } };
   }
@@ -175,6 +177,7 @@ function draftOf(column: AddedColumn): ColumnDraft {
   const { name, kind, rules = [], otherwise = "", terms = [] } = column;
   if (kind === "taken") return { ...newColumnDraft("taken", name), key: column.key ?? "", step: column.step ?? "", first: Boolean(column.first), beside: column.beside ?? "before" };
   if (kind === "previous") return { ...newColumnDraft("before", name), key: column.among ?? "", ...(column.step ? { before: "step", step: column.step } : { before: "value", beforeKey: column.key ?? "" }) };
+  if (kind === "number" && terms.length === 1 && (terms[0].kind === "took" || terms[0].kind === "streak")) return { ...newColumnDraft("before", name), key: terms[0].key ?? "", before: terms[0].kind, step: terms[0].step ?? "", beforeUnit: (terms[0].unitName ?? "days") as DurationUnit };
   if (kind === "number" && terms.length === 1 && (terms[0].kind === "earlier" || terms[0].kind === "since")) return { ...newColumnDraft("before", name), key: terms[0].key ?? "", before: terms[0].others ?? (terms[0].kind === "earlier" ? "any" : "ended"), beforeUnit: (terms[0].unitName ?? "days") as DurationUnit };
   if (kind === "number") return { ...newColumnDraft(terms.length === 1 && terms[0].kind === "time" && terms[0].sign === "+" ? "time" : "number", name), terms: terms.map(termDraft) };
   const key = rules[0]?.when[0]?.[0]?.key, limits = rules.flatMap(({ when }) => when.length === 1 && when[0].length === 1 && when[0][0].kind === "number" && when[0][0].min !== undefined ? [when[0][0].min] : []).sort((a, b) => a - b);
@@ -198,6 +201,8 @@ export function suggestedName(column: AddedColumn): string {
     if (span) return `${span} (${first.unitName ?? "days"})`;
     if (terms.length === 1 && first.kind === "earlier") return first.others === "open" ? `Others open with this ${bare(first.key)}` : `Earlier cases with this ${bare(first.key)}`;
     if (terms.length === 1 && first.kind === "since") return `${sentence(first.unitName ?? "days")} since the last with this ${bare(first.key)}${first.others === "began" ? " began" : ""}`;
+    if (terms.length === 1 && first.kind === "took") return `${sentence(first.unitName ?? "days")} the last one took (${bare(first.key)})`;
+    if (terms.length === 1 && first.kind === "streak") return first.step ? `${first.step} in a row before (${bare(first.key)})` : "";
     if (terms.length === 1 && first.kind === "turn") return "Times done so far";
     if (terms.length === 1 && first.kind === "place") return "Place in the case";
     if (terms.length === 2 && first.kind === "value" && second.kind === "value" && second.sign === "-" && first.key === second.key && second.which === "before") return `Change of ${bare(first.key)}`;

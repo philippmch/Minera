@@ -386,6 +386,12 @@ struct OwnColumn {
       // same moment the log's order says which comes first.
       earlier,
       since,
+      // Round LM-C350, of the same cases: how long the last one that began
+      // before this one took, in `unit` seconds (none while it is still to have
+      // its last step), and how many of the last ones, one after another, had
+      // come to `step` when this one began (0 where the last one had not).
+      took,
+      streak,
     };
     // `before` and `after`: the one of the step right before or after, of a
     // column of steps only. `any` to `began`: see `earlier` and `since`.

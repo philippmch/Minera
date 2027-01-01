@@ -13,7 +13,7 @@ import type { Trace } from "./types";
 /** What is asked of it: whether it had come to a step, or what it last had in a column. */
 export type AskedOfLast = { step: string } | { column: string; value: string };
 /** Of each case, by its place, a bit for each of `asked` that is so of the last one; 0 where there is none. `lasting`: the columns that have the same value for nearly all cases of a customer. */
-export interface LastWas { asked: readonly AskedOfLast[]; was: Uint32Array; lasting: readonly string[]; }
+export interface LastWas { asked: readonly AskedOfLast[]; was: Uint32Array; /** Round LM-C350: of the last two together, of the steps asked only; 0 where there were not two. */ both: Uint32Array; lasting: readonly string[]; }
 
 /** What is asked at most: a bit each. Steps, columns, and different values one may have. */
 export const MOST_ASKED = 32;
@@ -51,7 +51,7 @@ export function* lastWasSlices(traces: readonly Trace[], table: LogCases["table"
   const { names, offsets, steps, ends } = table, size = last.length, seen = new Int32Array(names.length).fill(-1), through = new Int32Array(names.length);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; through[steps[at]]++; } });
   const some = names.map((_, step) => step).filter((step) => through[step] >= FEWEST && through[step] <= USUAL * size).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
-  const asked: AskedOfLast[] = some.map((step) => ({ step: names[step] })), bitOf = new Uint32Array(names.length), was = new Uint32Array(size);
+  const asked: AskedOfLast[] = some.map((step) => ({ step: names[step] })), bitOf = new Uint32Array(names.length), was = new Uint32Array(size), both = new Uint32Array(size);
   some.forEach((step, bit) => { bitOf[step] = 1 << bit; });
   const columns = breakdowns.filter((own) => own.key !== entry.key && isKind(own, MOST_VALUES)).slice(0, MOST_COLUMNS).flatMap((own) => {
     const kinds = new Map<string, number>();
@@ -60,8 +60,9 @@ export function* lastWasSlices(traces: readonly Trace[], table: LogCases["table"
   });
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (last[index] >= 0) {
     const before = last[index], until = starts[index];
-    let bits = 0;
-    for (let at = offsets[before]; at < offsets[before + 1]; at++) if (ends[at] <= until) bits |= bitOf[steps[at]];
+    const stepsBy = (one: number) => { let own = 0; for (let at = offsets[one]; at < offsets[one + 1]; at++) if (ends[at] <= until) own |= bitOf[steps[at]]; return own; };
+    let bits = stepsBy(before);
+    if (bits && last[before] >= 0) both[index] = bits & stepsBy(last[before]);
     for (const { kinds, read } of columns) bits |= kinds.get(read(before, until)) ?? 0;
     was[index] = bits;
   } });
@@ -73,16 +74,16 @@ export function* lastWasSlices(traces: readonly Trace[], table: LogCases["table"
     if (same >= ALWAYS * looked) lasting.push(own.key);
     yield;
   }
-  return { asked, was, lasting };
+  return { asked, was, both, lasting };
 }
 
 /**
  * Whether what comes of the cases is not the last one's doing but the customer's: the South cancels more, and who is in the South was there the last time
  * as well. `cases`: those with an earlier one; `side`, `does`: of each whether the last one was so, and whether it came to this.
  */
-export function* saidByOwnSlices(traces: readonly Trace[], table: LogCases["table"], lasting: readonly string[], cases: Int32Array, side: Uint8Array, does: Uint8Array, breakdowns: readonly AttributeBreakdown[], entry: Column, asked: AskedOfLast): Slices<boolean> {
+export function* saidByOwnSlices(traces: readonly Trace[], table: LogCases["table"], lasting: readonly string[], cases: Int32Array, side: Uint8Array, does: Uint8Array, breakdowns: readonly AttributeBreakdown[], entry: Column, asked?: AskedOfLast): Slices<boolean> {
   const gap = gapWithin(new Map([["", Array.from(cases.keys())]]), side, does);
-  for (const own of kindsBeside(breakdowns, entry).filter(({ key }) => lasting.includes(key) || "column" in asked && asked.column === key)) {
+  for (const own of kindsBeside(breakdowns, entry).filter(({ key }) => lasting.includes(key) || asked !== undefined && "column" in asked && asked.column === key)) {
     const read = readerOf(traces, table, own), groups = new Map<string, number[]>();
     for (let one = 0; one < cases.length; one++) { const value = read(cases[one], Infinity), group = groups.get(value); if (group) group.push(one); else groups.set(value, [one]); }
     yield;

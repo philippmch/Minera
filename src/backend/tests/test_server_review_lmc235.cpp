@@ -177,6 +177,10 @@ int main(int argc, char** argv) {
   const auto last_one = post("/api/own-columns", columns(R"([["column","Came to","previous","Region","value","concept:name"],["column","Shipped","previous","Region","step","Ship"]])"));
   expect("the last one of the same region", has(last_one, R"("name":"Came to","filled":58,"distinct":1,"values":[["Place",58]])") && has(last_one, R"("name":"Shipped","filled":58,"distinct":1,"values":[["No",58]])"), describe(last_one));
 
+  // Round LM-C350: and how long it took, where it was over, and how many in a row were placed.
+  const auto in_a_row = post("/api/own-columns", columns(R"([["column","Placed","number"],["+","streak","Region","Place"],["column","Took","number"],["+","took","Region","3600"]])"));
+  expect("the last ones of the same region", has(in_a_row, R"("name":"Placed","filled":58,"distinct":47,)") && has(in_a_row, R"("name":"Took")"), describe(in_a_row));
+
   const auto refused = [&](const std::string& what, const std::string& rows) {
     const auto answer = post("/api/own-columns", columns(rows));
     expect(what, answer && answer->status == 400 && has(answer, "\"error\""), describe(answer));

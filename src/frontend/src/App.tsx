@@ -57,6 +57,7 @@ import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { FilteredFileNotice } from "./components/FilteredFileNotice";
+import { filteredFileOf } from "./filtered-files";
 import { SavedFilters } from "./components/SavedFilters";
 import { nameOwners } from "./owner-key";
 import { breakdownFilters, handoverCaseFilters, OWNER_KEY, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
@@ -2197,7 +2198,10 @@ export default function App() {
   showEndMarksOf(data ? shownLogName(data.dataset) : "");
   useMemo(() => showTimeColumns(timeColumnsOf(data ? appliedFilters?.addedColumns : undefined)), [data, appliedFilters?.addedColumns]);
   // Round LM-C348: whether cases are left out, among which there may be earlier ones of the same customer.
-  showCasesOf(data && wholeId !== undefined ? `${wholeId}\u0000${JSON.stringify(appliedFilters?.renameValues ?? null)}` : undefined, partShown);
+  // Round LM-C350: or a file that holds the cases some filters kept (FilteredFileNotice): "13% are not the first with their Patient No" was told of 70 of 1,500.
+  const shownFile = data && source ? shownLogName(source.file.name) : null, shownCases = data && source ? source.totalCases ?? data.trace_count : 0;
+  const partOfFile = useMemo(() => shownFile !== null && filteredFileOf(shownFile, shownCases) !== null, [shownFile, shownCases]);
+  showCasesOf(data && wholeId !== undefined ? `${wholeId}\u0000${JSON.stringify(appliedFilters?.renameValues ?? null)}` : undefined, partShown || partOfFile);
   // A log kept for the reload (last-log.ts) opens again, so it needs no warning.
   const reloadKeepsData = Boolean(data && lastLogSaved && lastLogSaved !== UNKEPT_LOG && !ocelResult);
   useEffect(() => {

@@ -3271,7 +3271,8 @@ bool moment_named(const CaseMoment& moment) {
 }
 
 bool looks_at_others(const OwnColumn::Term& term) {
-  return term.kind == OwnColumn::Term::Kind::earlier || term.kind == OwnColumn::Term::Kind::since;
+  using Kind = OwnColumn::Term::Kind;
+  return term.kind == Kind::earlier || term.kind == Kind::since || term.kind == Kind::took || term.kind == Kind::streak;
 }
 
 // When an event was done, in seconds; none without a time that can be read.
@@ -3368,6 +3369,18 @@ std::vector<std::optional<EventAttribute>> cells_of_previous(const EventLog& log
   return cells;
 }
 
+// Round LM-C350: when each case first came to a step; never where it did not.
+std::vector<double> first_done(const EventLog& log, const std::string& step) {
+  std::vector<double> done(log.traces.size(), std::numeric_limits<double>::infinity());
+  detail::in_parallel_parts(log.traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end; ++t)
+      for (const auto& event : log.traces[t].events)
+        if (event.activity == step)
+          if (const auto at = event_instant(event)) done[t] = std::min(done[t], *at);
+  });
+  return done;
+}
+
 // Round LM-C348: for every case of `log`, what a term says of the cases with the
 // same `key` that began before it (see OwnColumn::Term::Kind::earlier).
 std::vector<std::optional<double>> numbers_of_others(const EventLog& log, const OwnColumn::Term& term) {
@@ -3376,12 +3389,16 @@ std::vector<std::optional<double>> numbers_of_others(const EventLog& log, const 
   const auto found = cases_of_each(log, term.key);
   const auto& cases = found.cases;
   const auto& order = found.order;
+  const auto done = term.kind == Kind::streak ? first_done(log, term.step) : std::vector<double>();
   // Of each key the cases so far: how many, when the last one began, and when those not yet over by then end.
   struct Before {
     std::size_t many = 0;
     double began = 0.0;
     double ended = 0.0;
     std::priority_queue<double, std::vector<double>, std::greater<>> open;
+    // When the last one ended; the places (from 1) of those that had not come to the step so far, and when they do.
+    double last_ended = 0.0;
+    std::vector<std::pair<std::size_t, double>> missed;
   };
   std::unordered_map<std::string_view, Before> before;
   std::vector<std::optional<double>> numbers(cases.size());
@@ -3391,6 +3408,12 @@ std::vector<std::optional<double>> numbers_of_others(const EventLog& log, const 
     if (term.kind == Kind::since) {
       if (others.many > 0)
         numbers[t] = (term.which == Which::began ? own.began - others.began : std::max(0.0, own.began - others.ended)) / term.unit;
+    } else if (term.kind == Kind::took) {
+      if (others.many > 0 && others.last_ended <= own.began) numbers[t] = (others.last_ended - others.began) / term.unit;
+    } else if (term.kind == Kind::streak) {
+      while (!others.missed.empty() && others.missed.back().second <= own.began) others.missed.pop_back();
+      if (others.many > 0) numbers[t] = static_cast<double>(others.many - (others.missed.empty() ? 0 : others.missed.back().first));
+      others.missed.emplace_back(others.many + 1, done[t]);
     } else if (term.which == Which::open) {
       while (!others.open.empty() && others.open.top() <= own.began) others.open.pop();
       numbers[t] = static_cast<double>(others.open.size());
@@ -3400,6 +3423,7 @@ std::vector<std::optional<double>> numbers_of_others(const EventLog& log, const 
     }
     others.ended = others.many > 0 ? std::max(others.ended, own.ended) : own.ended;
     others.began = own.began;
+    others.last_ended = own.ended;
     ++others.many;
   }
   return numbers;
@@ -3413,8 +3437,9 @@ StepNumber term_value(const OwnColumn& column, const OwnColumn::Term& term, cons
   if (looks_at_others(term)) {
     if (term.key.empty()) throw own_column_refused(column, "a column is needed");
     if (column.each_step) throw own_column_refused(column, "only a column of cases can look at the other cases");
-    if (term.kind == Kind::since && (!(term.unit > 0.0) || !std::isfinite(term.unit)))
+    if ((term.kind == Kind::since || term.kind == Kind::took) && (!(term.unit > 0.0) || !std::isfinite(term.unit)))
       throw own_column_refused(column, "the unit of a time must be above 0");
+    if (term.kind == Kind::streak && term.step.empty()) throw own_column_refused(column, "a step is needed");
     if (!log) return [](const Trace&, const StepsBeside&) { return std::optional<double>(); };
     return [numbers = std::make_shared<const std::vector<std::optional<double>>>(numbers_of_others(*log, term))](
                const Trace&, const StepsBeside& beside) {
@@ -3424,6 +3449,8 @@ StepNumber term_value(const OwnColumn& column, const OwnColumn::Term& term, cons
   switch (term.kind) {
     case Kind::earlier:
     case Kind::since:
+    case Kind::took:
+    case Kind::streak:
       break;
     case Kind::constant:
       if (!std::isfinite(term.number)) throw own_column_refused(column, "a number must be finite");
@@ -3770,7 +3797,9 @@ StepCell own_column_cell(const OwnColumn& column, const EventLog* log) {
           throw own_column_refused(column, "a term is added, taken off, multiplied or divided by");
         terms.emplace_back(term.sign, term_value(column, term, log));
       }
-      const bool one_time = column.terms.size() == 1 && (column.terms.front().kind == OwnColumn::Term::Kind::time || column.terms.front().kind == OwnColumn::Term::Kind::since);
+      using Counted = OwnColumn::Term::Kind;
+      const auto first = column.terms.front().kind;
+      const bool one_time = column.terms.size() == 1 && (first == Counted::time || first == Counted::since || first == Counted::took);
       return [name = column.name, terms = std::move(terms), one_time](
                  const Trace& trace, const StepsBeside& beside) -> std::optional<EventAttribute> {
         double result = 0.0;

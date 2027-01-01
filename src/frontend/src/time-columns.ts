@@ -28,6 +28,8 @@ export const saysWay = (name: string): boolean => shown.ways.includes(name);
 export const earlierOf = (name: string): string | undefined => shown.earlier?.get(name);
 export const judgedByTime = (name: string): boolean => shown.judged.includes(name);
 
+/** What a column counts of the earlier cases with the same value of another one. */
+export const OF_EARLIER: ReadonlySet<string> = new Set(["earlier", "since", "took", "streak"]);
 const TIMED: ReadonlySet<string> = new Set(["duration", "span", "gap"]);
 export function timeColumnsOf(columns: readonly AddedColumn[] | undefined): TimeColumns {
   if (!columns?.length) return NONE;
@@ -39,7 +41,7 @@ export function timeColumnsOf(columns: readonly AddedColumn[] | undefined): Time
     if (each && (beside && key === "concept:name" || among(ways, key) || terms.some((term) => term.kind === "turn" || term.kind === "place" || among(ways, term.key))
       || rules.some(({ when }) => when.some((line) => line.some((condition) => condition.kind === "repeated" || condition.kind === "beside" || among(ways, condition.key)))))) ways.add(name);
     if (kind === "previous") earlier.set(name, whose ?? "");
-    if (kind === "number" && terms.length === 1 && (terms[0].kind === "earlier" || terms[0].kind === "since")) earlier.set(name, terms[0].key ?? "");
+    if (kind === "number" && terms.length === 1 && OF_EARLIER.has(terms[0].kind)) earlier.set(name, terms[0].key ?? "");
     if (kind === "number" && terms.some((term) => term.kind === "time" || told(term.key))) times.add(name);
     if (kind === "rules" && rules.some(({ when }) => when.some((line) => line.some((condition) => TIMED.has(condition.kind) || condition.measure === "time" || told(condition.key) || told(condition.otherKey))))) judged.add(name);
   }

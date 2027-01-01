@@ -1834,6 +1834,15 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_lmc349_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc349_tests COMMAND minera_review_lmc349_tests)
 
+  # Round LM-C350: how long the last case of the same customer took, and how many in a row came to a step (own_columns_json, "took" and "streak").
+  add_executable(minera_review_lmc350_tests
+    src/backend/tests/test_review_lmc350.cpp
+  )
+  target_link_libraries(minera_review_lmc350_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc350_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc350_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc350_tests COMMAND minera_review_lmc350_tests)
+
   # Round LM-C237: conditions on the phases of the process (case_conditions_json, "phase").
   add_executable(minera_review_lmc237_tests
     src/backend/tests/test_review_lmc237.cpp

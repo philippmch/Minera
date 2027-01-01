@@ -20,7 +20,13 @@ export function besideColumn({ key, other, by, above, limit, unit, first, when, 
       const last: AddedColumn = { name: "", kind: "previous", among: keyOf(key), ...(again.step !== undefined ? { step: again.step } : { key: keyOf(again.column!) }) };
       return { ...last, name: suggestedName(last) };
     }
-    const { by: way, each = "day" } = again, unitName = each === "minute" ? "minutes" : each === "hour" ? "hours" : "days", column: AddedColumn = { name: "", kind: "number", terms: [way === "ended" || way === "began" ? { sign: "+", kind: "since", key: keyOf(key), others: way, unit: UNITS[unitName], unitName } : { sign: "+", kind: "earlier", key: keyOf(key), others: way === "open" ? "open" : "any" }] };
+    const { by: way, each = "day" } = again, unitName = each === "minute" ? "minutes" : each === "hour" ? "hours" : "days";
+    // Round LM-C350: or how long the last one took, how many in a row came to a step.
+    if (way === "took" || way === "streak") {
+      const last: AddedColumn = { name: "", kind: "number", terms: [{ sign: "+", kind: way, key: keyOf(key), ...(way === "took" ? { unit: UNITS[unitName], unitName } : { step: again.step }) }] };
+      return { ...last, name: suggestedName(last) };
+    }
+    const column: AddedColumn = { name: "", kind: "number", terms: [way === "ended" || way === "began" ? { sign: "+", kind: "since", key: keyOf(key), others: way, unit: UNITS[unitName], unitName } : { sign: "+", kind: "earlier", key: keyOf(key), others: way === "open" ? "open" : "any" }] };
     return { ...column, name: suggestedName(column) };
   }
   if (by === "times" || by === "back" || by === "changed" || clock || since !== undefined) return null;

@@ -223,6 +223,10 @@ const WHERE_DONE = /(^|[^a-z])(?:merchant|shop|store|branch|outlet|restaurant|ki
 const DEALING_ID = /(^|[^a-z])(?:transaction|transaktions?|payment|session|charging|rental|ride|trip|checkout|sale|visit|ladevorgangs?|zahlungs?|fahrt|miet)[ ._-]?(?:id|no|nr|number|nummer|key|ref|reference|referenz)$/;
 /** Round LM-C216: a patient's stay in a hospital. */
 const STAY_ID = /^(?:hadm|hospital[ _-]?admission|admission|encounter|stay|hospitalization|aufnahme|aufenthalts?|episode)[ _-]?(?:id|no|nr|number|nummer|key)$/;
+/** Round LM-C350: what somebody comes for, orders or asks for, one after another. */
+const COMES_FOR = /^(?:appointment|appt|termin|rendez[ _-]?vous|rdv|cita|booking|buchung|reservation|reservierung|visit|besuch|order|auftrag|bestellung|commande|pedido|ordine|ticket|request|anfrage|antrag|claim|application|invoice|rechnung|rental|loan|repair|reparatur|work[ _-]?order|job|delivery|lieferung|shipment|parcel|return|complaint)[ _-]?(?:id|no|nr|num|number|nummer|key|ref|#)?\.?$/;
+/** And by whom, where the number stands in front ("N° client", "ID paciente"). */
+const WHOSE_NUMBER = /^(?:n[°ºo.]*|nr|num(?:ero)?|id|codigo|code|codice)[ ._-]*(?:de[l]?[ _]|du[ _])?(?:client|cliente|patient|paciente|paziente|customer|kunde|user|usuario|utente)$/;
 /** Whose case it is: a patient has an appointment, not the other way round. */
 const SUBJECT_ID = /^(?:patient|customer|client|subject|person|user|member|kunden?|patienten?)[ _-]?(?:id|no|nr|number|nummer|key)$/;
 export const whoseCase = (name: string) => SUBJECT_ID.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1_$2")).trim());
@@ -918,6 +922,14 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   if (guess.caseColumn && !suggested.caseColumn && whoseCase(guess.caseColumn)) {
     const of = names.indexOf(guess.caseColumn), stay = columns.find(column => STAY_ID.test(folded(column.name).trim()) && column.filled >= rows.length * 0.95 && column.distinct * 1.5 <= column.filled && column.distinct >= new Set(rows.map(row => row[of] ?? "")).size && within(rows, column.index, of));
     if (stay && !Object.values(guess).includes(stay.name)) guess.caseColumn = stay.name;
+  }
+  // Round LM-C350: nor is a patient's every appointment one way through the house ("Patient No" beside "Appointment"): 1,500 of them opened as 287 cases
+  // that began again and again. Only where each has its own steps, hardly any of them twice.
+  if (guess.caseColumn && !suggested.caseColumn && guess.activityColumn && (whoseCase(guess.caseColumn) || WHOSE_NUMBER.test(folded(guess.caseColumn).trim()))) {
+    const of = names.indexOf(guess.caseColumn), step = names.indexOf(guess.activityColumn), whose = new Set(rows.map(row => row[of] ?? "")).size;
+    const own = columns.find(column => COMES_FOR.test(folded(column.name).trim()) && !Object.values(guess).includes(column.name) && column.filled >= rows.length * 0.95 && column.distinct * 1.5 <= column.filled && column.distinct >= whose && within(rows, column.index, of)
+      && new Set(rows.map(row => JSON.stringify([row[column.index], row[step]]))).size >= rows.length * 0.9);
+    if (own) guess.caseColumn = own.name;
   }
   // Round OS: nor is the shop, the charging station or the cash machine a case beside the payments and charging sessions made there ("merchant_id"
   // and "transaction_id" of 1,800 shops and 200,000 payments): in the first rows of a big file nearly every one of either comes once.
