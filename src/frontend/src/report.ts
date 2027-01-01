@@ -25,6 +25,8 @@ import { lateSentences, lateWithText, type LateWhy } from "./target-late";
 import { heldCells, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { OWNER_KEY, ownersUnnamed } from "./owner-key";
 import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
+import { uncountedWords } from "./seen-whole";
+import { ownPaths, type WholePath } from "./whole-paths";
 import { shopGoal, shopGoalSentence } from "./shop-goal";
 import { shareOfCases, shareText } from "./share-words";
 import { amountLines, comparisonSentences, durationFigures, HELD_BESIDE, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
@@ -218,6 +220,10 @@ export interface ReportFindings {
   growing?: readonly GrowingWait[];
   /** Round LM-C250: the steps nobody did for some time while cases waited (standstills.ts). */
   standstills?: readonly Standstill[];
+  /** Round LM-C356: whether the cases under way when the log begins are asked nothing of the steps they come to (seen-whole.ts). */
+  halfway?: boolean;
+  /** Round LM-C356: the path of the cases seen from start to end, where the most common one is that of cases seen in part (whole-paths.ts); "untold": nobody knows, or not yet. */
+  wholePath?: WholePath | "untold" | null;
   /** Round LM-C262: the steps that are new since some day (new-steps.ts). */
   newSteps?: readonly NewStep[];
   /** Events dated years away from all the others (`span` is the others'). */
@@ -796,11 +802,18 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C218: calls that are one step each: "66% end with “Answered”" is all there is to say of their paths.
   const oneStep = shownBoard !== null && shownBoard !== undefined && !along && data.variants.every(({ activities }) => activities.length < 2);
   if (top && oneStep) { /* Told by how they end. */ }
+  else if (top && f.wholePath) { if (f.wholePath !== "untold") {
+    const { cases, count: taken, activities, paths, covering } = f.wholePath, every = covering === paths || covering === 1;
+    tell({ view: "dfg", kind: "path", part: "Variants" }, taken > 1 ? [
+      { b: `${shareText(taken, cases)} of the cases` }, ` that the log shows from start to end (${count(cases)} of ${count(data.trace_count)}) take the most common path (${pathWords(activities.map((id) => data.activities[id]?.name ?? "?"), 8, true)})`,
+      paths === 1 ? "." : paths === 2 ? "; the others all take the same other path." : every ? `; the others take ${count(paths - 1)} different paths.` : `; ${count(covering)} of their ${count(paths)} different paths cover 80%.`,
+    ] : [{ b: "No two cases take the same path" }, `, of the ${count(cases)} that the log shows from start to end.`]);
+  } }
   else if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
     const covering = variantsCovering(data, 0.8);
     // Round LM-C208: "2% of the cases take the most common path; 76 of the 96 different paths cover 80%" is that nearly each has its own.
-    if (top.count > 1 && top.count < 0.05 * data.trace_count && data.variants.length >= 0.5 * data.trace_count) tell({ view: "dfg", kind: "path", part: "Variants" }, [
+    if (top.count > 1 && ownPaths(data)) tell({ view: "dfg", kind: "path", part: "Variants" }, [
       { b: "Most cases take a path of their own" }, `: ${count(data.variants.length)} different ones for ${count(data.trace_count)} cases, and no more than ${count(top.count)} take the same.${onceWords(data)}`,
     ]);
     else tell({ view: "dfg", kind: "path", part: "Variants" }, top.count > 1 ? [
@@ -1872,7 +1885,7 @@ function phaseBlocks({ phases: found, duration }: ReportFindings): ReportBlock[]
   ];
 }
 /** Round LM-C278: whether the cases that still go on are among those counted: where they last until something ends them, they are most of all. */
-const stillCounted = (f: ReportFindings): string => casesLast(f.endings) ? "those that still go on are counted as well" : "those still running are not counted";
+const stillCounted = (f: ReportFindings): string => casesLast(f.endings) ? "those that still go on are counted as well" : uncountedWords(f.halfway === true);
 /** Whether how long cases take is how long they took so far: the filters keep unfinished ones alone, or they last until something ends them. */
 const soFar = (f: ReportFindings): boolean => allStand(f) || casesLast(f.endings);
 /** Round LM-C252: whether the filters keep (nearly) nothing but unfinished cases. */

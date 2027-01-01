@@ -16,6 +16,7 @@ import { logCasesSlices, targetsOfLogSlices, type LogCases } from "../over-time"
 import { outcomeSlices } from "../log-findings";
 import { outcomeShares } from "../outcomes";
 import { alwaysKeptSlices, newSuggestions, suggestedRuleSlices, turnedRuleSlices } from "../rule-suggestions";
+import { seenWholeSlices } from "../seen-whole";
 import { extraStepCases, skippedStepSentence, skippedStepSlices } from "../skipped-steps";
 import { casePeriodSlices } from "../log-parts";
 import { known, SLICED_EVENTS } from "../slices";
@@ -28,6 +29,7 @@ import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
+import { firstStepsUnknownSlices } from "../under-way";
 import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -65,14 +67,14 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
   const [rules, setRules] = useCaseRules(shownLogName(data.dataset));
   const log = useSliced(() => ready ? logCasesSlices(traces, names, logSpan?.[1] ?? null) : known(null), [ready, traces, names, logSpan?.[1]], small);
   // The cases already under way when the log starts: a step they lack may have been done before.
-  const cut = useSliced(function* () { return log ? (yield* caseEndingSlices(traces, names, logSpan)).open?.start?.ids ?? [] : null; }, [log, traces, names, logSpan?.[0], logSpan?.[1]], small);
+  const cut = useSliced(function* () { return log ? yield* firstStepsUnknownSlices(log.table, (yield* caseEndingSlices(traces, names, logSpan)).open?.start?.ids) : null; }, [log, traces, names, logSpan?.[0], logSpan?.[1]], small);
   const results = useSliced(() => log && cut ? ruleResultSlices(traces, log.table, log.running, rules, cut) : known(null), [log, traces, rules, cut], small);
   const suggested = useSliced(() => log && cut ? suggestedRuleSlices(traces, log.table, log.running, cut) : known(null), [log, traces, cut], small);
   const amount = useChosenAmount(log?.table.amounts);
   // Round LM-C249: a step that is left out now and then, and what comes of it, which "In short" tells and links here.
   const lacking = useSliced(function* () {
     if (!log || !cut) return null;
-    const every = yield* skippedStepSlices(log, yield* casePeriodSlices(log.table, clock, calendarSeconds, log.later)), found = every.filter(({ extra }) => !extra);
+    const every = yield* skippedStepSlices(yield* seenWholeSlices(log), yield* casePeriodSlices(log.table, clock, calendarSeconds, log.later)), found = every.filter(({ extra }) => !extra);
     const kept = yield* ruleResultSlices(traces, log.table, log.running, found.map(({ step, to }): CaseRule => ({ kind: "before", a: names[step], b: names[to] })), cut);
     return { found: found.map((item, at) => ({ item, result: kept[at] })), extra: every.filter(({ extra }) => extra) };
   }, [log, traces, names, cut, clock], small, "next");

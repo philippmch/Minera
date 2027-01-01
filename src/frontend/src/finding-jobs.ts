@@ -31,6 +31,7 @@ import { showPageLog } from "./page-log";
 import { resourceWaitSlices } from "./resource-waits";
 import { resourceWorkSlices } from "./resource-work";
 import { lookCountSlices } from "./row-looks";
+import { seenWholeSlices } from "./seen-whole";
 import { skippedStepSlices } from "./skipped-steps";
 import { wholly, type Slices } from "./slices";
 import { findStartSource } from "./step-durations";
@@ -69,11 +70,11 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * week(prepared) { return yield* weekTimeSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule !== null); },
   * late(prepared) {
     const cases = yield* casesOf(prepared), measure = prepared.asked.measure ?? calendarSeconds;
-    return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null);
+    return yield* lateOutcomeSlices(yield* seenWholeSlices(cases), yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null);
   },
   * skipped(prepared) {
     const cases = yield* casesOf(prepared), { traces, activities, logSpan } = prepared.asked;
-    return yield* skippedStepSlices(yield* countedCasesSlices(traces, activities, logSpan?.[1] ?? null), yield* casePeriodSlices(cases.table, prepared.clock, prepared.asked.measure ?? calendarSeconds, cases.later));
+    return yield* skippedStepSlices(yield* seenWholeSlices(yield* countedCasesSlices(traces, activities, logSpan?.[1] ?? null)), yield* casePeriodSlices(cases.table, prepared.clock, prepared.asked.measure ?? calendarSeconds, cases.later));
   },
   * queues(prepared) { return yield* queueWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },
   * growing(prepared) { return yield* growingWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },

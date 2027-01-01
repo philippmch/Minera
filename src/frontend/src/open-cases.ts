@@ -53,6 +53,7 @@ import { passedLastSlices } from "./passed-last";
 import { turnedDownSlices } from "./turned-down";
 import { durationStats } from "./working-hours";
 import { STOPPED } from "./case-target";
+import { firstStepsUnknownSlices } from "./under-way";
 import { stillUsualSlices, usualWait } from "./usual-waits";
 import { WENT_WRONG } from "./verdict-words";
 import type { SheetTable } from "./sheet-export";
@@ -288,7 +289,7 @@ export const leftOffIds = (endings: CaseEndings): ReadonlySet<string> | null => 
 
 /** Round LM-C110: the cases already under way when the log starts, 1 each in the order of `traces`. */
 export function* begunCaseSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null): Slices<Uint8Array> {
-  const ids = new Set((yield* caseEndingSlices(traces, activities, span)).open?.start?.ids);
+  const ids = new Set(yield* firstStepsUnknownSlices(yield* casesOfLogSlices(traces, activities), (yield* caseEndingSlices(traces, activities, span)).open?.start?.ids));
   return numbersOf(Uint8Array, traces, (trace) => Number(ids.has(trace.case_id)));
 }
 

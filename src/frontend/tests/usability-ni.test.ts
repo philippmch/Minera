@@ -27,7 +27,7 @@ function analysis(traces: readonly Trace[]): MineraExport {
   for (const { events } of traces) { const path = events.map(({ activity }) => activity).join(); paths.set(path, (paths.get(path) ?? 0) + 1); for (const { activity } of events) counts[activity]++; }
   return {
     dataset: "orders.csv", trace_count: traces.length, event_count: traces.reduce((sum, { events }) => sum + events.length, 0), activities: NAMES.map((name, at) => ({ name, count: counts[at], start_count: at ? 0 : traces.length, end_count: 0, rework_cases: 0 })),
-    edges: [], performance: { edges: [{ source: 0, target: 3, stats: { count: 400, total: 4e7, median: 90_000, mean: 100_000 } }] }, variants: [...paths].map(([path, count]) => ({ activities: path.split(",").map(Number), count })), resources: { resources: ["ana", "ben", "cem"].map((name) => ({ name, event_count: 1 })) }, traces,
+    edges: [], performance: { edges: [{ source: 0, target: 3, stats: { count: 400, total: 4e7, median: 90_000, mean: 100_000 } }] }, variants: [...paths].sort((a, b) => b[1] - a[1]).map(([path, count]) => ({ activities: path.split(",").map(Number), count })), resources: { resources: ["ana", "ben", "cem"].map((name) => ({ name, event_count: 1 })) }, traces,
   } as unknown as MineraExport;
 }
 

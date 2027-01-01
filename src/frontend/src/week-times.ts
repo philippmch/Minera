@@ -47,6 +47,7 @@ import { clockOffset, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
 import type { LogCases } from "./over-time";
 import { startPeriods } from "./same-months";
+import { underWaySlices } from "./under-way";
 import { numberList, placeList, numbersOf, type Numbers, type Places } from "./number-list";
 import { slowHandsParts, type SlowHands } from "./resource-waits";
 import { slowWorkers, slowWorkSentence, type StepDurationStandOut } from "./path-reasons";
@@ -384,16 +385,18 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (places) places[key] = spots.push(first) - 1;
   };
   const doer = (at: number) => people ? people.of[at] : -1;
+  // Round LM-C356: when a case began that the log shows from halfway on nobody knows; what it waited for it did wait for.
+  const halfway = new Set((yield* underWaySlices(table))?.halfway);
   /** Round LM-C272: those asked about for a part of the day alone: what is left over in the evening is no news of theirs. */
   const partly = new Set<number>();
   const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     const first = offsets[index], last = offsets[index + 1] - 1;
     if (last < first || Number.isNaN(ends[first])) continue;
-    began[index] = first;
+    if (!halfway.has(index)) began[index] = first;
     start.hour[index] = hourOf(clock, moment(first)); start.day[index] = dayOf(clock, moment(first));
     if (byMonth) [start.month[index]] = monthPlace(clock, moment(first));
-    if (running[index] !== RUNNING) over.push(index);
+    if (running[index] !== RUNNING && began[index] >= 0) over.push(index);
     const told = (since: number, step: number, at: number, done: number, seconds: number) => {
       noted.at.push(at); noted.done.push(done); noted.cases.push(index); noted.seconds.push(seconds);
       add(since, step, -1, seconds);

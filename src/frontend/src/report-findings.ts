@@ -76,7 +76,10 @@ import { handsNextCases, slowHandsCases, type HandsCases } from "./hands-cases";
 import { countedCasesSlices, logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
 import { withoutConditionChanges } from "./condition-names";
 import { changeTables, logChangeSlices, type LogChanges } from "./log-changes";
+import { halfwayLeftOutSlices, seenWholeSlices } from "./seen-whole";
+import { firstStepsUnknownSlices } from "./under-way";
 import { sharedSlices, wholly, type Slices } from "./slices";
+import { topMayBeCut, wholePathSlices } from "./whole-paths";
 import { startPathWaitSlices, startVariantDurationSlices } from "./start-durations";
 import { withCaseColumnSlices } from "./case-table";
 import { activityTable, caseDurationTableSlices, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
@@ -172,7 +175,7 @@ function* longestSlices({ data, traces }: ReportRequest, source: ReturnType<type
  */
 export function* soonFindingSlices(request: ReportRequest): Slices<ReportFindings> {
   const first = yield* firstFindingSlices(request), schedule = workingSchedule(request.working, first.clock);
-  return { ...first, ...yield* longestSlices(request, logStartSource(request.traces), schedule !== null, schedule?.measure ?? calendarSeconds, request.data.activities.map(({ name }) => name).filter(asksCustomer)) };
+  return { ...first, ...yield* longestSlices(request, logStartSource(request.traces), schedule !== null, schedule?.measure ?? calendarSeconds, request.data.activities.map(({ name }) => name).filter(asksCustomer)), ...(topMayBeCut(request.data) ? { wholePath: "untold" as const } : {}) };
 }
 
 const found = sharedSlices<ReportFindings>();
@@ -277,7 +280,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
   const known = {
-    ...first, kindWays: yield* kindWaySlices(cases), stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
+    ...first, wholePath: casesLast(endings) ? null : yield* wholePathSlices(cases, data), halfway: (yield* halfwayLeftOutSlices(cases)) !== null, kindWays: yield* kindWaySlices(cases), stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
   // Round PC: "In short" said its first two lines and then, for ten seconds or more, that it was looking for the others, most of which were found by then.
@@ -308,7 +311,7 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   const find = {
     longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), said: () => saidSlices(asked), combined: () => combinedSlices(asked), numbers: () => numberSlices(asked), own: () => ownValueSlices(asked),
     late: () => longWaitSlices(asked, cases, clock, schedule?.dayHours ?? null),
-    skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
+    skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(yield* seenWholeSlices(yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null)), yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
     week: () => weekToldSlices(asked, cases, clock, schedule?.dayHours ?? null),
     queues: function* () { return filtered ? [] : yield* queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     growing: function* () { return filtered ? [] : yield* growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
@@ -381,7 +384,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   // Round LM-C274: where cases just leave off on the way nothing holds them up.
   const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);
   const setDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
-  const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), farAhead = yield* farAheadSlices(inWhole, onPlan);
+  const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), farAhead = yield* farAheadSlices(yield* seenWholeSlices(inWhole, true), onPlan);
   const itsDays = noProcess(traces) ? [] : yield* itsDaySlices(cases.table, clock, measure), saidSteps = inWhole.table.dates?.size ? yield* withSaidSteps(traces, inWhole.table, inWhole.running, breakdowns) : null, shortBefore = yield* shortBeforeSlices(saidSteps ? { ...inWhole, table: { ...inWhole.table, ...saidSteps.table } } : inWhole, clock, farAhead, saidSteps?.said);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
@@ -393,18 +396,20 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
     const bands = lateBands(result, cases.table);
     late.push({ why: yield* lateWhySlices(cases.table, result, measure), bands: bands.length > 1 ? bucketsPicture(bands.map((band) => ({ label: band.label, count: band.cases.length, late: band.late })), `Cases by how early or late they are for their ${result.target.due!.label}`) : null });
   }
+  // Round LM-C356: "In 5 of 1,002 cases “Payment sent” came without “Claim approved”" was said of five approved before the log begins.
+  const cut = yield* firstStepsUnknownSlices(cases.table, endings.open?.start?.ids);
   const rules: NonNullable<ReportFindings["rules"]>[number][] = [];
-  for (const result of yield* ruleResultSlices(traces, cases.table, cases.running, request.rules ?? [], endings.open?.start?.ids)) {
+  for (const result of yield* ruleResultSlices(traces, cases.table, cases.running, request.rules ?? [], cut)) {
     const latest = result.broken.length ? breaches(result, traces, cases.table, dateOnly ? dayDuration : longDuration).slice(0, LATEST) : [];
     rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
   }
   // Round LM-C156: who approved their own work, unless that is a rule already.
-  const own = yield* ownApprovalSlices(traces, cases.table, cases.running, endings.open?.start?.ids);
+  const own = yield* ownApprovalSlices(traces, cases.table, cases.running, cut);
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   // Round LM-C340: and whose steps were passed by themselves, where who let each pass stands beside who did it.
   const ownChecks = yield* ownCheckSlices(traces);
   // Round LM-C300: what was paid or begun before it was approved, unless that is a rule already.
-  const ahead = yield* earlySlices(traces, cases.table, cases.running, endings.open?.start?.ids);
+  const ahead = yield* earlySlices(traces, cases.table, cases.running, cut);
   const early = ahead && !(request.rules ?? []).some(({ kind, a, b }) => kind === "before" && b === ahead.result.rule.b && a === ahead.result.rule.a) ? { ...ahead, often: brokenMostOften(ahead.result, traces, cases.table) } : null;
   // Round QQ: what made the slowest cases slow; not of a log most cases leave on the way, whose slow ones are those that stay.
   const slowCases = noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure);

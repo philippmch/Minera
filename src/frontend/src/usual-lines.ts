@@ -18,6 +18,7 @@ import type { LogCases } from "./over-time";
 import { stepsIn } from "./lean-cases";
 import { stepsNamed, type ReportText, type SummaryItem } from "./report";
 import { inChunks, type Slices } from "./slices";
+import { halfwayLeftOutSlices } from "./seen-whole";
 import { earlierOf } from "./time-columns";
 import type { ProcessTreeNode, Trace, VariantStat } from "./types";
 import { unusualAsRule, unusualCases, unusualSoFar, type UnusualStep } from "./unusual-times";
@@ -63,10 +64,11 @@ function* wayMetSlices(tree: ProcessTreeNode, variants: readonly Pick<VariantSta
   return met;
 }
 
-/** The cases that do something the model of the main paths does not allow. */
+/** The cases that do something the model of the main paths does not allow. Round LM-C356: not those under way when the log begins: "26% before" was of the cases whose first steps are not in the file. */
 export function* wayCaseSlices(tree: ProcessTreeNode, variants: readonly VariantStat[], traces: readonly Trace[], cases: LogCases, clock: LogClock): Slices<OddCases | null> {
   const met = yield* wayMetSlices(tree, variants, cases.table, cases.running), broken: number[] = [];
   if (!met) return null;
+  for (const index of (yield* halfwayLeftOutSlices(cases, true)) ?? []) if (met[index] === MISSED) met[index] = OPEN;
   let through = 0;
   met.forEach((how, index) => { if (how === MET) through++; else if (how === MISSED) broken.push(index); });
   return yield* oddCases("way", { rule: { kind: "has", a: "", b: "" }, met, kept: { met: through, missed: broken.length }, broken, how: null, groups: null, missing: null, cut: 0 }, traces, cases, clock);

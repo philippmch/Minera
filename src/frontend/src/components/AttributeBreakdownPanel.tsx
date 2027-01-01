@@ -24,6 +24,7 @@ import { otherNumbersWords } from "../numbers-in-order";
 import { endedOtherwiseWords } from "../ended-otherwise";
 import { calendarSeconds } from "../calendar-seconds";
 import { extraTimeBeside, extraTimeSlices } from "../extra-time";
+import { halfwayLeftOutSlices, uncountedWords } from "../seen-whole";
 import { logCasesSlices } from "../over-time";
 import { inHours, whereLongerWords } from "../where-longer";
 import { caseEndingSlices, casesLast } from "../open-cases";
@@ -237,6 +238,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   // Round LM-C278: cases that last until something ends them are counted with what they came to so far.
+  const halfway = useSliced(function* () { return asked && slower ? (yield* halfwayLeftOutSlices(yield* logCasesSlices(traces, activities, logSpan?.[1] ?? null))) !== null : false; }, [asked, slower !== null, traces, activities, logSpan], small) === true;
   const last = useSliced(function* () { return asked && slower ? casesLast(yield* caseEndingSlices(traces, activities, logSpan)) : false; }, [asked, slower !== null, traces, activities, logSpan], small) === true;
   const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
   const waits = useMemo(() => allWaits && withoutWaitParts(withoutSentOn(allWaits, slower?.combined ?? [], activities), slower?.combined ?? []).filter(({ key }) => !dateKeys.has(key)), [allWaits, slower, activities, dateKeys]);
@@ -541,7 +543,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       )}
       {outcomesTold && outcomesTold.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-outcomesTold">
-          <p className="filters-hint">Cases go notably more or less often through some steps{outcomesTold.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with{part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}:</p>
+          <p className="filters-hint">Cases go notably more or less often through some steps{outcomesTold.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with{part ? last ? " (among these cases)" : ` (among these cases; ${uncountedWords(halfway)})` : last ? " (those that still go on are counted as well)" : ` (${uncountedWords(halfway)})`}:</p>
           <ul>
             {outcomesTold.map((item) => {
               const { share, deed, others, more } = outcomeSays(item, activities);
@@ -562,7 +564,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       )}
       {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities, outcomes ?? []).filter(({ on, next, key, value }) => (on !== undefined) === single && !(next && besideTold(key, activities.indexOf(value)))); return told.length > 0 && (
         <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
-          <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}`}:</p>
+          <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? last ? " (among these cases)" : ` (among these cases; ${uncountedWords(halfway)})` : last ? " (those that still go on are counted as well)" : ` (${uncountedWords(halfway)})`}`}:</p>
           <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{item.keep && (item.on === undefined || activities.includes(item.on)) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.on !== undefined && item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>
         </div>
       ); })}

@@ -12,6 +12,7 @@ import { leastGap } from "./least-gap";
 import type { CasePeriods } from "./log-parts";
 import { bandLabel, bandWords } from "./number-bands";
 import type { LogCases } from "./over-time";
+import { halfwayLeftOutSlices } from "./seen-whole";
 import { shareOrAll, shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -72,18 +73,19 @@ function* slowCasesOf({ table, running }: Pick<LogCases, "table" | "running">, s
   const size = table.ids.length, over: number[] = [];
   for (let index = 0; index < size; index++) if (running[index] !== RUNNING && !Number.isNaN(seconds[index])) over.push(index);
   if (over.length < FEWEST) return null;
-  yield;
+  // Round LM-C356: "79% of the slowest cases go through “Referral received”, 39% of all": all do, but of those under way when the log begins it is not in the file.
+  const halfway = yield* halfwayLeftOutSlices({ table, running }), begun = halfway && new Set(halfway), usually = { table, over: begun ? over.filter((index) => !begun.has(index)) : over };
   const order = orderOf(Float64Array.from(over, (index) => seconds[index])), took = (place: number) => seconds[over[order[place]]];
   const tenth = over.length - Math.floor(PART * over.length), median = took(over.length >> 1), least = leastGap(table);
   /** Those above the limit, the slowest first. */
   const above = (limit: number) => { const slow: number[] = []; for (let place = over.length - 1; place >= tenth && took(place) > limit; place--) slow.push(over[order[place]]); return slow; };
   yield;
-  const limit = took(tenth - 1), clearly = limit > CLEARLY * median && limit - median >= least ? yield* reasonsOf(table, seconds, measure, over, { limit, median, far: false, slow: above(limit) }) : null;
+  const limit = took(tenth - 1), clearly = limit > CLEARLY * median && limit - median >= least ? yield* reasonsOf(table, seconds, measure, over, { limit, median, far: false, slow: above(limit) }, usually) : null;
   if (clearly?.reasons.length) return clearly;
   // Round QS: where the slowest tenth begins at an ordinary time, or shares no reason, the few cases far above all the others.
   const beyond = farLimit(Float64Array.from(order, (place) => seconds[over[place]]));
   if (beyond === null || beyond - median < least) return null;
-  const few = yield* reasonsOf(table, seconds, measure, over, { limit: beyond, median, far: true, slow: above(beyond) });
+  const few = yield* reasonsOf(table, seconds, measure, over, { limit: beyond, median, far: true, slow: above(beyond) }, usually);
   return few.reasons.length ? few : null;
 }
 
