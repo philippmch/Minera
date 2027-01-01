@@ -41,6 +41,8 @@ export interface OnlyTheirs {
   /** How long they take, and the others: only where that is far enough apart. */
   median?: number;
   othersMedian?: number;
+  /** Round SQ: the column these are values of, where the same cases are told by one value of another one. */
+  same?: Pick<OnlyTheirs, "key" | "level" | "values" | "rest">;
 }
 
 /** A value's cases go there where so many do, and do not where no more do. */
@@ -91,7 +93,7 @@ export function* onlyTheirsSlices({ table, running }: Pick<LogCases, "table" | "
     }
   }
   if (!best) return null;
-  const { at, own } = best, column = columns[at], { of } = column, id = [...table.columns!].find(([, one]) => one === column)![0], theirs = new Uint8Array(column.values.length);
+  const one = yield* byOneValue(columns, best.at, best.own, running), { at, own } = one ? { ...best, ...one } : best, column = columns[at], { of } = column, id = [...table.columns!].find(([, one]) => one === column)![0], theirs = new Uint8Array(column.values.length);
   for (const value of own) theirs[value] = 1;
   const spans: number[][] = [[], []], sums = [0, 0], squares = [0, 0];
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
@@ -102,10 +104,37 @@ export function* onlyTheirsSlices({ table, running }: Pick<LogCases, "table" | "
   yield;
   const [othersMedian, median] = spans.map((side) => side.length ? middleOf(ascending(side)) : NaN), order = [...best.steps].sort((a, b) => places[a] / comes[a] - places[b] / comes[b]);
   const apart = Math.max(median, othersMedian) >= LONGER * Math.min(median, othersMedian) && meansDiffer(sums[0], squares[0], spans[0].length, sums[1], squares[1], spans[1].length);
+  const first = columns[best.at], firstId = [...table.columns!].find(([, item]) => item === first)![0], firstOwn = best.own.map((value) => first.values[value]);
+  const same = one ? { key: firstId.slice(firstId.indexOf(":") + 1), level: firstId.startsWith("case:") ? "case" as const : "event" as const, values: firstOwn, rest: first.values.filter((value, place) => !firstOwn.includes(value) && cases[best.at][place]) } : undefined;
+  if (one) { best.cases = cases[at][own[0]]; best.others = cases[at].reduce((sum, count) => sum + count, 0) - best.cases; }
   return {
+    ...(same ? { same } : {}),
     label: column.label, key: id.slice(id.indexOf(":") + 1), level: id.startsWith("case:") ? "case" : "event", values: [...own].sort((a, b) => cases[at][b] - cases[at][a]).map((value) => column.values[value]), rest: column.values.filter((_, value) => !theirs[value] && cases[at][value]), steps: order,
     cases: best.cases, held: own.reduce((sum, value) => sum + through[at][value * width + order[0]], 0), others: best.others, othersHeld: column.values.reduce((sum, _, value) => sum + (theirs[value] ? 0 : through[at][value * width + order[0]]), 0), all: own.reduce((sum, value) => sum + all[at][value], 0), ...(apart ? { median, othersMedian } : {}),
   };
+}
+
+/** The part of the cases with some values, and of those with one of another column, that must be the same. */
+const SAME = 0.99;
+/**
+ * Round SQ: the one value of another column that stands for the same cases: "98% of the cases with currency “AED”, “CHF”, “GBP” and “USD” go through
+ * “Exchange rate fixed”" were the payments of type “Foreign payment”. It is what they are, in fewer words.
+ */
+function* byOneValue(columns: readonly CaseColumn[], at: number, own: readonly number[], running: LogCases["running"]): Slices<{ at: number; own: number[] } | null> {
+  const { of } = columns[at], theirs = new Uint8Array(columns[at].values.length), both = columns.map(({ values }) => new Int32Array(values.length)), all = columns.map(({ values }) => new Int32Array(values.length));
+  for (const value of own) theirs[value] = 1;
+  let held = 0;
+  yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (running[index]) continue;
+    const mine = of[index] !== NO_VALUE && theirs[of[index]];
+    if (mine) held++;
+    columns.forEach((column, place) => { const value = column.of[index]; if (value !== NO_VALUE) { all[place][value]++; if (mine) both[place][value]++; } });
+  } });
+  let found: { at: number; own: number[] } | null = null, most = 0;
+  columns.forEach(({ values }, place) => values.forEach((value, one) => {
+    if (place !== at && !saysNothing(value) && both[place][one] > most && both[place][one] >= SAME * Math.max(held, all[place][one])) { most = both[place][one]; found = { at: place, own: [one] }; }
+  }));
+  return found;
 }
 
 /** Values named, and steps, before it is said how many more there are. */
@@ -133,7 +162,7 @@ export function onlyTheirsCases({ key, level, label, values, all }: OnlyTheirs, 
 }
 
 /** Whether something told of the cases with a value is one of these: `one` the values it is told of. Those without any of the values are the same line the other way round. */
-export const isTheirs = ({ key, values, rest }: OnlyTheirs, of: string, one: readonly string[]): boolean => key === of && (one.every((value) => values.includes(value)) || rest.every((value) => one.includes(value)));
+export const isTheirs = ({ same, ...own }: OnlyTheirs, of: string, one: readonly string[]): boolean => [own, ...(same ? [same] : [])].some(({ key, values, rest }) => key === of && (one.every((value) => values.includes(value)) || rest.every((value) => one.includes(value))));
 
 /** What must be left of a difference among the cases that go there and among those that do not, and the cases with a value and without one to tell that by. */
 const LEFT = 0.4, ENOUGH = 20;
@@ -158,7 +187,7 @@ export function* longerBesideTheirs(found: DurationStandOut[], theirs: OnlyTheir
     let left = 0, cases = 0;
     for (const kind of [0, 2]) if (sides[kind].length >= ENOUGH && sides[kind + 1].length >= ENOUGH) { left += sides[kind + 1].length * (middleOf(ascending(sides[kind + 1])) - middleOf(ascending(sides[kind]))); cases += sides[kind + 1].length; }
     // Of the countries none of the others go there, so each is held against the other three: a kind of change that takes longer than the others with the step is told.
-    if (cases ? left / cases * Math.sign(gap) >= LEFT * Math.abs(gap) : key !== theirs.key || !isTheirs(theirs, key, row.values ?? [value])) out.push(item);
+    if (cases ? left / cases * Math.sign(gap) >= LEFT * Math.abs(gap) : !isTheirs(theirs, key, row.values ?? [value])) out.push(item);
   }
   return out;
 }

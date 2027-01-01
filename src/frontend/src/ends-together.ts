@@ -26,13 +26,21 @@ const TOLD = 2;
 const SAME = 0.6;
 /** Groups of a column looked at: those with the most cases. */
 const GROUPS = 12;
+/**
+ * Round SQ: the part of the cases that must have a value of a column for "all other cases" and "the others" to be said of it. A bank names a reason where a payment is looked
+ * into: "61% of the cases with reason “Name match” end with “Settled” … Among all other cases … 0% without it, 0% with it", where 60% of all end so.
+ */
+const HAVE_ONE = 0.5;
 
 export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<number>, width: number, asked: readonly boolean[],
   /** Round RZ: whether, among the cases of `value`, those the other holds for end so more or less often whoever's they are (same-owners.ts). */
   beyondOwners: ((value: Factor, at: number, other: Factor, beside: number, end: number) => boolean) | null = null): Slices<EndTogether[]> {
   const found: { item: EndTogether; errors: number; pair: string; by: string; both: readonly [Factor, number, Factor, number]; stands: () => boolean }[] = [], size = of.length;
-  let looked = 0;
-  for (const [place, first] of factors.entries()) for (const second of factors.slice(place + 1)) {
+  let looked = 0, counted = 0;
+  const have = new Float64Array(factors.length);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { if (of[index] < 0) continue; counted++; factors.forEach(({ of: own, groups }, at) => { if (own[index] >= 0 && !groups[own[index]].left) have[at]++; }); } });
+  const asking = factors.filter(({ step }, at) => step || have[at] >= HAVE_ONE * counted);
+  for (const [place, first] of asking.entries()) for (const second of asking.slice(place + 1)) {
     if (first.step && second.step) continue;
     const across = second.groups.length, cells = new Float64Array(first.groups.length * across * width);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const a = first.of[index], b = second.of[index]; if (of[index] >= 0 && a >= 0 && b >= 0) cells[(a * across + b) * width + of[index]]++; } });

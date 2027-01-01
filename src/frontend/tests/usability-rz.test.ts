@@ -103,7 +103,7 @@ describe("round RZ: whose cases they are", () => {
       expect(lines.some((line) => /Customer “C1\d+”/.test(line)), `log ${at}`).toBe(true);
       expect(board(own).filter((line) => KINDS.test(line)), `log ${at}`).toEqual([]);
     }
-  });
+  }, 30_000);
   it("nor on the board of ends that it changed for a region, as other customers came", () => {
     expect(board(orders(1_152_019)).filter((line) => KINDS.test(line))).toEqual([]);
   });

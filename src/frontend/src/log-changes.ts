@@ -263,7 +263,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   // Round LM-C281: a longer wait of all is no news where one part of the log takes longer for it and the others do not (those that go through a step of their own: `notOfPartsSlices`).
-  found.times = found.times.filter(({ value, group, median }) => group || value.kind !== "time" || !held.some(({ group: part, mean, others, reasons }) => !part.id.startsWith("through:") && reasons?.some(({ from, to, gap }) => from === value.from && to === value.to && gap * (median[1] - median[0]) > 0) && Math.abs(others[1] - others[0]) <= STILL * Math.abs(mean[1] - mean[0])));
+  found.times = found.times.filter(({ value, group, median, hours }) => group || hours || value.kind !== "time" || !held.some(({ group: part, mean, others, reasons }) => !part.id.startsWith("through:") && reasons?.some(({ from, to, gap }) => from === value.from && to === value.to && gap * (median[1] - median[0]) > 0) && Math.abs(others[1] - others[0]) <= STILL * Math.abs(mean[1] - mean[0])));
   if (found.times.length && held.length) found.times = yield* notOfPartsSlices(found.times, held, cases.table);
   if (found.times.length && held.length) found.times = yield* notOfSameCasesSlices(found.times, held, cases.table.ids.length);
   const twice = held.filter((part) => onlyThatWait(part, found.times));

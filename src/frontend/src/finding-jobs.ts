@@ -13,7 +13,8 @@ import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
 import { showStillOpen } from "./still-open";
 import { showTimeColumns } from "./time-columns";
 import { ownersAsNamed } from "./owner-key";
-import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog, WhoElse } from "./finding-help";
+import { oneProcessSlices } from "./each-process";
+import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog, ProcessJob, ProcessSettings, WhoElse } from "./finding-help";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseEndingSlices } from "./open-cases";
 import { lateOutcomeSlices } from "./late-outcomes";
@@ -31,13 +32,13 @@ import { resourceWaitSlices } from "./resource-waits";
 import { resourceWorkSlices } from "./resource-work";
 import { lookCountSlices } from "./row-looks";
 import { skippedStepSlices } from "./skipped-steps";
-import { wholly, type Slices } from "./slices";
+import { inSlices, SlicesStopped, wholly, type Slices } from "./slices";
 import { findStartSource } from "./step-durations";
 import type { Trace } from "./types";
 import { weekTimeSlices } from "./week-times";
 import { workingSchedule, type WorkingSchedule } from "./working-hours";
 
-interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; who: WhoElse | null; }
+interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; who: WhoElse | null; report?: ProcessSettings; }
 
 /** The columns with the picked amount added up for each value, as the Event log shows them: whoever does not ask for it is told the same of the cases. */
 function* columnsOf(prepared: Prepared) { return yield* attributeBreakdownSlices(prepared.asked.traces, yield* countedHow(prepared)); }
@@ -45,7 +46,7 @@ function* countedHow({ asked: { traces, activities, measure }, picks }: Prepared
 function* byColumns<T>(prepared: Prepared, find: (asked: FindingsAsked) => Slices<T>): Slices<T> { return yield* find({ ...prepared.asked, breakdowns: countedColumns(prepared.asked.traces, prepared.asked.measure!) ?? (yield* columnsOf(prepared)) }); }
 const casesOf = ({ asked: { traces, activities, logSpan } }: Prepared) => logCasesSlices(traces, activities, logSpan?.[1] ?? null);
 
-const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
+const jobs: Record<Exclude<FindingJob, ProcessJob>, (prepared: Prepared) => Slices<unknown>> = {
   * cases({ asked: { traces, activities } }) { yield* casesOfLogSlices(traces, activities); return null; },
   ends: ({ asked: { traces, activities, logSpan, measure } }) => endingsToSend({ traces, names: activities, logSpan: logSpan ?? null, measure: measure! }),
   * columns(prepared) { return columnsToSend(prepared.asked.traces, yield* columnsOf(prepared)); },
@@ -86,10 +87,10 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   rounds: ({ asked: { traces, activities } }) => roundSlices(traces, activities),
 };
 
-function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks, who = null }: FindingSettings): Prepared {
+function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks, who = null, report }: FindingSettings): Prepared {
   // The clock the cases themselves give, where it is the same: what is found by it then answers every question.
   const own = traces.length ? logClock(traces) : given, clock = sameClock(own, given) ? own : given, schedule = hours && workingSchedule(hours, clock);
-  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks, who };
+  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks, who, report };
 }
 
 /** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
@@ -100,6 +101,11 @@ async function read({ names, run_id, counts, owner, ...log }: HelpedLog, body?: 
   logClock(traces);
   return traces;
 }
+
+const isProcess = (job: FindingJob): job is ProcessJob => job.startsWith("process");
+const processOf = ({ asked: { traces, activities, logSpan }, report }: Prepared, job: ProcessJob) => oneProcessSlices(report!, traces, activities, logSpan ?? null, Number(job.slice("process".length)));
+/** How long a helper is at a process before it looks for a message (ms). */
+const LOOKS_UP = 100;
 
 const MARKS = "helped";
 /** What a helper does with each message, one after another; `reply` sends an answer back. */
@@ -116,10 +122,32 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     return made;
   };
   showEndMarksOf(MARKS);
+  // Round SQ: the processes begun, by what was asked: one is left where it is for whatever else there is to do. Only the page's last settings count.
+  let begun: { settings: number; works: Map<ProcessJob, Slices<unknown>> } | null = null, stop: { ask: number; by: AbortController } | null = null;
+  /** Told before it was begun. */
+  const stopped = new Set<number>();
+  const process = async (cases: readonly Trace[], ask: number, job: ProcessJob, settings: number): Promise<void> => {
+    const by = new AbortController();
+    stop = { ask, by };
+    if (stopped.delete(ask)) by.abort();
+    try {
+      const own = ready(cases, settings);
+      if (begun?.settings !== settings) begun = { settings, works: new Map() };
+      const { works } = begun, work = works.get(job) ?? processOf(own, job);
+      works.set(job, work);
+      const value = await inSlices(work, by.signal, LOOKS_UP);
+      works.delete(job);
+      reply({ ask, answer: { value } });
+    } catch (error) {
+      if (error instanceof SlicesStopped) { reply({ ask, stopped: true }); return; }
+      begun?.works.delete(job);
+      reply({ ask });
+    } finally { stop = null; }
+  };
   // Round NP: what the page hands on of the server's answer, as the answer itself.
   let pieces: ReadableStreamDefaultController<Uint8Array> | null = null;
   const handedOn = () => new ReadableStream<Uint8Array>({ start: (controller) => { pieces = controller; } });
-  const answer = async (asked: Exclude<HelpAsked, { piece: unknown }>, body?: ReadableStream<Uint8Array>) => {
+  const answer = async (asked: Exclude<HelpAsked, { piece: unknown } | { stop: number }>, body?: ReadableStream<Uint8Array>) => {
     if ("log" in asked) {
       traces = readLog(asked.log, body).catch(() => null);
       if (!await traces) reply({ ask: -1 });
@@ -132,6 +160,7 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     else if ("table" in asked) wholly(takeTable({ traces: cases, names: given.get(asked.settings)!.names }, asked.table));
     else if ("endings" in asked) { const { activities, logSpan, measure } = ready(cases, asked.settings).asked; wholly(takeEndings({ traces: cases, names: activities, logSpan: logSpan ?? null, measure: measure! }, asked.endings)); }
     else if ("columns" in asked) takeColumns(cases, columnsSent(cases, asked.columns as SentColumns), ready(cases, asked.settings).asked.measure!);
+    else if (isProcess(asked.job)) await process(cases, asked.ask, asked.job, asked.settings);
     else {
       let value: unknown;
       // What goes wrong here goes wrong on the page too, which says it.
@@ -141,6 +170,7 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
   return (message) => {
     const asked = message as HelpAsked;
     if ("piece" in asked) { if (asked.piece) pieces?.enqueue(new Uint8Array(asked.piece)); else { pieces?.close(); pieces = null; } return; }
+    if ("stop" in asked) { if (stop?.ask === asked.stop) stop.by.abort(); else stopped.add(asked.stop); return; }
     const body = "log" in asked && asked.follows ? handedOn() : undefined;
     turn = turn.then(() => answer(asked, body));
   };

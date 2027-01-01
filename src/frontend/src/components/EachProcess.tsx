@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { besidesAll, eachProcessSlices, type EachProcess as Found } from "../each-process";
+import { askForProcessesSlices, besidesAll, eachProcessSlices, type EachProcess as Found } from "../each-process";
 import { casesWithValue, type FoundCases } from "../finding-cases";
 import type { SummaryItem } from "../report";
 import type { ReportRequest } from "../report-findings";
@@ -23,6 +23,17 @@ export function useEachProcess(request: ReportRequest, wanted = true): { found: 
     return () => stop.abort();
   }, [wanted, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], targets, rules, systemMarks]); // eslint-disable-line react-hooks/exhaustive-deps
   return found && found.of === traces ? found : null;
+}
+
+/** Round SQ: helper threads may begin with the processes before all else is found: with `begins` the log is known to be of several. */
+export function useProcessesAhead(request: ReportRequest, begins: boolean): void {
+  const { data, traces, working, logSpan, targets, rules, systemMarks } = request;
+  useEffect(() => {
+    if (!begins || data.event_count > MOST_EVENTS) return;
+    const stop = new AbortController();
+    inSlices(askForProcessesSlices(request), stop.signal, undefined, true).catch((error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; });
+    return () => stop.abort();
+  }, [begins, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], targets, rules, systemMarks]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** Under "In short": what is only so in one of the processes, which the lines above, of all of them together, do not say. */

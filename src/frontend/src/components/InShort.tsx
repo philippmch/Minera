@@ -13,7 +13,7 @@ import { oddLines } from "../usual-lines";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { FoundCases } from "../finding-cases";
 import type { MineraExport, Trace } from "../types";
-import { EachProcess } from "./EachProcess";
+import { EachProcess, useProcessesAhead } from "./EachProcess";
 import { KeepMainSteps } from "./MainStepsOffer";
 import { openAtPart } from "./PageSections";
 import { TooManySteps } from "./TooManySteps";
@@ -51,6 +51,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   // Round PE: and of the filtered cases of a big log: they are held against all of it, and nothing was said of them for four to eight seconds.
   const many = tooManySteps(data), soonWanted = wanted && !many && (data.event_count > FIRST_AT_ONCE || filtered && (wholeFlatCases(wholeId)?.steps.length ?? 0) > QUIET_EVENTS);
   const { request, each, beside, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, lines: soonWanted && data.event_count > LINE_BY_LINE, compares: soonWanted && filtered ? true : wanted && painted, quietly: data.event_count > QUIET_EVENTS });
+  useProcessesAhead(request, Boolean(each?.kindWays) && !filtered);
   const [, setTargets] = useCaseTargets(shownLogName(data.dataset));
   const said = useMemo(() => findings && !many && inShort(findings), [findings, many]), few = useMemo(() => findings && many ? inShortSoon(findings) : null, [findings, many]);
   // Round NI: what a big log can say at once stands there while the rest is looked for. Filtered cases are told of beside the others first.

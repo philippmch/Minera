@@ -1073,7 +1073,9 @@ function staysWithin({ of, bins }: Facet, side: Int8Array, does: Uint8Array, { c
  * Round LM-C176: whether two things together, one of them a range of a number, only name a kind of case: that 41% of the
  * bookings of 2 nights for 400 or more order from the room service, 11% and 15% of the others, is that they are the suites.
  * What is left of the difference among cases of one kind is then little. A column that decides the step wholly may only say
- * that it was taken.
+ * that it was taken. Round SQ: not one of which several values always have it and several never do: of a bank's payments the
+ * instant and the foreign ones are all notified, no others, and "11% of the cases with “Settled” on a Monday between 4:00 and 12:00
+ * end with “Customer notified”; 38% of the others" was how many of which are settled then.
  */
 const onlyItsKind = (kinds: readonly Pick<Facet, "of" | "bins">[], side: Int8Array, values: Float64Array): boolean => kindBehind(kinds, side, values) !== undefined;
 /** The first of these kinds it only names, if any. */
@@ -1088,16 +1090,16 @@ function kindBehind<T extends Pick<Facet, "of" | "bins">>(kinds: readonly T[], s
 }
 /** The same of cases counted by kind, each time those without both things and then those with them (`own` of them); `all`: how far apart the two are as a whole. */
 function namesKind(count: Float64Array, sum: Float64Array, own: number, all: number): boolean {
-  let compared = 0, weights = 0, gap = 0, decides = true;
+  let compared = 0, weights = 0, gap = 0, decides = true, never = 0, always = 0;
   for (let at = 0; at < count.length; at += 2) {
     const share = (sum[at] + sum[at + 1]) / (count[at] + count[at + 1]);
-    if (count[at] + count[at + 1] >= SAME_KIND && share !== 0 && share !== 1) decides = false;
+    if (count[at] + count[at + 1] >= SAME_KIND) { if (share !== 0 && share !== 1) decides = false; else if (at) { if (share) always++; else never++; } }
     if (!count[at + 1] || count[at] < SAME_KIND) continue;
     const weight = count[at] * count[at + 1] / (count[at] + count[at + 1]);
     compared += count[at + 1]; weights += weight;
     gap += weight * (sum[at + 1] / count[at + 1] - sum[at] / count[at]);
   }
-  return !decides && compared >= BESIDE_KIND * own && gap / weights * Math.sign(all) < LEFT_KIND * Math.abs(all);
+  return (!decides || never > 1 && always > 1) && compared >= BESIDE_KIND * own && gap / weights * Math.sign(all) < LEFT_KIND * Math.abs(all);
 }
 
 /**

@@ -4,7 +4,10 @@
 // had surgery and no physiotherapy one in five is back within a month. Held against all stays that is a few in a hundred, and who has no
 // physiotherapy is mostly who was never in a bed. It was told once surgery was picked, which who does not know of it has no reason to do.
 // Each process is looked at by itself now, after the whole log, as it is when it is picked.
+// Round SQ: by the helper threads of the log, where it has any (finding-help.ts): the page did it alone, ten to twenty seconds for each of them on a
+// million events, one after the other.
 import { shownEndMarks } from "./end-marks";
+import { askOfProcesses, type ProcessSettings } from "./finding-help";
 import { casesOfLogSlices, flatSpan, type FlatCases } from "./flat-cases";
 import { eventsIn } from "./lean-cases";
 import { processSlices, type Processes } from "./process-switch";
@@ -99,18 +102,48 @@ export function* eachProcessSlices(request: ReportRequest, tell?: (found: EachPr
     yield step.value;
   }
 }
-function* lookAtEach(request: ReportRequest): Slices<EachProcess | null> {
-  const { data, traces } = request, table: FlatCases = yield* casesOfLogSlices(traces, data.activities.map(({ name }) => name)), processes = yield* processSlices(table);
+/** The log's processes that are looked at, and the column that tells them apart; null for a log of one. */
+function* processesLooked({ data, traces }: Pick<ReportRequest, "data" | "traces">) {
+  const table: FlatCases = yield* casesOfLogSlices(traces, data.activities.map(({ name }) => name)), processes = yield* processSlices(table);
   // The column by its key among the filters: "case:Kind", or "Kind" of an event.
   const column = processes && table.columns?.get(processes.key.startsWith("case:") ? processes.key : `event:${processes.key}`);
-  if (!processes || !column) return null;
-  const { label, key } = processes, each: OneProcess[] = [], logSpan = request.logSpan ?? flatSpan(table), allCases = request.allCases ?? traces.length, whole = request.whole ?? table, allAmounts = request.allAmounts ?? table.amounts;
+  return processes && column ? { table, column, label: processes.label, key: processes.key, of: processes.of.slice(0, MOST) } : null;
+}
+/** What stands out in one of them, by its place among them. */
+function* lookAtOne(request: ReportRequest, { table, column, of }: NonNullable<Finished<typeof processesLooked>>, at: number): Slices<OneProcess> {
+  const { data, traces } = request, { value, cases } = of[at], place = column.values.indexOf(value), its = traces.filter((_, index) => column.of[index] === place);
+  yield;
+  const findings = yield* reportFindingSlices({
+    ...request, data: yield* processLogSlices(data, its), traces: its, logSpan: request.logSpan ?? flatSpan(table), allCases: request.allCases ?? traces.length, whole: request.whole ?? table, allAmounts: request.allAmounts ?? table.amounts, filters: [], map: null, mapNote: null,
+  });
+  // The cases behind a line are not asked for here, and hold on to all that was made of the process.
+  return { value, cases, lines: inShortParts(inShort(findings).shown).apart.map(({ at, text }) => ({ at, text })) };
+}
+type Finished<F extends (...args: never[]) => Slices<unknown>> = ReturnType<F> extends Slices<infer T> ? T : never;
+
+/** Asks the helper threads of a log for its processes, if it has both; null where the page looks at them itself: a filtered log is held against the cases left out, which only the page has. */
+const askedOf = ({ data, traces, logSpan, whole, working, targets, rules, systemMarks, stoppedFiltered, allCases }: ReportRequest, count: number) => {
+  const report: ProcessSettings = { dataset: data.dataset, working, targets, rules, systemMarks, stoppedFiltered, allCases };
+  return whole ? null : askOfProcesses<OneProcess>({ traces, activities: data.activities.map(({ name }) => name), logSpan }, report, count);
+};
+/** Lets the helper threads begin with the processes once they have nothing else to do. */
+export function* askForProcessesSlices(request: ReportRequest): Slices<void> {
+  const found = yield* processesLooked(request);
+  if (found) askedOf(request, found.of.length);
+}
+/** What a helper thread does of it. */
+export function* oneProcessSlices({ dataset, ...asked }: ProcessSettings, traces: readonly Trace[], names: readonly string[], logSpan: readonly [number, number] | null, at: number): Slices<OneProcess> {
+  const request = { ...asked, data: { dataset, activities: names.map((name) => ({ name })) } as unknown as MineraExport, traces, logSpan, map: null, mapNote: null };
+  return yield* lookAtOne(request, (yield* processesLooked(request))!, at);
+}
+
+function* lookAtEach(request: ReportRequest): Slices<EachProcess | null> {
+  const { traces } = request, found = yield* processesLooked(request);
+  if (!found) return null;
+  const { label, key, of } = found, each: OneProcess[] = [], asked = askedOf(request, of.length);
   soFar.set(traces, { label, key, each: [] });
-  for (const { value, cases } of processes.of.slice(0, MOST)) {
-    const place = column.values.indexOf(value), its = traces.filter((_, index) => column.of[index] === place);
-    yield;
-    const findings = yield* reportFindingSlices({ ...request, data: yield* processLogSlices(data, its), traces: its, logSpan, allCases, whole, allAmounts, filters: [], map: null, mapNote: null });
-    each.push({ value, cases, lines: inShortParts(inShort(findings).shown).apart });
+  for (const at of of.keys()) {
+    each.push((asked && (yield* asked[at]())) ?? (yield* lookAtOne(request, found, at)));
     soFar.set(traces, { label, key, each: [...each] });
   }
   return { label, key, each };

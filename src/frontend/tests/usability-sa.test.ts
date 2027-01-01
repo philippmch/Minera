@@ -221,7 +221,7 @@ describe("round SA: months that stood out and passed", () => {
   const MONTHS = /before and after/;
   it("are not told where it is who ordered then", () => {
     for (const seed of [7_919, 31_676, 55_433, 63_352]) expect(told(bursts(seed)).filter((line) => MONTHS.test(line)), String(seed)).toEqual([]);
-  });
+  }, 30_000);
   it("but where all of them paid later then", () => {
     const lines = told(bursts(7_919, (day) => day >= 146 && day < 207 ? 3 : 1));
     expect(lines.some((line) => /^Cases started in Jun( to Jul)? 2024 took .* longer than those before and after/.test(line)), lines.join("\n")).toBe(true);

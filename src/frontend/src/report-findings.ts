@@ -36,7 +36,7 @@ import { overviewTables } from "./group-overview";
 import { farDateSlices, mainSpanSlices } from "./far-dates";
 import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_FOLD } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
-import { workOverTimeTable } from "./components/WorkOverTime";
+import { workOverTimeTable } from "./work-over-time-table";
 import { combinedSlices, fewSlices, lateBesideFew, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, onlyTheirsOf, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, tailsBesideFew, weekBesideFew, weekToldSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, casesLast, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
 import { fewTable, type FewOfMany } from "./few-of-many";
