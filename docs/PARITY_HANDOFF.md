@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SK, the two-hundred-thirteenth usability round: a purchase table opens by its order lines and no longer stops the page; cases that wait as long as they always do are not called stuck; a step that helps is told where the trouble is not the end; a cause, the step it leads to and what comes of that stand one below the other
+(big logs/speed/memory line, on SJ). Frontend only.
+
+Walked were the order lines of a purchasing department (105,000 cases, 861,988 events, planted causes; gen_p2p.py), a log of 3,066,364 events, one of 929,610 events and 29 columns, and the earlier large logs.
+
+| | before | now |
+|---|---|---|
+| Purchases, "PO line" beside "Company code", "Order type" and a vendor | opened with the company or the plant as the case: 5 cases of 170,000 events, and the page stood still for 14 to 15 s | opens by "PO line"; in a log that does have 5 such cases the page stops for at most 1.4 s |
+| 40 names for that column in 5 forms of the number | 28 or 29 of 40 wrong in each | none wrong |
+| Purchases, invoices with terms "Net 60" | "116 cases … are still at “Invoice booked”, typically for 58.6 days now", first of all | gone: they are paid after 56 days, on a Thursday |
+| Purchases, invoices sent back to the supplier | not found that a call helps | "48% of the cases without “Supplier called” that come to “Invoice sent back” go on to “Reminder from supplier”, 14% of those with it." |
+| Purchases, free text orders | "16% of the cases with Order type “Free text” go through “Invoice sent back”", and why only in the report | free text is sent before it is approved, those so sent have their invoice sent back, and those not talked over get a reminder: three lines one below the other, and no line that only adds two of them up |
+| Cases whose order was sent before it was approved | could be told as cases "without “Order sent”" that come to “Order approved” (SJ's rule, seen in a made up log) | not counted |
+
+What changed:
+- csv-guess-rows.ts, `lonelyCases`: where every column named like a case says only of what kind it is, whose it is, or has few values, columns with codes of one form that hardly come back are looked up further on in the file. Codes may have parts ("4510012345/10", "PO-45100-10").
+- csv-column-guess.ts, `boughtFrom`: a vendor, a material or a cost centre is not the case where another column that comes back has more values and each of these has one vendor.
+- case-pieces.ts, attribute-breakdown.ts: nothing is looked for in fewer than ten cases that needs ten, no list is copied for each row, and the page may answer between two columns.
+- held-up.ts, `OWN_LONGER`: cases are held up only if they have been there 1.25 times as long as half of the value's own cases needed before.
+- helping-steps.ts, `passing`: also a step further on that is not the end. At most a fifth of all cases may come to it (`SELDOM`), and it must come at least twice as long after the first step as the helping one (`LATER`), or the two are two ways to go on. Cases that did the helping step before are not counted as cases without it.
+- stories.ts (new): `inStories` puts what comes of a step right below the line that says whose cases come to it, over several links, and adds at most one line that had no place; `withoutSumOfTwo` leaves out "V goes through Y" where "V goes through X" and "X goes on to Y" are told and make up at least three quarters of it. Used by "In short" and by the report's summary.
+
+Timed on a quiet machine, in the browser, one run each: 3,066,364 events open after 7.0 s, "In short" is whole after 22 s, the page takes 2.6 GB and the server 5.4, longest stop 0.35 s; 929,610 events of 29 columns 15.1 s; the purchases open after 2.8 s, all of "In short" after 10.6 s, longest stop 0.15 s. These are SJ's speeds: nothing was lost and nothing had to be done.
+
+Checked: 53 logs of the harness in the browser, before and with the final code: "In short" and the whole report are the same, word for word, in all of them. That holds SK against SJ's final code; what SJ itself changed in the 45 logs it had run with its first version only has still not been looked at.
+The large logs without a browser, before and now (every eighth case): accounts, aircraft, cars and internet line the same; shop and food have the same lines in another order; the purchases gain what is above.
+Each of 20 new rules and limits was switched off once and makes a test fail (mut.py; three had no test at first).
+The whole frontend test run in six shards on the final code: 17,677 of 17,677. Type check clean. No C++ changed, so no backend tests or replay.
+
+With the import/export line: LM-C350 (247ca6e, claude/project-thread-nz6mf8), theirs merged into ours: round-sk/resolve_sk.py DIR first, then round-si/resolve_si.py, round-sf/resolve_sf.py, round-se/resolve_se.py, round-sd/resolve_sd.py, round-sb/resolve_sb.py, round-sj/resolve_sj.py, and round-sk/resolve_sk.py DIR last. Tried in a copy: type check clean, 633 tests in 34 files of both lines pass.
+
+Known: with "Customer no." beside "PO line" the customer is still the case, as it is for a customer's journey; the column can be chosen when opening.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only. There has been no CI run for RO to SK.
+
+Lessons:
+- A table whose case column has a name nobody thought of is worse than a missing finding: everything after it is wrong, and slow. Try a new log under many names of its columns (guess2.ts) before looking at what it finds.
+- The test that was to hold one rule showed a wrong sentence of another: write a small log for each rule and read all of its "In short".
+
+Ideas for SL, biggest first: two exceptions at once ("Goods received" comes late in Gdynia and Porto, but not for IT nor Services; Snowflake and SAP); an approver who is away for a month (12 days longer in August) is not told; "Payment terms “Net 60” take longer" says nothing; on some samples a line says "Invoice received before Order approved" and the next one "Order sent before Order approved", of the same cases; exceptions beside a finding with a further step, an "after" or a "more"; aircraft de-iced between 0:00 and 10:00 and the months without any as one story; who does the step after one left out; "of 1,000 or more" where 1,000 is the largest; raw column names in the report's figures. The last rounds all went into findings: a look at something else a user does with a big log (filters, comparing, downloads, a phone) may give more.
+
 Round SJ, the two-hundred-twelfth usability round: a step that keeps cases from ending badly is told; what comes of cases is told with the place where it does not hold; a part that a column names is called by that column
 (big logs/speed/memory line, on SI). Frontend only.
 
