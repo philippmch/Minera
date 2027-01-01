@@ -8,7 +8,7 @@ import { saysNothing } from "./attribute-breakdown";
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { amountKind, type ChosenAmount } from "./case-amounts";
 import type { FlatCases } from "./flat-cases";
-import { comesOfIt, type AgeBand } from "./open-ages";
+import { comesOfIt, severalHands, type AgeBand } from "./open-ages";
 import type { SheetTable } from "./sheet-export";
 import { changeText } from "./since-standing";
 
@@ -24,24 +24,42 @@ export function oldSince(label: string | null, bands: readonly AgeBand[], then: 
 }
 
 export const OLD_BY_STEP = "stands";
+/** Round LM-C364: who has each case, as sales, support and collections lists name somebody beside each; of cases that pass from hand to hand who did the last step. */
+export const OLD_BY_PERSON = "person";
 /** What they can be counted by: the columns that say what kind of case it is, names before numbers and those that come of being late last; then the step they stand at. */
 export function oldChoices(table: Pick<FlatCases, "columns" | "people" | "names"> & Partial<FlatCases>, { then, now }: OldSince): { id: string; label: string }[] {
   const both = [...then, ...now], ids = new Map([...table.columns ?? []].map(([id, column]) => [column, id])), last = ({ label, values, tells }: ReturnType<typeof kindColumns>[number]) => Number(comesOfIt(label)) * 4 + Number(!tells) * 2 + Number(values.every((value) => /^[-+]?[\d.,\s]+$/.test(value)));
   const several = ({ of }: ReturnType<typeof kindColumns>[number]) => new Set(both.map((index) => of[index]).filter((value) => value !== NO_VALUE)).size > 1;
   const columns = kindColumns(table.columns, table.people?.names ?? []).filter(several).sort((a, b) => last(a) - last(b)).map((column) => ({ id: ids.get(column)!, label: column.label }));
-  return [...columns, ...(new Set(both.map((index) => lastStep(table as FlatCases, index))).size > 1 ? [{ id: OLD_BY_STEP, label: "Step they are at" }] : [])];
+  const whose = personOf(table as FlatCases), people = new Set(both.map(whose).filter((name) => name !== null)), hands = people.size > 1 && both.some((index) => severalHands(table as FlatCases, index));
+  return [...columns, ...(people.size > 1 ? [{ id: OLD_BY_PERSON, label: hands ? "Who did the last step" : "Person" }] : []), ...(new Set(both.map((index) => lastStep(table as FlatCases, index))).size > 1 ? [{ id: OLD_BY_STEP, label: "Step they are at" }] : [])];
 }
-function lastStep({ offsets, ends, steps }: Pick<FlatCases, "offsets" | "ends" | "steps">, index: number): number {
+function lastPlace({ offsets, ends }: Pick<FlatCases, "offsets" | "ends">, index: number): number {
   let last = -1;
   for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(ends[at]) && (last < 0 || ends[at] >= ends[last])) last = at;
-  return last < 0 ? -1 : steps[last];
+  return last;
 }
+function lastStep(table: Pick<FlatCases, "offsets" | "ends" | "steps">, index: number): number { const last = lastPlace(table, index); return last < 0 ? -1 : table.steps[last]; }
+/** Who did a case's last step, null for nobody. */
+const personOf = (table: FlatCases) => (index: number): string | null => {
+  const { people } = table, last = people ? lastPlace(table, index) : -1, who = last < 0 ? -1 : people!.of[last];
+  return who < 0 ? null : people!.spelled?.[who] ?? people!.names[who];
+};
+/** What the rows are counted by, of each case: "" where it has none. */
+export function rowNames(table: FlatCases, id: string): (index: number) => string {
+  if (id === OLD_BY_STEP) return (index) => table.names[lastStep(table, index)] ?? "";
+  if (id === OLD_BY_PERSON) { const whose = personOf(table); return (index) => whose(index) ?? ""; }
+  const column = table.columns?.get(id);
+  return (index) => { const value = column?.of[index] ?? NO_VALUE, name = value === NO_VALUE ? "" : column!.values[value]; return saysNothing(name) ? "" : name; };
+}
+/** " with Owner “Ann Lee”", " of Ann Lee", as the cases of a row are named. */
+export const rowWords = ({ name, none }: { name: string; none?: true }, by: { id: string; label: string }): string =>
+  by.id === OLD_BY_PERSON ? none ? " without a person" : ` of ${name}` : by.id === OLD_BY_STEP ? ` at “${name}”` : none ? ` without a value in “${by.label}”` : ` with ${by.label} “${name}”`;
 
 export interface OldRow { name: string; none?: true; then: number; now: number; /** What they come to, where an amount of money is added up. */ worth?: [then: number, now: number]; /** Those of the later export. */ cases: number[]; }
 /** A row for each value, those with the most of them now first. */
 export function oldRows(table: FlatCases, { then, now }: OldSince, id: string, amount: ChosenAmount | null): { rows: OldRow[]; all: OldRow } {
-  const column = table.columns?.get(id), worth = addsUp(amount) ? amount!.values : null, rows = new Map<string, OldRow>(), make = (name: string, none = false): OldRow => ({ name, ...(none ? { none: true as const } : {}), then: 0, now: 0, ...(worth ? { worth: [0, 0] as [number, number] } : {}), cases: [] }), all = make("All");
-  const nameOf = (index: number) => { if (id === OLD_BY_STEP) return table.names[lastStep(table, index)] ?? ""; const value = column?.of[index] ?? NO_VALUE, name = value === NO_VALUE ? "" : column!.values[value]; return saysNothing(name) ? "" : name; };
+  const nameOf = rowNames(table, id), worth = addsUp(amount) ? amount!.values : null, rows = new Map<string, OldRow>(), make = (name: string, none = false): OldRow => ({ name, ...(none ? { none: true as const } : {}), then: 0, now: 0, ...(worth ? { worth: [0, 0] as [number, number] } : {}), cases: [] }), all = make("All");
   for (const [side, cases] of [then, now].entries()) for (const index of cases) {
     const name = nameOf(index);
     let row = rows.get(name);

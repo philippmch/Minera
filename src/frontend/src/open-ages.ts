@@ -408,9 +408,15 @@ export function* ageChoiceSlices(table: Pick<FlatCases, "names" | "columns" | "p
   const hands = lastBy(table as FlatCases, ages);
   // Of a list of invoices that all stand at one step the customers tell more.
   const step = { id: BY_STEP, label: "the step they are at", head: "Step they are at" }, alike = new Set(ages.steps).size < 2 && columns.length + wide.length > 0;
-  return [...(alike ? [] : [step]), ...columns, ...wide, ...(alike ? [step] : []), ...(several(hands) ? [{ id: BY_LAST, label: "who did their last step", head: "Who did the last step" }] : [])];
+  return [...(alike ? [] : [step]), ...columns, ...wide, ...(alike ? [step] : []), ...(several(hands) ? [{ id: BY_LAST, ...(ages.cases.some((index) => severalHands(table as FlatCases, index)) ? { label: "who did their last step", head: "Who did the last step" } : { label: "person", head: "Person" }) }] : [])];
 }
 
+/** Whether a case had several people. */
+export function severalHands({ people, offsets }: Pick<FlatCases, "people" | "offsets">, index: number): boolean {
+  let first = -1;
+  for (let at = offsets[index]; at < offsets[index + 1]; at++) { const who = people!.of[at]; if (who < 0) continue; if (first < 0) first = who; else if (who !== first) return true; }
+  return false;
+}
 const lastBy = ({ people, offsets, ends }: Partial<FlatCases>, { cases }: OpenAges) => (at: number): string | null => {
   if (!people || !offsets || !ends) return null;
   const index = cases[at];

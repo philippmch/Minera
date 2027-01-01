@@ -22,8 +22,9 @@ import { pathWords, shareCell, shareText } from "../report";
 import { AGE_PART } from "../open-ages";
 import { sinceAges, sinceAgesAbout, sinceTables } from "../since-export";
 import { DUE_BY_DAY, DUE_SINCE_PART, dueSinceCells, dueSinceChoices, dueSinceHeads, dueSinceRows, dueSinceText, dueStillCases, type DueSince } from "../since-due";
+import { FLOW_PART, flowCases, flowCells, flowChoices, flowHeads, flowParts, flowRowCells, flowRows, flowSentence, flowSign, type Flow } from "../since-flow";
 import { UnsaidNote } from "./OpenCasesNote";
-import { OLD_BY_STEP, oldCells, oldChoices, oldHeads, oldRows, oldTitle, type OldSince } from "../since-old";
+import { rowWords, oldCells, oldChoices, oldHeads, oldRows, oldTitle, type OldSince } from "../since-old";
 import { changeText, STANDING_PART, STANDING_ROWS, standingHeads } from "../since-standing";
 import { onlyOpen, saidStillOpen } from "../still-open";
 import { sideCaseWords, type SideCases } from "../side-cases";
@@ -211,7 +212,7 @@ function OldThenAndNow({ since: { table, day, later, shown, amount = null }, old
     <div className="open-ages-pick"><label>A row for each{" "}<select value={own.id} onChange={(event) => { setBy(event.target.value); setEvery(false); }}>{choices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label></div>
     <div className="activity-table-scroll"><table className="activity-table" aria-label={oldTitle(old)}><thead><tr>{oldHeads(own.label, day, later, amount).map((head, at) => <th key={at} className={at ? "num" : undefined}>{head}</th>)}{keeps && <th aria-label="Keep" />}</tr></thead>
       <tbody>{[...told, ...(rows.length > 1 ? [all] : [])].map((row) => <tr key={row === all ? "\u0000all" : row.name} className={row === all ? "compare-total" : undefined}>{oldCells(row).map((cell, at) => <td key={at} className={at ? "num" : "compare-label"}>{cell}</td>)}
-        {keeps && <td className="num">{row.cases.length > 0 && row.cases.length < table.ids.length && (() => { const words = `open cases ${row === all ? "" : row.none ? `without a value in “${own.label}” ` : own.id === OLD_BY_STEP ? `at “${row.name}” ` : `with ${own.label} “${row.name}” `}${old.words}`; return <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(row.cases.length)} ${words}, on every view`} onClick={() => onFilterCases!(row.cases.map((index) => table.ids[index]), true, words)}>Keep</button>; })()}</td>}</tr>)}</tbody></table></div>
+        {keeps && <td className="num">{row.cases.length > 0 && row.cases.length < table.ids.length && (() => { const words = `open cases${row === all ? "" : rowWords(row, own)} ${old.words}`; return <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(row.cases.length)} ${words}, on every view`} onClick={() => onFilterCases!(row.cases.map((index) => table.ids[index]), true, words)}>Keep</button>; })()}</td>}</tr>)}</tbody></table></div>
     {told.length < rows.length && <button type="button" className="link-button" onClick={() => setEvery(true)}>Show all {count(rows.length)} rows</button>}
   </>;
 }
@@ -231,6 +232,30 @@ function DueThenSince({ since: { table, day, later, shown, amount = null }, due,
   </>;
 }
 
+const FLOW_ALL = "";
+/** Round LM-C364: from what the open cases came to then to what they do now: what came in, was closed and changed. */
+function WorthThenSince({ since: { table, day, later, shown, amount = null }, flow, busy, onFilterCases }: { since: SinceState; flow: Flow; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
+  const [by, setBy] = useState(FLOW_ALL), [every, setEvery] = useState(false), parts = useMemo(() => flowParts(table, flow, day, later, amount), [table, flow, day, later, amount]), choices = useMemo(() => parts ? flowChoices(table, flow) : [], [table, flow, parts]), own = choices.find(({ id }) => id === by);
+  const found = useMemo(() => parts && own ? flowRows(table, flow, own.id, parts, amount!) : null, [table, flow, own?.id, parts, amount]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!parts) return null;
+  // Each line begins where the one above it ends.
+  let sum = 0;
+  const spans = parts.map(({ kind, amount: worth }) => { const sign = flowSign(kind), from = sign ? sum : 0; sum = sign ? sum + sign * worth : worth; return [Math.min(from, sum), Math.max(from, sum)] as const; }), least = Math.min(0, ...spans.map(([from]) => from)), wide = Math.max(...spans.map(([, to]) => to)) - least || 1;
+  const told = found && (every || found.rows.length <= OLD_SHOWN + 2 ? found.rows : found.rows.slice(0, OLD_SHOWN));
+  return <>
+    <h3>{FLOW_PART}</h3>
+    <p className="filters-hint">{flowSentence(parts, amount!).map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</p>
+    {choices.length > 0 && <div className="open-ages-pick"><label>A row for each{" "}<select value={own?.id ?? FLOW_ALL} onChange={(event) => { setBy(event.target.value); setEvery(false); }}><option value={FLOW_ALL}>thing that happened</option>{choices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>{own && <span>in “{amount!.label}”</span>}</div>}
+    <div className="activity-table-scroll">{found && told ? <table className="activity-table" aria-label={FLOW_PART}><thead><tr><th>{own!.label}</th>{found.heads.map((head) => <th key={head} className="num">{head}</th>)}</tr></thead>
+      <tbody>{[...told, ...(found.rows.length > 1 ? [found.all] : [])].map((row) => <tr key={row === found.all ? "\u0000all" : row.name} className={row === found.all ? "compare-total" : undefined}>{flowRowCells(row).map((cell, at) => <td key={at} className={at ? "num" : "compare-label"}>{cell}</td>)}</tr>)}</tbody></table>
+      : <table className="activity-table" aria-label={FLOW_PART}><thead><tr>{flowHeads(amount!).map((head, at) => <th key={at} className={at ? "num" : undefined} aria-label={head || "What happened"}>{head}</th>)}<th aria-hidden="true" />{shown && onFilterCases && <th aria-label="Keep" />}</tr></thead>
+        <tbody>{parts.map((part, at) => <tr key={at} className={flowSign(part.kind) ? undefined : at ? "compare-total" : "flow-first"}>{flowCells(part).map((cell, place) => <td key={place} className={place ? "num" : "compare-label"}>{cell}</td>)}
+          <td className="flow-cell" aria-hidden="true"><span className={`flow-bar ${["flow-less", "flow-sum", "flow-more"][flowSign(part.kind) + 1]}`} style={{ marginLeft: `${(spans[at][0] - least) / wide * 100}%`, width: `${(spans[at][1] - spans[at][0]) / wide * 100}%` }} /></td>
+          {shown && onFilterCases && <td className="num">{part.kind !== "then" && part.held.length > 0 && part.held.length < table.ids.length && <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${count(part.held.length)} ${flowCases(part, amount!, day)}, on every view`} onClick={() => onFilterCases(part.held.map((index) => table.ids[index]), true, flowCases(part, amount!, day))}>Keep</button>}</td>}</tr>)}</tbody></table>}</div>
+    {found && told!.length < found.rows.length && <button type="button" className="link-button" onClick={() => setEvery(true)}>Show all {count(found.rows.length)} rows</button>}
+  </>;
+}
+
 /** Round LM-C152: the later export holds the cases of the earlier one again: what became of them, and what is new. */
 function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
   const { rows, head, names, day, shown, table, at: standing, lines, later, listed, older } = since, aged = sinceAges(since);
@@ -242,11 +267,12 @@ function SincePanel({ since, busy, onFilterCases }: { since: SinceState; busy: b
       <div className="activity-table-scroll"><table className="activity-table"><thead><tr><th>What the cases did</th><th className="num">Cases</th><th className="num">Of those open then</th><th aria-label="More" /><th aria-label="Keep" /></tr></thead>
         <tbody>{rows.map(({ what, cases, of, more, keep }) => <tr key={what}><td className="compare-label">{what}</td><td className="num">{count(cases.length)}</td><td className="num">{of ? shareCell(cases.length, of) : ""}</td><td className="compare-since-more">{more}</td>
           <td className="num">{shown && keep && onFilterCases && <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(cases.length)} ${keep}, on every view`} onClick={() => onFilterCases(cases.map((index) => table.ids[index]), true, `cases ${keep}`)}>Keep</button>}</td></tr>)}</tbody></table></div>
+      {since.flow && <WorthThenSince since={since} flow={since.flow} busy={busy} onFilterCases={onFilterCases} />}
       {since.ages?.due && <DueThenSince since={since} due={since.ages.due} busy={busy} onFilterCases={onFilterCases} />}
       {standing.length > 1 && <>
         <h3>{STANDING_PART}</h3>
         {lines.length > 0 && <ul className="compare-since-lines">{lines.map(({ text, still, keep }) => <li key={text}>{text}{shown && still && still.length > 0 && onFilterCases && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(still.length)} ${keep}, on every view`} onClick={() => onFilterCases(still.map((index) => table.ids[index]), true, `cases ${keep}`)}>Keep {still.length === 1 ? "it" : "these"}</button></>}</li>)}</ul>}
-        <div className="activity-table-scroll"><table className="activity-table" aria-label={STANDING_PART}><thead><tr>{standingHeads([...(older ?? []).map((other) => other.day), day, later]).map((head, at) => <th key={head} className={at ? "num" : undefined}>{head}</th>)}</tr></thead>
+        <div className="activity-table-scroll"><table className="activity-table" aria-label={STANDING_PART}><thead><tr>{standingHeads([...(older ?? []).map((other) => other.day), day, later], since.by).map((head, at) => <th key={head} className={at ? "num" : undefined}>{head}</th>)}</tr></thead>
           <tbody>{standing.slice(0, STANDING_ROWS).map((at, row) => <tr key={at.step}><td className="compare-label">{at.name}</td>{older?.map((other) => <td key={other.day} className="num">{count(other.at[row])}</td>)}<td className="num">{count(at.then)}</td><td className="num">{count(at.now)}</td><td className="num">{changeText(at)}</td><td className="num">{count(at.came)}</td><td className="num">{count(at.left)}</td></tr>)}</tbody></table></div>
         {standing.length > STANDING_ROWS && <p className="filters-hint">The {STANDING_ROWS} steps most open cases stand at, of {count(standing.length)}; the download has them all.</p>}
       </>}

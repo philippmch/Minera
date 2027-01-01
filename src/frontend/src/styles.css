@@ -3508,6 +3508,13 @@ a.btn-ghost { text-decoration: none; }
 .compare-since .panel-head { padding-bottom: 0; }
 .compare-since > .filters-hint { margin: 4px 0 10px; }
 .compare-since-more { color: var(--muted); }
+/* Round LM-C364: from one sum to the other, each bar beginning where the one above it ends. */
+.flow-cell { width: 34%; min-width: 130px; }
+.flow-bar { display: block; height: 12px; min-width: 2px; border-radius: 2px; }
+.flow-sum { background: var(--muted); }
+.flow-more { background: var(--copper); }
+.flow-less { background: color-mix(in srgb, var(--copper) 45%, transparent); }
+.activity-table .flow-first td { font-weight: 600; }
 .compare-logs { padding: 14px 0; }
 .compare-logs ul { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
 .compare-same { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px 20px; margin: 0 0 10px; font-size: 14px; }

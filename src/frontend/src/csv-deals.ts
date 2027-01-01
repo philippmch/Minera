@@ -56,3 +56,10 @@ export function dealDates(names: readonly string[], rows: readonly (readonly str
 }
 /** The column the day is kept in by which an open deal is to be closed: "Expected Close Date". */
 export const expectedColumn = (name: string): string => `Expected ${name}`;
+/** Round LM-C364: whether a date is such a column's, which only the deals still open have: no case that is over can be held to it. */
+export const onlyOfOpen = ({ label, at }: { label: string; at: ArrayLike<number> }): boolean => {
+  if (!label.startsWith("Expected ") || !closesDeal(label.slice("Expected ".length))) return false;
+  let held = 0;
+  for (let index = 0; index < at.length; index++) if (!Number.isNaN(at[index])) held++;
+  return held < at.length / 2;
+};

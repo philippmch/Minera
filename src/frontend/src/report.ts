@@ -100,6 +100,7 @@ import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
 import { sinceAges, sinceAgesAbout } from "./since-export";
+import { FLOW_PART, flowCells, flowHeads, flowParts, flowSentence } from "./since-flow";
 import { DUE_BY_DAY, DUE_SINCE_PART, dueSinceCells, dueSinceHeads, dueSinceRows, dueSinceText } from "./since-due";
 import { oldCells, oldChoices, oldHeads, oldRows, oldTitle } from "./since-old";
 import { DUE_PART, dueMostText, type DuePlan } from "./due-plan";
@@ -1765,6 +1766,16 @@ function dueSinceBlocks({ ages, table: joined, day, later, amount = null }: NonN
   ];
 }
 
+/** Round LM-C364: from what the open cases came to then to what they do now. */
+function worthBlocks({ flow, table, day, later, amount = null }: NonNullable<ReportFindings["since"]>): ReportBlock[] {
+  const parts = (table as FlatCases).offsets ? flowParts(table as FlatCases, flow, day, later!, amount) : null;
+  return parts ? [
+    { kind: "subheading", text: FLOW_PART },
+    { kind: "text", text: flowSentence(parts, amount!) },
+    { kind: "table", columns: flowHeads(amount!).map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: parts.map(flowCells) },
+  ] : [];
+}
+
 /** Round LM-C152: what became of the cases of the earlier export, and what is new. */
 function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
   const aged = since ? sinceAges(since) : null;
@@ -1773,11 +1784,12 @@ function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
     { kind: "text", text: [{ b: since.names[1] }, " goes on from ", { b: since.names[0] }, `, which ends on ${since.day}: ${since.head}.`] },
     { kind: "table", columns: [{ header: "What the cases did" }, { header: "Cases", right: true }, { header: "Of those open then", right: true }, { header: "" }],
       rows: since.rows.map(({ what, cases, of, more }) => [what, count(cases.length), of ? shareCell(cases.length, of) : "", more]) },
+    ...worthBlocks(since),
     ...dueSinceBlocks(since),
     ...((since.at?.length ?? 0) > 1 ? [
       { kind: "subheading" as const, text: STANDING_PART },
       ...(since.lines!.length ? [{ kind: "list" as const, items: since.lines!.map(({ text }) => [text]) }] : []),
-      { kind: "table" as const, columns: standingHeads([...(since.older ?? []).map(({ day }) => day), since.day, since.later!]).map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: since.at!.slice(0, STANDING_ROWS).map((at, row) => [at.name, ...(since.older ?? []).map((other) => count(other.at[row])), count(at.then), count(at.now), changeText(at), count(at.came), count(at.left)]) },
+      { kind: "table" as const, columns: standingHeads([...(since.older ?? []).map(({ day }) => day), since.day, since.later!], since.by).map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: since.at!.slice(0, STANDING_ROWS).map((at, row) => [at.name, ...(since.older ?? []).map((other) => count(other.at[row])), count(at.then), count(at.now), changeText(at), count(at.came), count(at.left)]) },
     ] : []),
     ...(aged ? [
       { kind: "subheading" as const, text: AGE_PART },

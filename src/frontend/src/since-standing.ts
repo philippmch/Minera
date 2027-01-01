@@ -84,7 +84,7 @@ export function standingLines(standing: readonly StandingAt[], behind: readonly 
 /** Steps listed in the report and on the page. */
 export const STANDING_ROWS = 12;
 export const STANDING_PART = "Where the open cases stand";
-export const standingHeads = (days: readonly string[]): string[] => ["Step", ...days, "Change", "Came since", "Went on since"];
+export const standingHeads = (days: readonly string[], by = "Step"): string[] => [by, ...days, "Change", "Came since", "Went on since"];
 export const changeText = ({ then, now }: Pick<StandingAt, "then" | "now">): string => now === then ? "0" : `${now > then ? "+" : "−"}${count(Math.abs(now - then))}`;
 
 /** The step at which clearly more, or fewer, open cases stand now: by more than comes and goes there by itself. */
