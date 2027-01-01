@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SF, the two-hundred-eighth usability round: a change is dated by when the cases came to where it is decided, not by when they began; that all cases take far less or more stands first of what changed; cases that wait as long as has become usual are not held up; the days a place does a step on are told with the wait they make; and who leaves the usual way is told by what they do
+(big logs/speed/memory line, on SE). Frontend only.
+
+Walked were IT tickets (115,000 cases, 802,462 events) and planned operations at a group of hospitals (95,000 cases, 1,150,098 events, German dates, two to three months from referral to operation), each with some eight planted causes, and SE's bags, prescriptions and SD's parcels again.
+
+| | before | now |
+|---|---|---|
+| Operations, too few beds at one hospital since April | "Since Feb 2025 25% of the cases with hospital “St Anne” go through “Cancelled on the day”, 7% before" (those cancelled in April were referred in February) | "Since Apr 2025 25% of the cases with hospital “St Anne” that come to “Admitted” go through “Cancelled on the day”, 7% before" |
+| Operations, patients of 80 or more stay 5.7 days instead of 1.9; twice as many are put off with a blood thinner | both in the report alone ("4 more in the report") | both on the Event log |
+| Tickets, closed after 3 days instead of 7 since June | in the report alone, under "Also found" | the first line: "Since Jun 2025 cases take 3.9 days less: 4.3 days on average, 8.1 days before. …" |
+| Tickets, the first line | "25 cases with category “Ledger” are still at “Assigned”, typically for 2.3 days now": what these wait since September | gone; "Since Sep 2025 cases with category “Ledger” typically spend 2.1 days …, 3.6 hours before" stays |
+| Tickets, the urgent ones | "5.7% of the cases do not go the usual way: 100% of those with priority “P1”, 4.2% of the others" | "All cases with priority “P1” go through “Major incident call”, none of the others." |
+| Tickets, parts for two offices come on Tuesdays | the wait in one line, "With location “Manila”, “Part received” is done on Tuesdays only" in another | "Cases with location “Manila” or “Pune” typically wait 4.6 days from “Part ordered” to “Part received”, the others 2 days. “Part received” is done there on Tuesdays only." |
+
+What changed:
+- since-they-did.ts (new): a changed share of the cases that go through a step is looked at again by when the cases came to the step most of them come from (six in ten of them at least, and half of all cases told of must come there). Where that parts the periods as clearly and is later, it is the date, and the shares are of those that come there. waits-began.ts does the same for waits, onward-changes.ts for steps only some come to. The date by the start is kept in `began`, as the rest of log-changes.ts compares changes by it (`startedAt`, `startPlace`).
+- report.ts, `most`: a change of a fifth or more in how long all cases take stands first of what changed, and is never left out of "In short" for room.
+- held-up.ts, `LATELY`: what is usual is asked of a value's last 60 finished waits as well as of all of them.
+- days-group.ts, `placesGroups`: the days of a place, where each of the values told of has the same ones, go with the wait.
+- usual-lines.ts, `ownStepSlices`: where nine in ten of a value's cases leave the usual way, and go through one step that at most 2% of the others do, that is said.
+- report.ts, `oneOfMany`: up to a fifth of the cases (a tenth before), and up to two of them, the second not by a number. `WITH_SLIGHT`: where fewer than five lines tell cases apart, what does so a little less takes the places left.
+
+Timed: whole report of half the operations (575,000 events) 20.0 and 19.4 s before, 18.5 and 19.0 s now, outside the browser.
+
+Checked: SE's final code had not had a whole test run: 17,574 of 17,574 pass. 53 logs of the harness, public ones among them, before and now: 52 reports and Event logs are the same to the letter; on the claims of round RO nine cases that wait little longer than has been usual there since September are no longer "still at “Assessor ordered”", and the change behind it, the assessor who takes 10 days longer, stands there instead. Prescriptions, bags and parcels are the same. The one rule changed after that comparison (the second wait not by a number) can only leave out a line the round had added, and none had been added there. Both new logs were read in the browser on a desktop against what was planted, the operations on a phone as well. The rules switched off one at a time: a test fails for dating by the step, the change of all first, `LATELY`, the days of each place, the urgent ones' step and the wait of up to a fifth of the cases; for `WITH_SLIGHT` (seen on the operations), that a new date must be later, and that at most eight changes are looked at again, none does. The whole frontend test run on the final code in six shards: 17,587 of 17,587.
+
+With the import/export line: the newest is LM-C347 (a5763663, claude/project-thread-zv541v, which holds LM-C328 to C347). Nine files conflict: round-sf/resolve_sf.py first, then round-se/resolve_se.py, round-sd/resolve_sd.py and round-sb/resolve_sb.py. Merge theirs into ours, not the other way round: the scripts go by the sides. Tried in a copy: type check clean, 185 tests in 10 files pass (the newest of both lines).
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only. There has been no CI run for RO to SF.
+
+Lessons:
+- In a log of long cases "since when" depends on what is counted by: whoever reads "since February" looks for what happened in February. Plant a cause late in long cases to see it.
+- A line is left out for room by the rule that asks whether it has cases to keep: a change of the whole log has none, and so the largest change was the first to go.
+- Cases are held up by what is usual now, not by what was usual over a year.
+- Widening what may be told (a tenth to a fifth, one to two) brought a line that is true and says nothing, on an older log. Walk the last rounds' large logs again, not only the 53.
+
+Ideas for SG, biggest first:
+- Two things together, one of them a step that was left out: 40% of the patients with a blood thinner and without the call before are put off, and only the blood thinner is told (16% against 7%).
+- "Cases with assignment group “Network” on “Work started” that start on a Friday or Saturday typically wait 2.5 days …; the others with assignment group “Network” on “Work started” 4.1 hours, the others that start on a Friday or Saturday 4 hours": that the network team does not work at weekends, in one short sentence.
+- A change dated by the step before says "before" and "since" of the cases that come there; "Those that do take 22.2 days longer … since then" beside it still goes by the start.
+- Changes of where cases end, and of two steps in another order, are still dated by the start of the cases.
+- The ideas for SF below stand.
+
 Round SE, the two-hundred-seventh usability round: several lines of one cause are one line; six lines that set some cases apart are shown on the Event log where three or four were; a step done twice in a case is no finding "at these hours"; what nearly all do with or without a value does not stand first; and bags that go by courier are said to have been left behind
 (big logs/speed/memory line, on SD). Frontend only.
 
