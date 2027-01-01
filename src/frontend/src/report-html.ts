@@ -30,6 +30,17 @@ function block(item: ReportBlock, index: number, blocks: readonly ReportBlock[])
   }
 }
 
+/**
+ * Round LM-C354: Firefox keeps nothing together with what follows it (it has no "break-after: avoid"), and headings and
+ * the head of a table stood alone at the end of printed pages. What leads on asks for the room of a few lines below itself
+ * there, and goes on to the next page where they are not left.
+ */
+export const FIREFOX_BREAKS = (leading: string, tables: string) => `@supports (-moz-appearance:none){
+${leading}{break-inside:avoid}
+${leading}::after{content:"";display:block;height:110px;margin-bottom:-110px}
+${tables}::before{content:"";display:block;height:80px;margin-bottom:-80px;break-inside:avoid}
+}`;
+
 export const REPORT_CSS = `
 .report{max-width:860px;margin:0 auto;padding:40px 44px;box-sizing:border-box;background:#fff;color:#201d18;font:15px/1.5 ${REPORT_FONT};text-align:left}
 .report h1{font-size:28px;line-height:1.2;margin:0 0 6px;font-weight:700;overflow-wrap:anywhere}
@@ -63,6 +74,7 @@ export const REPORT_CSS = `
 .report thead{display:table-header-group}
 .report .table{overflow:visible}
 .report .picture svg{max-height:215mm}
+${FIREFOX_BREAKS(".report :is(h2,h3,.lead)", ".report .table")}
 }`;
 
 /** A section's blocks; a heading, the text under it and the picture they lead to stay on one printed page. */

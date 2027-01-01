@@ -301,6 +301,40 @@ export function fileSizeText(bytes: number): string {
 
 const DB_NAME = "minera", STORE = "last-log";
 
+/** Round LM-C354: a file as its bytes, for browsers that keep no files (a private window of Safari). */
+interface FileBytes { minera: "file-bytes"; name: string; type: string; lastModified: number; bytes: ArrayBuffer; }
+/** Files together above this are not turned into bytes: they would lie in the page's memory at once. */
+export const BYTES_KEPT = 256 * 1024 * 1024;
+const isPlain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/** `value` with the files in it as bytes; null where it holds none, or too much. */
+export async function filesAsBytes(value: unknown, most = BYTES_KEPT): Promise<unknown> {
+  let held = 0;
+  const turned = async (part: unknown): Promise<unknown> => {
+    if (part instanceof File) {
+      if ((held += part.size) > most) throw new RangeError("too much to keep as bytes");
+      return { minera: "file-bytes", name: part.name, type: part.type, lastModified: part.lastModified, bytes: await part.arrayBuffer() } satisfies FileBytes;
+    }
+    if (Array.isArray(part)) { const items: unknown[] = []; for (const item of part) items.push(await turned(item)); return items; }
+    if (!isPlain(part)) return part;
+    const own: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(part)) own[key] = await turned(item);
+    return own;
+  };
+  try { const record = await turned(value); return held ? { minera: "as-bytes", record } : null; } catch { return null; }
+}
+
+/** What was kept so with its files as files again; anything else as it is. */
+export function bytesAsFiles(value: unknown): unknown {
+  const turned = (part: unknown): unknown => {
+    if (Array.isArray(part)) return part.map(turned);
+    if (!isPlain(part)) return part;
+    if (part.minera === "file-bytes") { const { bytes, name, type, lastModified } = part as unknown as FileBytes; return new File([bytes], name, { type, lastModified }); }
+    return Object.fromEntries(Object.entries(part).map(([key, item]) => [key, turned(item)]));
+  };
+  return isPlain(value) && value.minera === "as-bytes" ? turned(value.record) : value;
+}
+
 /** The browser's IndexedDB as a LastLogStore, or null where there is none. */
 export function indexedDbStore(): LastLogStore | null {
   let factory: IDBFactory | undefined;
@@ -325,9 +359,15 @@ export function indexedDbStore(): LastLogStore | null {
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   }));
+  const write = (key: string, value: unknown) => run("readwrite", (store) => store.put(value, key)).then(() => undefined);
   return {
-    get: (key) => run("readonly", (store) => store.get(key)),
-    put: (key, value) => run("readwrite", (store) => store.put(value, key)).then(() => undefined),
+    get: (key) => run("readonly", (store) => store.get(key)).then(bytesAsFiles),
+    put: (key, value) => write(key, value).catch(async (refused: unknown) => {
+      // A full store stays full; whatever else is wrong with a record that holds files may be the files.
+      const bytes = (refused as DOMException | null)?.name === "QuotaExceededError" ? null : await filesAsBytes(value);
+      if (!bytes) throw refused;
+      await write(key, bytes);
+    }),
     delete: (key) => run("readwrite", (store) => store.delete(key)).then(() => undefined),
   };
 }

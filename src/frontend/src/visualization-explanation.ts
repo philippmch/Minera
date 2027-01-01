@@ -59,8 +59,16 @@ export function plainSettings(view:HTMLElement):void{
   for(const box of view.querySelectorAll<HTMLInputElement>('label input[type="checkbox"], label input[type="radio"]'))if(!box.checked)box.closest("label")!.style.display="none";
   for(const amount of view.querySelectorAll<HTMLInputElement>(".target-control .target-amount"))if(!amount.value)amount.closest<HTMLElement>(".target-control")!.style.display="none";
   for(const choice of view.querySelectorAll<HTMLSelectElement>("select"))if(!choice.value&&/^(nothing|pick a )/.test(choice.selectedOptions[0]?.text??""))(choice.closest("label")??choice).style.display="none";
-  for(const field of view.querySelectorAll<HTMLElement>("select, button.work-period-on")){field.style.border="0";field.style.background="none";field.style.paddingLeft="0";}
+  for(const field of view.querySelectorAll<HTMLElement>("button.work-period-on")){field.style.border="0";field.style.background="none";field.style.paddingLeft="0";}
+  // Round LM-C354: the renderer paints the words of a field lower than the browser does and cuts them off there.
+  for(const field of view.querySelectorAll<HTMLSelectElement|HTMLInputElement>('select, input[type="number"], input[type="text"], input[type="date"]')){
+    const words=settingWords(field);if(!words)continue;
+    const plain=field.ownerDocument.createElement("span"),{font,color}=field.ownerDocument.defaultView!.getComputedStyle(field);
+    plain.textContent=words;plain.style.font=font;plain.style.color=color;plain.style.whiteSpace="nowrap";field.replaceWith(plain);
+  }
 }
+/** What a field says: the choice that is shown, or what was typed. */
+export function settingWords(field:Pick<HTMLInputElement,"value">&{selectedOptions?:ArrayLike<{text:string}>}):string{return(field.selectedOptions?field.selectedOptions[0]?.text??"":field.value).trim();}
 /** Once what moves in a view has come to rest. Round LM-C351: Chrome leaves the promise of an animation that ended out of sight open for good, and the picture of a long page was never done. */
 export async function animationsOver(view:Element):Promise<void>{
   const moving=view.getAnimations({subtree:true}).filter(animation=>animation.playState!=="finished"&&Number.isFinite(animation.effect?.getComputedTiming().endTime));

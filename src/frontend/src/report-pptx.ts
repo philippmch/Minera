@@ -53,7 +53,7 @@ const OWN = pen(), { emu, frame } = OWN;
 const paler = (ink: string | null, much: number) => { const open = /^<((?:\w+:)?(?:schemeClr|srgbClr) val="\w+")\/>$/.exec(ink ?? `<a:schemeClr val="tx1"/>`)?.[1]; return open ? `<${open}><a:lumMod val="${100_000 - much}"/><a:lumOff val="${much}"/></${open.split(" ")[0]}>` : ink!; };
 
 interface Slide { title: string; /** Round LM-C353: a whole sentence. */ headline?: boolean; shapes: string[]; pictures: number[]; charts: number[]; y: number; /** The lowest number free for the shapes of a map. */ numbers: number; /** Its charts, `to` the shapes they end with, drawn again as high as they are told. */ grown: { height: number; to: number; draw: (height: number) => void }[]; }
-const CHART_LETTER = 11;
+const CHART_LETTER = 11, CONTINUED = " (continued)";
 
 /** The slides, without their files: one opening the presentation, then those of each section; `design`: on the layouts of a template. */
 export function reportSlides(report: Report, design: SlideDesign | null = null): { slides: string[]; pictures: ReportPicture[]; used: number[][]; /** The charts, those of each slide, and how they look. */ charts: PlacedChart[]; charted: number[][]; look: ChartLook } {
@@ -62,10 +62,11 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   const measured = (table: Pick<Extract<ReportBlock, { kind: "table" }>, "columns" | "rows">) => measuredIn(own, WIDTH, table);
   const pictures: ReportPicture[] = [], charts: PlacedChart[] = [], slides: Slide[] = [];
   let slide!: Slide;
-  /** The heading what follows stands under: said again on the next slide where it goes on there. */
-  let under = "";
-  const start = (title: string, headline = false) => { slides.push(slide = { title, headline, shapes: [], pictures: [], charts: [], y: TOP, numbers: 1_000, grown: [] }); };
-  const further = () => { start(slide.title, slide.headline); if (under) heading(under, true); };
+  /** The heading what follows stands under, and the room it takes on this slide. */
+  let under = "", headed = 0;
+  const start = (title: string, headline = false) => { headed = 0; slides.push(slide = { title, headline, shapes: [], pictures: [], charts: [], y: TOP, numbers: 1_000, grown: [] }); };
+  /** Round LM-C354: a slide that goes on with the one before it says so; of 23 slides five were called "How long cases take". */
+  const further = () => { const { title, headline } = slide, own = under || title.replace(CONTINUED, ""); start(headline ? title : own + CONTINUED, headline); };
   const room = () => BOTTOM - slide.y;
   const id = () => slide.shapes.length + 3;
   const box = (content: string, height: number, x = LEFT, width = WIDTH, y = slide.y) => slide.shapes.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id()}" name="Text ${id()}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${frame(x, y, width, height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${content}</p:txBody></p:sp>`);
@@ -81,8 +82,8 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   const noted = (next: ReportBlock | undefined) => next?.kind === "text" && next.small ? high(plain(next.text), SMALL, WIDTH - ASIDE) + GAP : 0;
   /** How far below the rest a small note may stand, beside the slide's number: a template may have something there. */
   const LOWER = design ? 0 : 24;
-  const full = () => slide.y > TOP + (under ? 8 + high(under, 18, WIDTH) : 0) + 1;
-  const heading = (words: string, again = false) => { box(paragraph(run(words, { size: 18, bold: true, soft: again })), high(words, 18, WIDTH)); slide.y += high(words, 18, WIDTH) + 8; };
+  const full = () => slide.y > TOP + headed + 1;
+  const heading = (words: string) => { box(paragraph(run(words, { size: 18, bold: true })), high(words, 18, WIDTH)); const room = high(words, 18, WIDTH) + 8; headed = slide.y === TOP ? room : 0; slide.y += room; };
 
   const text = (content: ReportText[], small: boolean, ahead: number) => {
     const size = small ? SMALL : BODY, height = high(plain(content), size, WIDTH);
@@ -132,7 +133,7 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
     const line = (row: readonly string[], height: number, own: "head" | "row") => `<a:tr h="${emu(height)}">${row.map((words, i) => cell(withUnits(words), i, own)).join("")}</a:tr>`;
     for (let from = 0; from < rows.length;) {
       // A table that fits a slide is not parted; of a longer one three rows at least stand below what is on the slide already.
-      if (full() && (all + after <= BOTTOM - TOP - (under ? 30 : 0) ? all + after : top + each.slice(from, from + 3).reduce((sum, height) => sum + height, 0)) > room()) further();
+      if (full() && (all + after <= BOTTOM - TOP ? all + after : top + each.slice(from, from + 3).reduce((sum, height) => sum + height, 0)) > room()) further();
       let to = from, height = top;
       while (to < rows.length && (to === from || height + each[to] <= room())) height += each[to++];
       slide.shapes.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id()}" name="Table ${id()}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${frame(LEFT, slide.y, widths.reduce((sum, width) => sum + width, 0), height, "p")}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr${top ? ` firstRow="1"` : ""}/><a:tblGrid>${widths.map((width) => `<a:gridCol w="${emu(width)}"/>`).join("")}</a:tblGrid>${top ? line(head, top, "head") : ""}${rows.slice(from, to).map((row, at) => line(row, each[from + at], "row")).join("")}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`);
@@ -142,7 +143,7 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
     }
   };
   /** Round LM-C245: a chart is drawn by PowerPoint: as wide as the slide allows, and as high as its rows and legend need. */
-  const charted = (own: ReportPicture) => Math.min(BOTTOM - TOP - (under ? 34 : 0), Math.max(own.height * POINT * LARGEST, chartsHeight(own.charts!, CHART_LETTER, WIDTH)));
+  const charted = (own: ReportPicture) => Math.min(BOTTOM - TOP, Math.max(own.height * POINT * LARGEST, chartsHeight(own.charts!, CHART_LETTER, WIDTH)));
   const picture = (own: ReportPicture) => {
     const wide = own.width * POINT, tall = own.height * POINT, fits = (height: number) => Math.min(LARGEST, WIDTH / wide, height / tall);
     if (own.charts) {
@@ -198,9 +199,10 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
         case "subheading": {
           const next = blocks[index + 1], after = next?.kind === "text" ? 30 + least(blocks[index + 2]) : least(next, noted(blocks[index + 2]));
           under = "";
-          if (slide.y > TOP && 30 + after > room()) start(slide.title, slide.headline);
+          const fresh = slide.y > TOP && 30 + after > room();
           under = block.text;
-          return heading(under);
+          // A slide that begins with it is named by it; the section's own first slide keeps the section's name.
+          return fresh ? start(under, slide.headline) : heading(under);
         }
         case "list": return list(block.items, noted(blocks[index + 1]));
         case "figures": return figures(block.items);
