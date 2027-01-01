@@ -17502,6 +17502,44 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SS, the two-hundred-twenty-first usability round: one person who was away, or one machine that stood still, is told while the others went on; so are the group that leaves a step out and what comes of leaving it out
+(big logs/speed/memory line, on SR). Frontend only.
+
+Walked was a log of a kind not tried before: motor insurance claims (120,000 cases, 1,247,612 events of eleven months, 11 columns; round-ss/gen_claims.py). Planted: an adjuster of eighteen on holiday for three weeks with nobody to stand in; a workshop that needs twice as long since October; thefts without a police report refused in 55%, those with one in 10%; documents missing with claims from the app; a fraud check since November; a hailstorm in June; one team that leaves out the second approval of large claims in a third of them; payments on Thursdays. And SR's factory again.
+
+| | before | now |
+|---|---|---|
+| The adjuster's holiday | not told | "M. Sommer did nothing between 31 Jul and 24 Aug 2026, while others went on with “Claim assessed”: 416 cases waited until then, typically 14 days instead of 19 hours. So did 87 for “Claim approved”.", with a button that keeps these cases |
+| The factory's lathe that stood still for five days | "with Machine “CNC-02” it takes 4.7 hours on average, others 2.8", in the report only | "“Turning” was not done with Machine “CNC-02” between 6 Apr and 11 Apr 2026, while others went on: 510 cases waited until then, typically 3.2 days instead of 1.9 hours." |
+| The second approval left out | not told | "With Estimate of 10,000 or more, “Second approval” usually comes before “Paid”: with Team “West” it is left out in 36% of the cases, with the others in none.", 718 of 1,998 cases, as planted |
+| Thefts without a police report | not told | "55% of the cases with Claim type “Theft” and without “Police report received” go through “Claim rejected”, 11% of the others with Claim type “Theft”." |
+| A workshop that got slower, in a log with a month of hail | a small log: "cases with Claim type “Collision” take 2.8 days longer", the workshop not at all | "Since Jun 2026 cases with Workshop “Carfix” take 4.1 days longer …" |
+| In short, all of it, 1.25 million events | 18 s, page 1.87 GB at most | 18 s, 1.66 to 1.84 GB |
+
+What changed:
+- step-means.ts (new): who did each step, and up to six columns that say with what or where (machine, room, team), by their codes.
+- standstills.ts `ofEachOne`, `theirs`, `partsOf`: each person's and each machine's pauses, beside the others who do the step. Told where the others went on (at least half of what they usually do) and hardly any of their cases lay as long (OTHERS_LIE 0.4: two on holiday at once are both told, a step that lags for everybody is not). One line for each of them, with the other steps whose cases waited in the same days. Behind the changes in "In short", as it is over.
+- kind-skips.ts: a value of a column ("Team “West”") may be who leaves a step out, also where the log names no people; which cases the step is for is asked of those that came as far as the step before it as well (half of the large claims are refused before); an amount that is known only later ("Paid amount") does not say whom it is for, a number each case has one of does, whatever its name; the limit is where it is surest, not where the gap is widest (the 34 dearest claims had it in 94% by luck).
+- undone-steps.ts `forkedStepSlices`, combined-causes.ts `comesOf`: a step after which it is decided how a case goes on. `laidOutSo`: what none with both things and all with only one of them do is how the process is laid out ("None of the cases with Estimate of 2,000 or more and without “Appraisal done” go through “Repair started”": a stolen car is not repaired).
+- part-changes.ts `withoutSpell`: where all others had a period a fifth slower or quicker than usual, a part's change is looked for in what it is beside them.
+- report.ts `inShort`: what a month took longer because of the many cases told right above it comes last; the next of what has changed stands before what has always been so.
+
+Checked: the sentences of "In short" and of the report, with SR's code and with SS's, on every second case of a hospital's (30,000 cases), a service desk's (40,000) and a bank's log (60,000): word for word the same. A log of purchase orders (30,000): one approver's three weeks of holiday in August are told in addition, as round-sk/gen_p2p.py planted them, and one older line went to the report. Claims and factory whole in the browser, before and after, without an error and without a stop above 0.2 s.
+usability-ss.test.ts holds small insurance and factory logs with the same things planted, and the cases in which nothing may be told; eleven rules were switched off one by one in a copy, and a test failed for each but two: that the others must have gone on (the next rule catches the same cases), and the order of the lines in "In short", seen on the claims only.
+The whole frontend test run, in nine shards: 17,793 tests, of which five failed (usability-lmc105, lmc108, lmc210, lmc305; three lanes, about 16 minutes). They were right, and one mistake: `withoutSpell` took a month from which on the others are quicker for good for a spell, and told a part that had not changed. It now wants the spell to be over and the part's own cases to take longer as they are. After that those five pass, and the seven test files that name part-changes.ts (97 tests); the rest was not run again, as the change only makes the new rule say less. Type check clean.
+
+With the import/export line: tried in a copy on LM-C359 (d66ae8f6, claude/project-thread-uwxkbl). LM-C355 (43040b2b) with trymerge.sh, which now runs round-ss/resolve_ss.py first (report.ts, the heading of the standstills) and then the older scripts, then round-sr/resolve_sq.py and resolve_sr.py, commit; LM-C356 with its resolve_356.py, commit; LM-C357 without a conflict; LM-C358 with its resolve_358.py, commit; LM-C359 with its resolve_359.py (one place), commit. No conflict left, type check clean, 3,009 tests in 207 files of both lines pass.
+
+Not checked: no CI run for RO to SS, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SS changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried with SS.
+
+Lessons:
+- The first page of the whole log must be read, not only that of every fourth case: the limit of 10,000 was right on the sample and 49,900 on the whole.
+- Write the test log a little otherwise than the walked one: the machine column of a small factory was left out as its first and last steps have different machines, and two on holiday at once silenced each other. Both had been right on the big logs.
+- A widest gap is found in the smallest tail. Ask for the surest.
+- One odd month of everybody's hides what one part does for good.
+
+Ideas for ST, biggest first: a wait that got longer (share-changes.ts, value-changes.ts) still has the trouble `withoutSpell` takes from whole cases ("Since Jun 2026 cases with Claim type “Collision” typically spend 3.7 days between “Repair started” and “Repair finished”, 3 days before", where it is the workshop); "In 5,954 of 113,829 cases “Claim closed” came without “Claim approved”" are refused claims (the import line has a rule for that; look after the merge); "From “Cutting” to “Turning” with Machine “CNC-02” it takes 4.7 hours on average" need not be told beside its standstill; "Cases with Good of 500 or more" should name the order's Quantity; Process models could draw the processes beside each other; Compare could offer the processes as groups first; ends-together.ts could ask as `namesKind` does.
+
 Round SR, the two-hundred-twentieth usability round: what began in the last month of a log is told; a shift, and who has it, is no longer called slow for what the one before it left over
 (big logs/speed/memory line, on SQ). Frontend only.
 
