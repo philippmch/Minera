@@ -70,7 +70,7 @@ import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-t
 import { stepStaySlices, stepStayTable } from "../step-stays";
 import { amountText, openAmount } from "../case-amounts";
 import { roughly } from "../amount-text";
-import { ageSheets, reportAgeSlices } from "../open-ages";
+import { ageSheets, duePlanSheets, reportAgeSlices } from "../open-ages";
 import { ALL_STAND, casesInWholeSlices, keptStateSlices, standingKeptSlices, standingSlices, standingTable, standingTotal, tiedUpSlices, type StepStanding } from "../case-worth";
 import { comesNextSlices, listedInWorkbook, nextInSheet, onlyThese, turnsOf, turnsTable, workListSlices, type ComesNext } from "../work-list";
 import { useChosenAmount } from "./AmountSelect";
@@ -117,7 +117,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   /** Round LM-C236: shows a figure by month on Tables. */
   onTable?: (figure: string) => void;
   /** Round LM-C359: shows the open cases on Tables, by these rows and columns. */
-  onAgeTable?: (rows: string, columns: string) => void;
+  onAgeTable?: (rows: string, columns: string, show?: "cases" | "total") => void;
   /** Round LM-C237: the phases were set or changed; they are kept here without it. And keeps the cases a condition is true of. */
   onPhases?: (phases: readonly Phase[], renamed: ReadonlyMap<string, string>) => void;
   onCondition?: (condition: CaseCondition) => void;
@@ -310,7 +310,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const standingSheets = (rows: readonly StepStanding[], next: ComesNext): SheetTable[] => { const turns = turnsOf(rows, next, owed), label = owed?.label ?? null, working = Boolean(schedule); return [standingTable(rows, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : [])]; };
   const agesSheets = function* (): Slices<SheetTable[]> {
     const adds = owed && !owed.difference ? owed : null, ages = cases && open ? yield* reportAgeSlices(cases, traces, open, adds, undefined, clock) : null;
-    return ages ? ageSheets(ages, adds?.label ?? null) : [];
+    return ages ? [...ageSheets(ages, adds?.label ?? null), ...(yield* duePlanSheets(ages, cases!, traces, open!, adds, clock))] : [];
   };
   // Round LM-C253: unfinished cases, a row each, for whoever sees to them.
   const workList = function* (rows: readonly StepStanding[]): Slices<SheetTable[]> {

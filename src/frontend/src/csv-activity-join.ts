@@ -631,6 +631,8 @@ export interface JoinedFileChoice {
   namesAgain?: number;
   /** Round OR: with `steps`, the rows without a date in any of them, which are left out: cancelled flights. */
   undated?: number;
+  /** Round LM-C362: the rows without a number in a list of bills, each a case of its own. */
+  unnumbered?: number;
   /** Round LM-C194: or they were put together with it all the same. */
   namesTogether?: boolean;
   /** Round LM-C64: how long each step took, read from a column beside the timestamp (null: such a column left alone). */

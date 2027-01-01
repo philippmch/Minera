@@ -24,9 +24,11 @@ import { clockWall, type LogClock } from "./log-clock";
 import { shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
+import { dueByNameSheet, dueListSheet, duePlanSlices, dueSheet, type DuePlan } from "./due-plan";
 import { namesHowItStands } from "./stated-open";
 import { SEEN_UNTIL } from "./step-durations";
 import { onlyOpen } from "./still-open";
+import { isParty, kindOfItem } from "./open-items";
 import type { LogCases } from "./over-time";
 import type { Trace } from "./types";
 
@@ -373,7 +375,7 @@ export function ageSheet({ bands, rows, all }: AgeTable, by: string, from: AgeFr
 }
 
 /** Something the open cases can be told apart by in the table of their ages. */
-export interface AgeBy { id: string; label: string; /** What the step or column is called at the head of the rows. */ head: string; }
+export interface AgeBy { id: string; label: string; /** What the step or column is called at the head of the rows. */ head: string; /** Round LM-C362: it says whose they are. */ party?: true; }
 export const BY_STEP = "stands", BY_LAST = "last";
 /** Open cases whose rows are read to see which further columns tell them apart; the part of them that may have a value of their own, in a column of names. */
 const SAMPLED = 300, OWN = 0.5, A_DAY = /^\d{4}-\d\d-\d\d|^\d{1,2}[./]\d{1,2}[./]\d{2,4}|^\d{1,2}[ -]\p{L}{3,9}\.?[ -]\d{2,4}$|^\p{L}{3,9}\.? \d{1,2}, \d{4}$/u, A_NUMBER = /^[-+]?[\d.,\s]+$/;
@@ -393,10 +395,16 @@ export function* ageChoiceSlices(table: Pick<FlatCases, "names" | "columns" | "p
     for (const [id, value] of own) { let held = filled.get(id); if (!held) filled.set(id, held = { id, cases: 0, values: new Set() }); held.cases++; held.values.add(value); }
     if (looked % 32 === 0) yield;
   }
-  const one = yield* perCaseKeySlices(traces), names = [...filled.values()].filter(({ id, cases, values }) => (id.startsWith("case:") ? id !== "case:concept:name" : one.has(id.slice(6))) && values.size > 1 && values.size <= OWN * cases && ![...values].every((value) => A_DAY.test(value) || A_NUMBER.test(value)));
+  const one = yield* perCaseKeySlices(traces), nameOf = (id: string) => id.slice(id.indexOf(":") + 1), coded = (values: Iterable<string>) => [...values].every((value) => A_NUMBER.test(value)), named = (label: string, values: Iterable<string>) => isParty(label) && !coded(values);
+  // Round LM-C362: whose they are comes first, by name or, where no column has names, by number ("Customer" 10034); what kind of document it is ("Document Type": RV, DZ) says less than any other column.
+  const byName = known.some(([, { label, values }]) => named(label, values)) || [...filled.values()].some(({ id, values }) => named(nameOf(id), values)), party = (label: string, values: Iterable<string>) => isParty(label) && (!byName || !coded(values));
+  const names = [...filled.values()].filter(({ id, cases, values }) => (id.startsWith("case:") ? id !== "case:concept:name" : one.has(id.slice(6))) && values.size > 1 && values.size <= OWN * cases && ![...values].every((value) => A_DAY.test(value) || A_NUMBER.test(value) && !party(nameOf(id), values)));
   // Who it is by name before the number they have in the ledger ("Konto").
-  const last = ([, column]: typeof known[number]) => column.values.every((value) => A_NUMBER.test(value)) ? 2 : kinds.has(column) ? 0 : 1;
-  const columns = [...known].sort((a, b) => last(a) - last(b)).map(([id, { label }]) => ({ id, label, head: label })), wide = names.map(({ id }) => { const label = id.slice(id.indexOf(":") + 1); return { id, label, head: label }; });
+  const last = ([, column]: typeof known[number]) => party(column.label, column.values) ? 0 : coded(column.values) ? 4 : kindOfItem(column.label) ? 3 : kinds.has(column) ? 1 : 2;
+  const listed = [...known].sort((a, b) => last(a) - last(b)), by = (id: string, label: string, whose: boolean): AgeBy => ({ id, label, head: label, ...(whose ? { party: true as const } : {}) }), columns = listed.map((column) => by(column[0], column[1].label, last(column) === 0)), many = names.map(({ id, values }) => by(id, nameOf(id), party(nameOf(id), values))), whose = many.filter((own) => own.party);
+  // A column of many names stands behind those of few, but for the customers where no other says whose they are.
+  const wide = many.filter((own) => !own.party);
+  if (whose.length) columns.splice(listed.filter((column) => last(column) === 0).length, 0, ...whose);
   const hands = lastBy(table as FlatCases, ages);
   // Of a list of invoices that all stand at one step the customers tell more.
   const step = { id: BY_STEP, label: "the step they are at", head: "Step they are at" }, alike = new Set(ages.steps).size < 2 && columns.length + wide.length > 0;
@@ -429,7 +437,7 @@ export function ageNames(id: string, table: FlatCases, traces: readonly Trace[],
 /** Open cases, and ranges that hold some, for a table of their ages to say anything. */
 export const FEWEST_OPEN = 5;
 /** The ages for the report and the workbooks: by the step they stand at, by the column by which some are much older (if any), and how many were running before the log begins. */
-export interface ReportAges { from: AgeFrom; /** Round LM-C360: how many are past the day they are due by. */ past: PastDue | null; steps: AgeTable; older: OlderKind[]; kind: { label: string; table: AgeTable } | null; before: number; }
+export interface ReportAges { from: AgeFrom; /** Round LM-C360: how many are past the day they are due by. */ past: PastDue | null; steps: AgeTable; older: OlderKind[]; kind: { label: string; table: AgeTable } | null; before: number; /** Round LM-C362: what falls due when. */ plan: DuePlan | null; }
 /** `open`: the unfinished cases, by their places; null where there are too few, or all of one age. */
 export function* reportAgeSlices({ table, end }: Pick<LogCases, "table" | "end">, traces: readonly Trace[], open: readonly number[], amount: { label: string; values: ArrayLike<number> } | null, begunBefore?: readonly string[], clock?: LogClock): Slices<ReportAges | null> {
   const ages = open.length < FEWEST_OPEN ? null : yield* openAgeSlices(table, open, end, clock), from = ages ? firstFrom(ages) : "began", bands = ages && bandsFrom(ages, from);
@@ -438,9 +446,18 @@ export function* reportAgeSlices({ table, end }: Pick<LogCases, "table" | "end">
   const by = older.length ? [...table.columns ?? []].find(([, { label }]) => label === older[0].column)?.[0] : undefined, steps = yield* counted(BY_STEP);
   // Round LM-C360: invoices that all stand at one step are read by customer.
   const other = by === undefined && steps.rows.length < 2 ? (yield* ageChoiceSlices(table, traces, ages)).find(({ id }) => id !== BY_STEP) : undefined, id = by ?? other?.id;
-  return { from, past: pastDue(ages, from, steps, amount?.label ?? null), steps, older, kind: id !== undefined ? { label: other?.label ?? older[0].column, table: yield* counted(id) } : null, before: ids.size ? ages.cases.filter((index) => ids.has(table.ids[index])).length : 0 };
+  const due = ages.due?.find((own) => own.from === from), adds = amount && amountKind(amount.label) === 2 ? amount : null, plan = due && clock ? yield* duePlanSlices(ages, due, end, clock, null, adds) : null;
+  return { plan, from, past: pastDue(ages, from, steps, amount?.label ?? null), steps, older, kind: id !== undefined ? { label: other?.label ?? older[0].column, table: yield* counted(id) } : null, before: ids.size ? ages.cases.filter((index) => ids.has(table.ids[index])).length : 0 };
 }
 /** For the workbook. */
 export const ageSheets = ({ from, steps, kind }: ReportAges, amount: string | null): SheetTable[] => [ageSheet(steps, "Step they are at", from, amount), ...(kind ? [ageSheet(kind.table, kind.label, from, amount, `Open cases by ${kind.label}`)] : [])];
+/** Round LM-C362: what falls due when, whose it is and each case by itself, for the workbooks; counted only there, as the list is as long as the cases are many. */
+export function* duePlanSheets({ plan, from }: ReportAges, { table, end }: Pick<LogCases, "table" | "end">, traces: readonly Trace[], open: readonly number[], amount: { label: string; values: ArrayLike<number> } | null, clock: LogClock): Slices<SheetTable[]> {
+  const ages = plan && (yield* openAgeSlices(table, open, end, clock)), due = ages?.due?.find((own) => own.from === from);
+  if (!plan || !ages || !due) return [];
+  const choices = yield* ageChoiceSlices(table, traces, ages), { id, head } = choices.find((own) => own.party) ?? choices[0], nameOf = ageNames(id, table, traces, ages), told = new Set(ages.cases.map((_, at) => nameOf(at))).size > 1, worth = plan.amount ? amount?.values ?? null : null;
+  yield;
+  return [dueSheet(plan), ...(told ? [dueByNameSheet(plan, head, ages.cases, nameOf, worth)] : []), dueListSheet(plan, due, { ids: table.ids, cases: ages.cases, end, clock }, told ? head : null, nameOf, worth)];
+}
 /** "12 of them were already running when the log begins, and are older than it can tell." */
 export const begunBeforeText = (before: number, cases: number): string => `${before === cases ? "All of them were" : before === 1 ? "One of them was" : `${count(before)} of them were`} already running when the log begins, and ${before === 1 && cases > 1 ? "is" : "are"} older than it can tell.`;

@@ -101,6 +101,7 @@ import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
 import { sinceAges, sinceAgesAbout } from "./since-export";
 import { oldCells, oldChoices, oldHeads, oldRows, oldTitle } from "./since-old";
+import { DUE_PART, dueMostText, type DuePlan } from "./due-plan";
 import { AGE_PART, ageAbout, begunBeforeText, creditsText, dueSoonCases, dueSoonText, olderCases, olderText, outsideDue, pastDueCases, pastDueText, type ReportAges } from "./open-ages";
 import { ALL_STAND, aheadWords, standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { filtersAfterCount } from "./condition-names";
@@ -1974,7 +1975,7 @@ function ageBlocks({ openAges, standing, owed, amount: whole }: ReportFindings):
   const amount = openSum({ owed, amount: whole });
   if (!openAges || !standing?.length) return [];
   // Round LM-C360: invoices that all stand at one step, by customer.
-  const { from, past, steps, kind, older, before } = openAges, [head, { bands, rows, all }] = kind && steps.rows.length < 2 ? [kind.label, kind.table] : ["Step they are at", steps], shown = rows.length > ROWS ? rows.slice(0, ROWS) : rows, cells = (row: typeof all) => [...row.bands.map((cases) => cases.length ? count(cases.length) : "–"), count(row.cases)];
+  const { from, past, steps, kind, older, before, plan } = openAges, [head, { bands, rows, all }] = kind && steps.rows.length < 2 ? [kind.label, kind.table] : ["Step they are at", steps], shown = rows.length > ROWS ? rows.slice(0, ROWS) : rows, cells = (row: typeof all) => [...row.bands.map((cases) => cases.length ? count(cases.length) : "–"), count(row.cases)];
   const worth = amount && amountKind(amount.label) === 2 ? all.worth : undefined;
   return [
     { kind: "subheading", text: AGE_PART },
@@ -1985,6 +1986,18 @@ function ageBlocks({ openAges, standing, owed, amount: whole }: ReportFindings):
       rows: [...shown.map((row) => [row.name, ...cells(row)]), ...(rows.length > 1 ? [["All", ...cells(all)]] : []), ...(worth ? [[amount!.label, ...worth.map((own) => own ? amountText(own) : "–"), amountText(worth.reduce((sum, own) => sum + own, 0))]] : [])] },
     ...(shown.length < rows.length ? [{ kind: "text" as const, small: true, text: [`The ${ROWS} ${head === "Step they are at" ? "steps" : "rows"} with the most of them, of ${count(rows.length)}.`] }] : []),
     ...(before ? [{ kind: "text" as const, small: true, text: [begunBeforeText(before, all.cases)] }] : []),
+    ...(plan ? dueBlocks(plan) : []),
+  ];
+}
+/** Round LM-C362: what falls due day by day, week by week or month by month. */
+function dueBlocks(plan: DuePlan): ReportBlock[] {
+  const most = dueMostText(plan);
+  let cases = 0;
+  return [
+    { kind: "subheading", text: DUE_PART },
+    { kind: "text", text: [`By their “${plan.label}”, from the day the log ends on.`, ...(most ? [" ", ...most] : [])] },
+    { kind: "table", columns: [{ header: "Due" }, { header: "Cases", right: true }, ...(plan.amount ? [{ header: plan.amount, right: true }, { header: "By then in all", right: true }] : [{ header: "Cases by then", right: true }])],
+      rows: plan.rows.map((row) => { cases += row.at.length; return [row.label, row.at.length ? count(row.at.length) : "–", ...(plan.amount ? [row.at.length ? amountText(row.worth) : "–", amountText(row.byThen)] : [count(cases)])]; }) },
   ];
 }
 

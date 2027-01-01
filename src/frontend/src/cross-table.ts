@@ -20,6 +20,7 @@ import { changesBeside, type TableChange } from "./cross-change";
 import type { FlatCases } from "./flat-cases";
 import { clockOffset, wallToInstant, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
+import { duePeriodCases, duePlanSlices } from "./due-plan";
 import { agesFrom, ageWords, bandOf, bandsFrom, BY_STEP, daysPassed, openAgeSlices, openOf } from "./open-ages";
 import { ascending } from "./sorted";
 import { shareText } from "./share-words";
@@ -216,6 +217,14 @@ function* openDimensionSlices(table: FlatCases, running: Uint8Array, end: number
     found.push(dimension(`age:${from}`, way, name, bands.map(({ label }) => ({ id: label, short: label, words: `cases ${ageWords(from, label)}` })), places((at) => bandOf(seconds[at], bands)), true));
     yield;
   }
+  // Round LM-C362: and the week or month they are due in, for what each customer or supplier is to pay or to be paid when.
+  const main = ages.due?.find((own) => own.main), first = main && (yield* duePlanSlices(ages, main, end, clock, null, null));
+  for (const unit of first ? first.units : []) {
+    const plan = (yield* duePlanSlices(ages, main!, end, clock, unit, null))!, of = new Int32Array(ages.cases.length).fill(-1);
+    plan.rows.forEach((row, place) => { for (const at of row.at) of[at] = place; });
+    found.push(dimension(`due:${unit}`, `${upper(unit)} of their “${plan.label}”`, `${unit} of their “${plan.label}”`, plan.rows.map((row) => ({ id: row.label, short: row.label, words: duePeriodCases(plan, row).replace(/^open /, "") })), places((at) => of[at]), true));
+    yield;
+  }
   return found;
 }
 
@@ -246,7 +255,7 @@ export function* tableDimensionSlices(groupings: readonly Grouping[], spans: Cas
 
 const NAMES: Readonly<Record<string, string>> = { weekday: "the weekday they started", daytime: "the time of day they started", monthpart: "the part of the month they started", start: "when they started", step: "the steps they take", end: "how they end", resource: "who worked on them", [HANDS]: "whether people did the work", "step:name": "step", "step:who": "who did it", "step:weekday": "the weekday", "step:hour": "the hour of the day", [BY_STEP]: "step they are at", "age:began": "how long ago they began", "age:touched": "how long ago their last step was" };
 /** What a table's rows or columns stand for, in words, also where the cases shown are all alike by it. */
-export const dimensionName = (id: string, dimensions: readonly Dimension[]): string => dimensions.find((item) => item.id === id)?.name ?? NAMES[id] ?? id.replace(/^(started|ended):(\w+)$/, "$2 $1").replace(/^open:(\w+)$/, "end of $1").replace(/^done:(\w+)$/, "$1 done").replace(/^age:due:(?:case|event):(.*)$/, "how far they are past their “$1”").replace(/^(?:case|event|step):/, "");
+export const dimensionName = (id: string, dimensions: readonly Dimension[]): string => dimensions.find((item) => item.id === id)?.name ?? NAMES[id] ?? id.replace(/^(started|ended):(\w+)$/, "$2 $1").replace(/^open:(\w+)$/, "end of $1").replace(/^done:(\w+)$/, "$1 done").replace(/^due:(\w+)$/, "$1 they are due").replace(/^age:due:(?:case|event):(.*)$/, "how far they are past their “$1”").replace(/^(?:case|event|step):/, "");
 
 /** The unit of time to begin with: months of a year, weeks of a quarter. */
 export function firstPeriods(dimensions: readonly Dimension[], did = "started"): Dimension | undefined {

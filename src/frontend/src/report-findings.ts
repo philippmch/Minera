@@ -32,7 +32,8 @@ import { itsDaySlices, shortBeforeSlices } from "./before-date";
 import { oneWaySlices } from "./one-way";
 import { setDaySlices, withoutSetDays } from "./set-days";
 import { comparisonTables } from "./compare";
-import { ageSheets, reportAgeSlices } from "./open-ages";
+import { ageSheets, duePlanSheets, reportAgeSlices } from "./open-ages";
+import { onlyOpen } from "./still-open";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
 import { farDateSlices, mainSpanSlices } from "./far-dates";
@@ -263,7 +264,8 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   tell({ ...first, complete: ["waits"] });
   yield;
   // Start and complete events are one step, not a step done twice.
-  const again = source?.kind === "lifecycle"
+  // Round LM-C362: nor are the payments of an open bill, a row each: "23% of the cases do a step more than once, most often “Belegdatum”" of a list whose one step that is.
+  const again = onlyOpen() && activities.length === 1 ? null : source?.kind === "lifecycle"
     ? repeatedSteps(traces.map((trace) => ({ steps: caseSteps(trace, source).map((step) => step.activity), cases: 1 })), activities)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
@@ -469,7 +471,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
       const own = cases ?? (yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null)), amount = findings.amount ? openAmount(own.table.amounts, chosenAmount(own.table.amounts)) : null, label = amount?.label ?? null;
       const next = findings.comesNext ?? (yield* comesNextSlices(findings.standing, own.table, request.whole ?? null)), turns = turnsOf(findings.standing, next, amount);
       tables.push(standingTable(findings.standing, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : []));
-      if (findings.openAges) tables.push(...ageSheets(findings.openAges, amount && !amount.difference ? amount.label : null));
+      if (findings.openAges) tables.push(...ageSheets(findings.openAges, amount && !amount.difference ? amount.label : null), ...(yield* duePlanSheets(findings.openAges, own, traces, findings.standing.flatMap((row) => row.cases).sort((a, b) => a - b), amount && !amount.difference ? amount : null, findings.clock)));
       if (listedInWorkbook(findings.standing)) {
         tables.push(yield* workListSlices(findings.standing, traces, own.table, request.whole ?? null, { activities, clock: findings.clock, startSource: source, working, amount }));
       }

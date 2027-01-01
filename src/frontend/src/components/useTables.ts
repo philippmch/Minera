@@ -1,4 +1,4 @@
-import { chosenAmount } from "../case-amounts";
+import { chosenAmount, openAmount } from "../case-amounts";
 import { caseSpanSlices, type CaseSpans, type Grouping } from "../case-groups";
 import { periodsIn, tableChange } from "../cross-change";
 import { onlySlices, stepFigureSlices, stepMask, stepSideSlices, type StepSides } from "../cross-steps";
@@ -44,10 +44,12 @@ function* tableSlices(facts: TableFacts, dimensions: readonly Dimension[], steps
   const rows = yield* own(spec.rows), columns = yield* own(spec.columns), within = yield* own(spec.within);
   // Where the cases are all alike by the rows, what was within them or across takes their place.
   const down = rows ?? within ?? columns, across = down === columns ? null : columns, inside = rows && within && within !== rows && within !== columns ? within : null, periods = spec.change && periodsIn(down, inside, across);
+  // Round LM-C362: of open cases alone what is left to pay, as on Timing, unless another amount was picked.
+  const counted = !steps && [rows, columns, within].some((own) => own?.among) ? { ...facts, amount: openAmount(facts.table.amounts, facts.amount) } : facts;
   for (const asked of figuresOf(spec)) {
-    const figure = yield* steps ? stepFigureSlices(facts, steps, asked) : figureSlices(facts, asked, dimensions);
+    const figure = yield* steps ? stepFigureSlices(facts, steps, asked) : figureSlices(counted, asked, dimensions);
     if (!figure || !down) continue;
-    const cross = yield* crossTableSlices(facts, down, across, figure, most, steps?.caseOf, { within: inside, ...(mask ? { only: { name: spec.only!, mask } } : {}) }), change = periods && tableChange(cross, periods, spec.change!);
+    const cross = yield* crossTableSlices(counted, down, across, figure, most, steps?.caseOf, { within: inside, ...(mask ? { only: { name: spec.only!, mask } } : {}) }), change = periods && tableChange(cross, periods, spec.change!);
     tables.push(change ? { ...cross, change } : cross);
   }
   return { spec, alike, cross: tables.length ? besideEachOther(tables) : null };

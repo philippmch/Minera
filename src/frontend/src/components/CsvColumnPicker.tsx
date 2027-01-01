@@ -70,6 +70,8 @@ import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
 import {dateStepColumns, timesOfRows, daysOfRows, fileWithMilestoneSteps, fileWithNumberedSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns, type RowsAgain} from "../csv-milestones";
+import {kindOfItem} from "../open-items";
+import {fileWithRowsNamed, namesBlankRows} from "../csv-no-number";
 import {caseBesideText, fileWithJoinedCase, guessedCaseBeside, MOST_BESIDE} from "../csv-case-join";
 import {versionAuthor, versionTime} from "../record-versions";
 import {bookedOn, EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly, rowColumnOf} from "../csv-each-row";
@@ -753,7 +755,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const gathered = !!linesOf && file.size <= MOST_LINE_BYTES && (linesTogether ?? linesOf.sure);
   const asGathered = async (opened: File, options: MineOptions) => gathered ? fileWithStepLinesTogether(opened, preview.delimiter ?? ",", {caseColumn: options.caseColumn ?? picked.caseColumn, activityColumn: options.activityColumn ?? activity, timestampColumn: options.timestampColumn ?? picked.timestampColumn,
     ...(picked.resourceColumn ? {resourceColumn: picked.resourceColumn} : {}), ...(picked.lifecycleColumn ? {lifecycleColumn: picked.lifecycleColumn} : {}), ...(startColumn ?? split?.start?.name ? {startColumn: startColumn ?? split!.start!.name} : {})}, opened) : opened;
-  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !eachRow && !caseWith.length && !gathered && !(numbered && named) && !startCalled;
+  // Round LM-C362: a bill without a number is owed too, and was left out of the log.
+  const numberless = !eachRow && !visiting && (stepsFromDates || kindOfItem(picked.activityColumn ?? "")) && namesBlankRows(preview.names, sampleRows, picked.caseColumn), blanks = numberless && sampleRows.some(row => !(row[preview.names.indexOf(picked.caseColumn!)] ?? "").trim());
+  const asIs = !blanks && (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !eachRow && !caseWith.length && !gathered && !(numbered && named) && !startCalled;
   const withNames = async (opened: File, options: MineOptions): Promise<PreparedTable> => {
     const titles = {...(numbered && named ? columnNames : {}), ...(startCalled ? {[startColumn!]: startCalled} : {})};
     if (!Object.keys(titles).length) return {file: keepSourceNotes(file, opened), options};
@@ -772,11 +776,13 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       const made = stepsFromDates && milestones ? {file, column: await rowColumnOf(file, preview.delimiter ?? ",")} : await fileWithRowNumbers(file, preview.delimiter ?? ",");
       opened = made.file; caseColumn = made.column; names = [...names, made.column]; options = {...options, caseColumn};
     }
+    let unnumbered = 0;
+    if (numberless && caseColumn && (blanks || stepsFromDates || caseWith.length)) {const made = await fileWithRowsNamed(file, preview.delimiter ?? ",", caseColumn); opened = made.file; unnumbered = made.count;}
     if (caseWith.length && caseColumn) {
-      const made = await fileWithJoinedCase(file, preview.delimiter ?? ",", [caseColumn, ...caseWith]);
+      const made = await fileWithJoinedCase(opened, preview.delimiter ?? ",", [caseColumn, ...caseWith]);
       opened = made.file; caseColumn = made.column; names = [...names, made.column]; options = {...options, caseColumn};
     }
-    const beside = caseWith.length ? {caseWith} : {};
+    const beside = {...(caseWith.length ? {caseWith} : {}), ...(unnumbered ? {unnumbered} : {})};
     if (stepsFromDates && milestones) {
       const plan = milestonePlan(names, milestones, stepColumns, caseColumn, usedBy, picked.resourceColumn, apart);
       // Round LM-C72: a numbered column named here names its step too.
@@ -810,7 +816,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.
     // Round LM-C76: and a date and a time column joined, so the next export with these two is read the same way.
     if (gathered) opened = await asGathered(opened, options);
-    if (gathered || join || took || openEnds || startCalled || visiting || eachRow || caseWith.length || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...beside, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
+    if (unnumbered || gathered || join || took || openEnds || startCalled || visiting || eachRow || caseWith.length || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...beside, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
     return withNames(opened, options);
   };
   // Round MW: a table prepared while the choices stood is opened as it is.

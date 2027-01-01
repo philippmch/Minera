@@ -28,6 +28,8 @@ const DUE = /(?:^| )(?:due|falligkeit|faellig|fallig(?: am)?|echeance|vencimient
 const ITEM_NUMBER = /^(?:(?:invoice|bill|document|doc|voucher|rechnungs?|beleg|faktura?|factuur|facture|factura|fattura)[ .-]?(?:no|nr|num|number|nummer|id|#|ref)?\.?|num|(?:n°|nº|no|nr|num(?:ero)?)\.? (?:de |di )?(?:la )?(?:facture|factura|fattura|piece|documento?))$/;
 /** Whose invoice it is. */
 const PARTY = /^(?:vendor|supplier|customer|client|contact|debtor|creditor|debitor|kreditor|kunde|lieferant|konto|geschaftspartner|business partner|partner|account|payee|fournisseur|cliente|proveedor|klant|leverancier|company|firma|name)(?: (?:name|no|nr|number|id|code|account))?$/;
+/** Round LM-C362: "Vendor", "Kunde", "Customer name". */
+export const isParty = (name: string): boolean => PARTY.test(plain(name).trim());
 /** Numbers that come back, and the part of these that are each another party's, for the party to belong to the number; numbers so many bookings have at least. */
 const COME_BACK = 3, ANOTHER = 0.5, OF_ITS_OWN = 0.6;
 /**
@@ -47,6 +49,13 @@ export function itemBeside(names: readonly string[], rows: readonly (readonly st
   return null;
 }
 
+/** Round LM-C362: whether a column has the numbers of the items of such a table, of which a row may have none. */
+export const itemNumberOf = (names: readonly string[], column: string): boolean => (ITEM_NUMBER.test(plain(column).trim()) || /^ref(?:erence)?$/.test(plain(column).trim())) && names.some((name) => DUE.test(plain(name))) && names.some((name) => SUM.test(plain(name)) || LEFT.test(plain(name)));
+/** Columns that tell an item without a number from the others, and stay as they are from one week's list to the next: the day it was written on and its amount. */
+export function itemMarks(names: readonly string[], dated: (column: number) => boolean): number[] {
+  const on = (of: (name: string) => boolean) => names.findIndex((name) => of(plain(name))), due = (name: string) => DUE.test(name), date = names.findIndex((name, at) => !due(plain(name)) && dated(at)), sum = on((name) => SUM.test(name) && !LEFT.test(name) && !due(name));
+  return [date < 0 ? on(due) : date, sum < 0 ? on((name) => SUM.test(name) || LEFT.test(name)) : sum].filter((at) => at >= 0);
+}
 /** Rows, and the part of them that must have a number, both days, and the due one not before the other. */
 const FEWEST = 10, MOST_ROWS = 0.9;
 /**

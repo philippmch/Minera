@@ -8,6 +8,7 @@ import { known } from "../slices";
 import type { Trace } from "../types";
 import { namedWithUnit } from "../unit-words";
 import { CaseLink } from "./CaseLink";
+import { DuePeriods } from "./DuePeriods";
 import { TableExport } from "./TableExport";
 import { useSliced } from "./useSliced";
 
@@ -28,7 +29,7 @@ export function OpenAges({ open, cases, traces, clock, amount, begunBefore, smal
   small: boolean; busy?: boolean; fileBase?: string;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   /** Shows the same on Tables, to set it up further. */
-  onTable?: (rows: string, columns: string) => void;
+  onTable?: (rows: string, columns: string, show?: "cases" | "total") => void;
 }) {
   const { table, end } = cases, [by, setBy] = useState<string | null>(null), [picking, setFrom] = useState<AgeFrom | null>(null), [worth, setWorth] = useState(false), [all, setAll] = useState(false), [cell, setCell] = useState<readonly [row: string | null, band: number] | null>(null);
   const ages = useSliced(() => openAgeSlices(table, open, end, clock), [table, open, end, clock], small);
@@ -40,6 +41,8 @@ export function OpenAges({ open, cases, traces, clock, amount, begunBefore, smal
   const adds = amount && !amount.difference ? amount : null, own = choices?.find(({ id }) => id === by) ?? choices?.[0];
   const counted = useSliced(() => ages && bands && own ? ageTableSlices(ages, from, bands, ageNames(own.id, table, traces, ages), adds?.values ?? null) : known(null), [ages, bands, own?.id, from, table, traces, adds?.values], small);
   const before = useMemo(() => { const ids = new Set(begunBefore); return ids.size ? open.filter((index) => ids.has(table.ids[index])).length : 0; }, [begunBefore, open, table]);
+  // Round LM-C362: whose the cases are that fall due: the customers, unless other rows were picked.
+  const told = (by === null ? choices?.find(({ party }) => party) : undefined) ?? own, whose = useMemo(() => ages && told ? { id: told.id, head: told.head, nameOf: ageNames(told.id, table, traces, ages) } : null, [ages, told?.id, told?.head, table, traces]);
   if (!ages || !bands || !choices || !counted || !own || ages.cases.length < FEWEST_OPEN || !(["began", "touched"] as const).some((way) => bandsFrom(ages, way).length > 1) && !daysPassed(ages).length) return null;
   // A case of one step began with its last one.
   const steps = ages.began.some((began, at) => began !== ages.touched[at]), past = pastDue(ages, from, counted, adds?.label ?? null), dues = daysPassed(ages), outside = past ? [creditsText(past), outsideDue(past.due)].filter(Boolean).join(" ") : "";
@@ -53,7 +56,8 @@ export function OpenAges({ open, cases, traces, clock, amount, begunBefore, smal
     <td className="num cross-all">{button(name, -1, sum(row), `${count(row.cases)} case${row.cases === 1 ? "" : "s"}`)}</td></tr>;
   const soon = past && dueSoonText(past);
   const keep = (which: readonly number[], said: string) => onFilterCases && which.length < table.ids.length && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${said}, on every view`} onClick={() => onFilterCases(which.map((index) => table.ids[index]), true, said)}>Keep {which.length === 1 ? "it" : `these ${count(which.length)}`}</button></>;
-  return <section className="open-ages" aria-label={AGE_PART}>
+  const planned = dues.find((due) => due.from === from) ?? dues.find(({ main }) => main);
+  return <><section className="open-ages" aria-label={AGE_PART}>
     <div className="timing-table-head"><h3>{AGE_PART}</h3>{fileBase !== undefined && <TableExport file={`${fileBase} - age of the open cases`} label="the open cases by how old they are" tables={() => [ageSheet(counted, own.head, from, adds?.label ?? null)]} />}</div>
     {past && <p><Runs said={pastDueText(past)} />{past.due.over > 0 && past.due.ahead > 0 && keep(past.late.which, pastDueCases(past))}</p>}
     {soon && <p><Runs said={soon} />{keep(past.soon!.which, dueSoonCases(past))}</p>}
@@ -74,5 +78,7 @@ export function OpenAges({ open, cases, traces, clock, amount, begunBefore, smal
         <button type="button" className="btn-ghost" onClick={() => setCell(null)}>Close</button></span></div>}
     {outside && <p className="filters-hint">{outside}</p>}
     {before > 0 && from === "began" && <p className="filters-hint">{begunBeforeText(before, ages.cases.length)}</p>}
-  </section>;
+  </section>
+    {planned && clock && <DuePeriods ages={ages} due={planned} table={table} end={end} clock={clock} amount={adds && amountKind(adds.label) === 2 ? adds : null} by={whose} small={small} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onTable={onTable} />}
+  </>;
 }

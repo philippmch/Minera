@@ -4058,3 +4058,7 @@ a.btn-ghost { text-decoration: none; }
 .open-ages-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 8px 0 10px; font-size: 13px; }
 .open-ages-pick select { max-width: 260px; }
 .open-ages .cross-scroll .activity-table { width: auto; min-width: min(100%, 640px); }
+/* Round LM-C362: what falls due when. */
+.due-periods td.due-names { min-width: 200px; font-size: 13px; }
+.due-periods .due-over > td { border-bottom: 1px solid var(--line); }
+.due-periods .due-over > .compare-label { font-weight: 600; }

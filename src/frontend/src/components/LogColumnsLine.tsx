@@ -44,7 +44,12 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   /** Round LM-C62: a step's start and end column were read as two steps. */
   stepsApart = false,
   /** Round LM-C64: each step's other end reckoned from how long it took, or the time in each status read as steps. */
-  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles" | "visits" | "namesAgain" | "undated" | "caseWith">, timeColumn?: string): string {
+  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles" | "visits" | "namesAgain" | "undated" | "caseWith" | "unnumbered">, timeColumn?: string): string {
+  // Round LM-C362: what was done with rows without a number, behind everything else.
+  if (choice?.unnumbered) {
+    const { unnumbered, ...others } = choice, one = unnumbered === 1;
+    return `${logColumnsText(roles, startColumn, steps, stepBy, stepResource, stepsApart, others, timeColumn)} ${one ? "1 row has" : `${unnumbered.toLocaleString("en-US")} rows have`} no “${choice.roles?.caseColumn ?? roles.caseColumn}”: ${one ? "it is a case of its own, called" : "each is a case of its own, called"} “No number” with its date and amount.`;
+  }
   // Round LM-C93: cases made of pauses are said last, in place of the column written for them.
   if (choice?.visits) {
     const { visits, ...others } = choice, { caseColumn: _made, ...rest } = roles, read = logColumnsText(rest, startColumn, steps, stepBy, stepResource, stepsApart, others, timeColumn);
