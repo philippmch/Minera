@@ -17528,7 +17528,7 @@ Checked: in the browser on the purchases, by hand: three vendors ticked, compare
 12 of the new rules were switched off one by one; the unchanged copy passes, 10 made a test fail, and the other two (a single group stays itself, three values are named) had none and got one.
 The whole frontend test run on the final code, in six shards: 17,714 of 17,714. Type check clean. What SL had left open was done on this code, whose C++ is SL's: the whole native build, ctest 981 of 981, and the fixture replay, 2,673 of 2,673 responses unchanged.
 
-With the import/export line: LM-C351 (264dfcfa, claude/project-thread-tkkjzc), theirs merged into ours: SK's recipe below works unchanged, SM needs no script of its own. Tried in a copy: no conflict left, type check clean, 168 tests in 12 files of both lines pass.
+With the import/export line: LM-C352 (46243b44, claude/project-thread-vea9ct), theirs merged into ours: SK's recipe below works unchanged, SM needs no script of its own. Tried in a copy, and with LM-C351 before: no conflict left, type check clean, 177 tests in 13 files of both lines pass.
 
 Not checked: no CI run for RO to SM, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). Comparing two logs, and Safari, Firefox or a real phone were not tried with groups put together. The reports of the harness logs were not compared with SL's: no rule of "In short" was changed.
 
