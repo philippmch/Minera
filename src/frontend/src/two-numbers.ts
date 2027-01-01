@@ -7,17 +7,25 @@
 //
 // Round LM-C346: and two dates of a case, or a date before it began and the day it did: a claim reported two weeks after the damage, a delivery
 // confirmed a week later than it was asked for, a kettle bought three years ago, how old a patient is. Of a date only the month it lies in was told.
-import { dateWall, dayFirstDates, deadlineName, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+//
+// Round LM-C347: and to the minute, where they say a time of day: seen 30 minutes after the appointment, a truck at the gate after its window, blood taken
+// six hours before it came to the lab. Only whole days were counted, so a booking for the evening of the same day was "not after" it. And a time that was
+// planned or promised is held against when the step nearest to it was done ("“Delivered” 15 minutes or more after promisedAt").
+import { ON_QUARTERS, onQuarters } from "./agreed-times";
+import { dateWall, dayFirstDates, deadlineName, startDateName, stepsNamedLike, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { cameOfCases } from "./case-columns";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart } from "./compare";
 import { codedColumn } from "./event-codes";
 import { cellAt } from "./lean-cases";
 import { plannedColumnName } from "./csv-column-guess";
+import { clockSeconds, looksLikeTimeOfDay } from "./csv-date-time";
 import { leastGap, leastOfWaits } from "./least-gap";
-import { clockWall, logClock, type LogClock } from "./log-clock";
+import { clockWall, logClock, parseInstant, type LogClock } from "./log-clock";
 import { fromWords } from "./number-bands";
 import type { LogCases } from "./over-time";
+import { paidForSteps } from "./paid-for";
 import { inChunks, type Slices } from "./slices";
 import { inOrder } from "./sorted";
 import { limitBetween } from "./step-limits";
@@ -30,8 +38,8 @@ import type { Trace } from "./types";
  * Round LM-C346: of a date (`unit`: what the time between is told in) against the `other` one, or the day the case began (`first`: with which step; null: with several).
  * `under`: less than the limit, not that much or more. Or how often a value changes ("times"), or that it comes back to one it had ("back"): often-changed.ts.
  */
-export interface Beside { key: string; other?: string; since?: number; at?: number; by: "side" | "share" | "amount" | "changed" | "times" | "back"; above: boolean; limit: number; unit?: DateUnit; first?: number | null; under?: true; /** Of "times": not a value, but the step that is done so often. */ done?: number; }
-export type DateUnit = "day" | "month" | "year";
+export interface Beside { key: string; other?: string; since?: number; at?: number; by: "side" | "share" | "amount" | "changed" | "times" | "back"; above: boolean; limit: number; unit?: DateUnit; first?: number | null; under?: true; /** Round LM-C347: the step whose own time the date is held against. */ when?: number; /** They are times of day, without the day. */ clock?: true; /** Of "times": not a value, but the step that is done so often. */ done?: number; }
+export type DateUnit = "minute" | "hour" | "day" | "month" | "year";
 /** What comes of it: `held` of the `cases` come to `step` afterwards, `othersHeld` of the `others`. `ids`: the cases, by their places. `beyond`: how sure it is, in standard errors. */
 export interface BesideReading { beside: Beside; step: number; cases: number; held: number; others: number; othersHeld: number; ids: Int32Array; beyond: number; }
 
@@ -70,7 +78,15 @@ const GROWS = /(^|[^\p{L}])(hours?|hrs?|minutes?|mins?|seconds?|secs?|days?|stun
 const MOST_DATES = 5, MOST_WAITS = 10, DATES_READ = 2_000;
 /** From how many days on, typically, the time between two dates is told in months, and in years. */
 const IN_MONTHS = 240, IN_YEARS = 1500;
-const UNIT_DAYS: Record<DateUnit, number> = { day: 1, month: 365.25 / 12, year: 365.25 };
+const UNIT_DAYS: Record<DateUnit, number> = { minute: 1 / 1440, hour: 1 / 24, day: 1, month: 365.25 / 12, year: 365.25 };
+/** Round LM-C347: up to how many days, typically, the time between two is told in minutes, and in hours; a column holds times of day where this part of its dates does. */
+const IN_MINUTES = 0.5, IN_HOURS = 3, TIMED = 0.5;
+/** Rounder numbers of each unit, looked for where they part the cases about as well. */
+const ROUNDER: Partial<Record<DateUnit, readonly number[]>> = { minute: [60, 30, 15, 10, 5], hour: [24, 12, 6], month: [12] };
+/** What a time may differ by from when a step was done for it to say that (days); the part of the cases that did the step a plan is held against; and steps near a planned time that are looked at. */
+const A_STEPS_TIME = 1.5 / 1440, MOST_DID = 0.5, NEAR_STEPS = 3, CLOCKS_READ = 200;
+/** The part of the waits a planned time may lie within for the wait to be told by it. */
+const LIES_WITHIN = 0.05;
 /** The part of the cases that did a later step on the very day a date names, from which on it says when that was done. */
 const A_STEPS_DAY = 0.5;
 /** Cases with a deadline that lies later, nearly all of which come to a step hardly any other does: the step is what put it off. */
@@ -78,7 +94,7 @@ const MOVED_IT = 0.05;
 /** The part of the cases a date changes in, from which on it is each step's own. */
 const EACH_STEPS = 0.4;
 /** Whose age it says. */
-const BORN = /(^|[^\p{L}])(birth|born|dob|birthday|birth ?dates?|geb|geboren|geburt|geburtstag|geburtsdatum|naissance|née?|nacimiento|nascita|nascimento|geboorte|geboortedatum|født|fødselsdato|född|födelsedatum|syntymäaika)([^\p{L}]|$)/iu;
+export const BORN = /(^|[^\p{L}])(birth|born|dob|birthday|birth ?dates?|geb|geboren|geburt|geburtstag|geburtsdatum|naissance|née?|nacimiento|nascita|nascimento|geboorte|geboortedatum|født|fødselsdato|född|födelsedatum|syntymäaika)([^\p{L}]|$)/iu;
 export const spaced = (key: string): string => key.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ");
 
 export const varies = (entry: AttributeBreakdown): boolean => entry.level === "event" && !entry.perCase;
@@ -90,7 +106,7 @@ export interface Some { cases: Int32Array; offsets: Int32Array; steps: Int32Arra
 /** One number held against another in each of those cases: NaN where one is missing. `from`: the event from which on both are known. */
 export interface Pairs { before: Float64Array; now: Float64Array; from: Int32Array; }
 /** `unit`: they are dates; `first`: held against the day the case began. `wait`: of a wait, the two steps it lies between. */
-interface Compared { key: string; other?: string; since?: number; at?: number; text?: true; unit?: DateUnit; first?: number | null; wait?: readonly [number, number]; }
+interface Compared { key: string; other?: string; since?: number; at?: number; text?: true; unit?: DateUnit; first?: number | null; wait?: readonly [number, number]; when?: number; /** Round LM-C347: times of day without a day: the nearest ones are meant. */ clock?: true; /** And either of them names a time, which may lie within a wait. */ timed?: true; /** Both are planned: how far they lie apart is how long it was meant to take. */ plans?: true; /** What was done is held against what was planned: whoever is early waits for his time, so of waits only those who are late are told. */ late?: true; /** The number column that says the time between them, of which nothing is told by itself. */ as?: string; }
 
 export function* someSlices(cases: Int32Array, table: LogCases["table"]): Slices<Some> {
   const offsets = new Int32Array(cases.length + 1);
@@ -102,6 +118,15 @@ export function* someSlices(cases: Int32Array, table: LogCases["table"]): Slices
 
 /** The day a written date names, in days since 1970; NaN for none. */
 const dayOf = (text: string, dayFirst: boolean): number => { const wall = dateWall(text, dayFirst); return wall === null ? NaN : Math.floor(wall / 86_400_000); };
+const ZONED = /\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$/u;
+/** Round LM-C347: and when on it, in days and parts of one; of a time of day alone the part. */
+function momentOf(text: string, dayFirst: boolean, clock: LogClock): number {
+  if (text.length <= 11 && looksLikeTimeOfDay(text)) return clockSeconds(text) / 86_400;
+  const wall = dateWall(text, dayFirst);
+  if (wall === null || (wall + 1) % 86_400_000 === 0) return wall === null ? NaN : Math.floor(wall / 86_400_000);
+  const instant = ZONED.test(text) ? parseInstant(text) : null;
+  return (instant === null ? wall : clockWall(clock, instant).getTime()) / 86_400_000;
+}
 /** Whether a column's dates are written day first, by the cases looked at first. */
 function writtenDayFirst(traces: readonly Trace[], { cases }: Some, { key, level }: Pick<AttributeBreakdown, "key" | "level">): boolean {
   const texts: (string | null)[] = [], read = (cell: string | null | undefined) => { if (cell) texts.push(cell); };
@@ -118,16 +143,23 @@ function* begunSlices(clock: LogClock, { offsets: all, ends }: LogCases["table"]
   return said;
 }
 
+/** When each event was done, or begun, in days on the log's clock. */
+function* momentSlices(clock: LogClock, { offsets: all, ends, starts }: LogCases["table"], { cases, offsets }: Some, begun = false): Slices<Float64Array> {
+  const said = new Float64Array(offsets[cases.length]).fill(NaN);
+  yield* inChunks(cases.length, (from, to) => { for (let one = from; one < to; one++) for (let at = offsets[one]; at < offsets[one + 1]; at++) { const event = all[cases[one]] + at - offsets[one], time = begun && starts && starts[event] <= ends[event] ? starts[event] : ends[event]; if (!Number.isNaN(time)) said[at] = clockWall(clock, time).getTime() / 86_400_000; } });
+  return said;
+}
+
 /** What a column says at each event of those cases, as a number (of a text: which one it is; of a date: which day); NaN where it says nothing. */
-export function* saidAt(traces: readonly Trace[], all: ArrayLike<number>, some: Some, { key, level }: Pick<AttributeBreakdown, "key" | "level">, text: boolean, dates = false): Slices<Float64Array> {
-  const { cases, offsets } = some, dayFirst = dates && writtenDayFirst(traces, some, { key, level });
+export function* saidAt(traces: readonly Trace[], all: ArrayLike<number>, some: Some, { key, level }: Pick<AttributeBreakdown, "key" | "level">, text: boolean, /** Days; by a clock: to the minute. */ dates: boolean | LogClock = false): Slices<Float64Array> {
+  const { cases, offsets } = some, dayFirst = Boolean(dates) && writtenDayFirst(traces, some, { key, level });
   const said = new Float64Array(offsets[cases.length]).fill(NaN), kinds = new Map<string, number>(), coded = level === "event" ? codedColumn(traces, key) : null;
   const read = (cell: string | null | undefined): number => {
     const plain = cell?.trim();
     if (!plain) return NaN;
     if (!text && !dates) return Number(plain);
     let kind = kinds.get(plain);
-    if (kind === undefined) kinds.set(plain, kind = dates ? dayOf(plain, dayFirst) : kinds.size);
+    if (kind === undefined) kinds.set(plain, kind = dates ? dates === true ? dayOf(plain, dayFirst) : momentOf(plain, dayFirst, dates) : kinds.size);
     return kind;
   }, known = coded && Float64Array.from([null, ...coded.texts], read);
   yield* inChunks(cases.length, (from, to) => { for (let one = from; one < to; one++) {
@@ -139,14 +171,21 @@ export function* saidAt(traces: readonly Trace[], all: ArrayLike<number>, some: 
   return said;
 }
 
+/** Of times of day the nearest ones: ten past midnight is 20 minutes after ten to. */
+const nearest = (days: number): number => days - Math.round(days);
 /** The two numbers of each case. */
 function pairsOf({ cases, offsets, steps }: Some, compared: Compared, now: Float64Array, other: Float64Array): Pairs {
-  const size = cases.length, pairs: Pairs = { before: new Float64Array(size).fill(NaN), now: new Float64Array(size).fill(NaN), from: new Int32Array(size).fill(-1) }, { since, at } = compared;
+  const size = cases.length, pairs: Pairs = { before: new Float64Array(size).fill(NaN), now: new Float64Array(size).fill(NaN), from: new Int32Array(size).fill(-1) }, { since, at, when, clock } = compared;
   for (let one = 0; one < size; one++) {
     let before = NaN, last = NaN;
     for (let event = offsets[one]; event < offsets[one + 1]; event++) {
       const step = steps[event];
-      if (since !== undefined) {
+      if (when !== undefined) {
+        // Round LM-C347: what was planned by then, and when the step was done.
+        if (!Number.isNaN(now[event])) before = now[event];
+        if (step !== when || Number.isNaN(before) || Number.isNaN(other[event])) continue;
+        last = other[event];
+      } else if (since !== undefined) {
         // One column: what it says at the later step, once it was read at the one before.
         if (Number.isNaN(before)) { if (step === since) before = now[event]; continue; }
         if (step !== at || Number.isNaN(now[event])) continue;
@@ -157,7 +196,7 @@ function pairsOf({ cases, offsets, steps }: Some, compared: Compared, now: Float
         if (!Number.isNaN(now[event])) last = now[event];
         if (Number.isNaN(before) || Number.isNaN(last) || at !== undefined && step !== at) continue;
       }
-      pairs.before[one] = before; pairs.now[one] = last; pairs.from[one] = event;
+      pairs.before[one] = before; pairs.now[one] = clock ? before + nearest(last - before) : last; pairs.from[one] = event;
       break;
     }
   }
@@ -227,7 +266,8 @@ function holds({ by, above, limit, unit, under }: Pick<Beside, "by" | "above" | 
   return gap > closeTo(before) && (by === "side" || (by === "share" ? 100 * gap / Math.abs(before) : gap) >= limit - closeTo(limit));
 }
 /** Whole months or years of days: nobody is 75 before that birthday. */
-const inUnit = (days: number, unit: DateUnit): number => Math.floor(days / UNIT_DAYS[unit] + 1e-9);
+const inUnit = (days: number, unit: DateUnit): number => Math.floor(days / UNIT_DAYS[unit] + (isShort(unit) ? 1e-4 : 1e-9));
+export const isShort = (unit: DateUnit | undefined): boolean => unit === "minute" || unit === "hour";
 /** Without what a machine adds at the far end of a number: 0.30000000000000004. */
 const even = (value: number): number => Math.round(value * 1e6) / 1e6;
 /** What two numbers may differ by for how a machine writes them. */
@@ -246,8 +286,8 @@ export function overOf({ offsets, ids }: LogCases["table"], running: ArrayLike<n
   return { over, sampled: stride === 1 ? over : over.filter((_, at) => at % stride === 0) };
 }
 
-export function* besideSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], measure: SpanMeasure): Slices<{ readings: BesideReading[]; waits: BesideWait[] }> {
-  const none = { readings: [], waits: [] }, { names, offsets } = table, width = names.length, numbers = breakdowns.filter(isAmount).slice(0, MOST_COLUMNS), texts = breakdowns.filter(isText).slice(0, MOST_TEXTS), dates = breakdowns.filter(({ dates: own, list }) => own && !list).slice(0, MOST_DATES);
+export function* besideSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], measure: SpanMeasure): Slices<{ readings: BesideReading[]; waits: BesideWait[]; /** Round LM-C347: further columns nothing is told of by themselves: dates of birth a number column says as an age, and the time between two dates that are told of. */ also?: readonly string[] }> {
+  const none = { readings: [], waits: [] }, { names, offsets } = table, width = names.length, numbers = breakdowns.filter(isAmount).slice(0, MOST_COLUMNS), texts = breakdowns.filter(isText).slice(0, MOST_TEXTS), dates = [...breakdowns.filter(({ dates: own, list }) => own && !list).slice(0, MOST_DATES), ...breakdowns.filter((entry) => ofClocks(traces, entry)).slice(0, MOST_DATES)];
   if (!numbers.length && !texts.length && !dates.length) return none;
   const { over, sampled } = overOf(table, running), all = sampled === over;
   if (over.length < 2 * FEWEST) return none;
@@ -284,44 +324,60 @@ export function* besideSlices(traces: readonly Trace[], { table, running }: Pick
     const steps = readAt.get(entry.key)!;
     for (let far = 1; far < steps.length; far++) for (let at = 0; at + far < steps.length; at++) compared.push({ key: entry.key, since: steps[at], at: steps[at + far], ...(entry.numeric ? {} : { text: true as const }) });
   }
-  const clock = logClock(traces), began = dates.length ? yield* begunSlices(clock, table, some) : null, byDates: Compared[] = [];
-  for (const entry of dates) { const own = yield* saidAt(traces, offsets, some, entry, false, true); if (began && (yield* isOfTheCase(own, some, table, clock))) { said.set(entry.key, own); byKey.set(entry.key, entry); } }
-  if (began) byDates.push(...yield* datesCompared(dates.map(({ key }) => key).filter((key) => said.has(key)), said, began, numbers.map(({ key }) => said.get(key)!), some));
+  const clock = logClock(traces), exactly = new Map<string, Float64Array>(), timed: DateColumn[] = [];
+  const momentsOf = function* (of: Some): Slices<Moments> { const ends = yield* momentSlices(clock, table, of); return { began: yield* begunSlices(clock, table, of), ends, starts: table.starts ? yield* momentSlices(clock, table, of, true) : ends }; };
+  const moments = dates.length ? yield* momentsOf(some) : null;
+  if (moments) for (const entry of dates) { const column = yield* dateColumn(entry, yield* saidAt(traces, offsets, some, entry, false, clock), some, table, clock, moments); if (column) { timed.push(column); said.set(entry.key, column.days); exactly.set(entry.key, column.exact); byKey.set(entry.key, entry); } }
+  const also: string[] = [], byDates = moments ? yield* datesCompared(timed, moments, numbers.map((entry) => ({ key: entry.key, of: said.get(entry.key)!, told: !entry.restates && !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry) })), some, names, also) : [];
+  // The two a pair is made of: of dates to the day, or to the minute.
+  const sidesOf = ({ key, other, first, when, unit }: Compared, { began, ends, starts }: Moments, read: (key: string) => Float64Array, of: Some): [Float64Array, Float64Array] => {
+    const now = read(key);
+    if (when !== undefined) { const done = startDateName(key) ? starts : ends; return [now, isShort(unit) ? done : done.map(Math.floor)]; }
+    return [now, first !== undefined ? isShort(unit) ? beganAt(ends, of) : began : other === undefined ? now : read(other)];
+  };
   compared.splice(MOST_COMPARED); compared.unshift(...byDates);
   const waited = byDates.length ? usualWaits(some, width) : [], errors = errorsAmong((compared.length * (count + 1) + byDates.length * waited.length) * 40), found: Found[] = [], slower: Found[] = [];
   for (const item of compared) {
     yield;
-    const pairs = pairsOf(some, item, said.get(item.key)!, item.first === undefined ? said.get(item.other ?? item.key)! : began!), { before, now, from } = pairs;
+    const pairs = pairsOf(some, item, ...(item.unit ? sidesOf(item, moments!, (key) => (isShort(item.unit) ? exactly : said).get(key)!, some) : [said.get(item.key)!, said.get(item.other ?? item.key)!] as const)), { before, now, from } = pairs, inside = item.timed && moments ? betweenSteps(pairs, item, moments) : undefined;
     let both = 0, differ = 0;
     for (let one = 0; one < size; one++) if (from[one] >= 0) { both++; if (Math.abs(now[one] - before[one]) > closeTo(before[one])) differ++; }
     if (both < 2 * FEWEST || differ < FEWEST / 2 || item.text && (differ > MOSTLY_KEPT * both || changedByStep(some, pairs, item.since!, width))) continue;
     const came = new Uint8Array(size * count);
     for (let one = 0; one < size; one++) if (from[one] >= 0) for (let place = 0; place < count; place++) came[one * count + place] = Number(lastAt[one * count + place] > from[one]);
     const way = count ? yield* wayOf(pairs, item, came, places, errors) : null;
-    if (way && !(item.unit && putOff(way, item, pairs, came, count))) found.push({ compared: item, ...way });
+    // Of how many days before its day a step was done before-date.ts tells.
+    if (way && !(item.unit && putOff(way, item, pairs, came, count)) && (item.when === undefined || way.above || isShort(item.unit))) found.push({ compared: item, ...way });
+    // A longer plan takes longer, and who is early waits for his time.
+    if (item.plans) continue;
     // And whether it takes longer from there on.
-    const { took } = tookFrom(some, table, pairs, measure), middle = middleOf(inOrder(took.filter((seconds) => !Number.isNaN(seconds))));
+    const { took } = tookFrom(some, table, pairs, measure, undefined, inside), middle = middleOf(inOrder(took.filter((seconds) => !Number.isNaN(seconds))));
     yield;
     const long = yield* wayOf({ ...pairs, from: from.map((at, one) => Number.isNaN(took[one]) ? -1 : at) }, item, Uint8Array.from(took, (seconds) => Number(seconds > middle)), [0], errors);
-    if (long) slower.push({ compared: item, ...long });
+    if (long && (item.when === undefined && !item.late || long.above && long.cut.more)) slower.push({ compared: item, ...long });
     // What a date says is known from the beginning: each wait may hang on it.
-    if (item.unit) for (const wait of waited) {
-      const own = tookFrom(some, table, pairs, measure, wait).took, half = middleOf(inOrder(own.filter((seconds) => !Number.isNaN(seconds))));
+    if (item.unit && item.when === undefined) for (const wait of waited) {
+      const own = tookFrom(some, table, pairs, measure, wait, inside).took, half = middleOf(inOrder(own.filter((seconds) => !Number.isNaN(seconds))));
       yield;
       const longer = yield* wayOf({ ...pairs, from: from.map((at, one) => Number.isNaN(own[one]) ? -1 : at) }, item, Uint8Array.from(own, (seconds) => Number(seconds > half)), [0], errors);
-      if (longer) slower.push({ compared: { ...item, wait }, ...longer });
+      if (longer && (!item.late || longer.above && longer.cut.more)) slower.push({ compared: { ...item, wait }, ...longer });
     }
   }
-  const told = clearest(found, (item, own) => own.cut.place === item.cut.place), sameDates = (one: Compared, two: Compared) => one.key === two.key && one.other === two.other;
+  const told = clearest(found, (item, own) => own.cut.place === item.cut.place), sameDates = (one: Compared, two: Compared) => one.key === two.key && one.other === two.other && one.when === two.when;
   // Of a date the one wait is told that says it about as well as all of the case, or whatever comes of the cases as well.
   const long = clearest(slower.filter(({ compared: item, cut: { beyond } }) => !item.unit || item.wait || !told.some((own) => sameDates(own.compared, item)) && !slower.some((own) => own.compared.wait && sameDates(own.compared, item) && own.cut.beyond >= SIMPLER * beyond)), () => false);
-  if (!told.length && !long.length) return none;
+  if (!told.length && !long.length) return { ...none, ...(also.length ? { also } : {}) };
   const whole = all ? some : yield* someSlices(over, table), readings: BesideReading[] = [], waits: BesideWait[] = [], least = leastOfWaits(leastGap(table));
-  const both = function* ({ compared: item, by, above, cut }: Found): Slices<{ pairs: Pairs; beside: Beside }> {
-    const read = (key: string) => all ? done(said.get(key)!) : saidAt(traces, offsets, whole, byKey.get(key)!, item.text === true, item.unit !== undefined), now = yield* read(item.key);
-    const other = item.first !== undefined ? all ? began! : yield* begunSlices(clock, table, whole) : item.other === undefined ? now : yield* read(item.other), pairs = pairsOf(whole, item, now, other);
-    return { pairs, beside: { key: item.key, ...(item.other === undefined ? {} : { other: item.other }), ...(item.since === undefined ? {} : { since: item.since }), ...(item.at === undefined ? {} : { at: item.at }), by, above, limit: by === "side" || by === "changed" ? 0 : cut.limit,
-      ...(item.unit ? { unit: item.unit } : {}), ...(item.first === undefined ? {} : { first: item.first }), ...(item.unit && by !== "side" && !cut.more && oneSided(pairs, above) ? { under: true as const } : {}) } };
+  const wholeMoments = moments && (all ? moments : yield* momentsOf(whole));
+  const both = function* ({ compared: item, by, above, cut }: Found): Slices<{ pairs: Pairs; beside: Beside; inside?: Inside }> {
+    const { unit } = item, read = new Map<string, Float64Array>();
+    for (const key of [item.key, ...item.other === undefined ? [] : [item.other]]) {
+      const own = all ? (isShort(unit) ? exactly : said).get(key)! : yield* saidAt(traces, offsets, whole, byKey.get(key)!, item.text === true, unit ? clock : false);
+      read.set(key, all || !unit || isShort(unit) ? own : own.map(Math.floor));
+    }
+    const pairs = pairsOf(whole, item, ...(unit ? sidesOf(item, wholeMoments!, (key) => read.get(key)!, whole) : [read.get(item.key)!, read.get(item.other ?? item.key)!] as const));
+    return { pairs, ...(item.timed ? { inside: betweenSteps(pairs, item, wholeMoments!) } : {}), beside: { key: item.key, ...(item.other === undefined ? {} : { other: item.other }), ...(item.since === undefined ? {} : { since: item.since }), ...(item.at === undefined ? {} : { at: item.at }), by, above, limit: by === "side" || by === "changed" ? 0 : cut.limit,
+      ...(item.unit ? { unit: item.unit } : {}), ...(item.when === undefined ? {} : { when: item.when }), ...(item.clock ? { clock: item.clock } : {}), ...(item.first === undefined ? {} : { first: item.first }), ...(item.unit && by !== "side" && !cut.more && oneSided(pairs, above) ? { under: true as const } : {}) } };
   };
   for (const item of told) {
     const { pairs: { before, now, from }, beside } = yield* both(item), step = asked[item.cut.place], sides = [0, 0], held = [0, 0], those: number[] = [];
@@ -335,17 +391,16 @@ export function* besideSlices(traces: readonly Trace[], { table, running }: Pick
     if (apart(held[1], sides[1], held[0], sides[0], errors)) readings.push({ beside, step, cases: sides[1], held: held[1], others: sides[0], othersHeld: held[0], ids: Int32Array.from(those), beyond: item.cut.beyond });
   }
   for (const item of long) {
-    const { pairs, beside } = yield* both(item), { took, step, other } = tookFrom(whole, table, pairs, measure, item.compared.wait), sides: number[][] = [[], []], those: number[] = [];
+    const { pairs, beside, inside } = yield* both(item), { took, step, other } = tookFrom(whole, table, pairs, measure, item.compared.wait, inside), sides: number[][] = [[], []], those: number[] = [];
     took.forEach((seconds, one) => { if (Number.isNaN(seconds)) return; const side = Number(holds(beside, pairs.before[one], pairs.now[one])); sides[side].push(seconds); if (side) those.push(whole.cases[one]); });
     const [othersMedian, median] = sides.map((own) => middleOf(inOrder(Float64Array.from(own)))), mean = (own: readonly number[]) => own.reduce((sum, seconds) => sum + seconds, 0) / own.length;
     // That whole cases take longer is what the further step they go through takes, where that is told.
     if (Math.min(sides[0].length, sides[1].length) < FEWEST || median < LONGER * othersMedian || median - othersMedian < least(median, othersMedian) || step === null && readings.some((own) => own.beside.key === beside.key && own.beside.other === beside.other)) continue;
     waits.push({ beside, step, other, times: sides[1].length, median, others: sides[0].length, othersMedian, lost: (mean(sides[1]) - mean(sides[0])) * sides[1].length, ids: Int32Array.from(those) });
   }
-  return { readings, waits };
+  for (const { compared: { as } } of [...told, ...long]) if (as !== undefined) also.push(as);
+  return { readings, waits, ...(also.length ? { also } : {}) };
 }
-
-function* done<T>(value: T): Slices<T> { return value; }
 
 interface Found { compared: Compared; by: Beside["by"]; above: boolean; cut: Cut; }
 /** By which of the ways two numbers can differ the cases come to one of the steps, or not (`came`: a row of them for each case); null where by none, or where one of the numbers says it by itself. */
@@ -363,8 +418,9 @@ function* wayOf(pairs: Pairs, item: Compared, came: Uint8Array, places: ArrayLik
       if (unit) {
         add("amount", above, of((was, is) => Math.max(0, inUnit(gap(was, is), unit))));
         // Of months whole years are said where they part the cases as well.
-        const last = ways.at(-1), years = last && 12 * Math.floor(last.cut.high / 12);
-        if (unit === "month" && last?.by === "amount" && last.above === above && years! > last.cut.low) last.cut.limit = years!;
+        // Round LM-C347: and of minutes hours, halves and quarters of one.
+        const last = ways.at(-1);
+        if (last?.by === "amount" && last.above === above) last.cut.limit = ROUNDER[unit]?.map((each) => each * Math.floor(last.cut.high / each)).find((limit) => limit > last.cut.low) ?? last.cut.limit;
         yield; continue;
       }
       const amounts = () => add("amount", above, of((was, is) => even(gap(was, is)))), shares = () => { if (sorted[0] > 0) add("share", above, of((was, is) => even(100 * gap(was, is) / was))); };
@@ -384,22 +440,28 @@ function clearest(found: readonly Found[], same: (one: Found, other: Found) => b
   const told: Found[] = [], keysOf = ({ compared: { key, other } }: Found) => [key, other ?? key];
   for (const item of [...found].sort((a, b) => b.cut.beyond - a.cut.beyond)) {
     if (told.length >= TOLD || told.some((own) => same(own, item) || keysOf(own).some((key) => keysOf(item).includes(key)))) continue;
-    const near = found.filter((own) => own.cut.place === item.cut.place && own.cut.beyond >= SIMPLER * item.cut.beyond && keysOf(own).join("\n") === keysOf(item).join("\n")), rank = ({ by, cut: { more } }: Found) => (more ? 0 : 2) + Number(by !== "side" && by !== "changed");
-    told.push(near.sort((a, b) => rank(a) - rank(b))[0]);
+    // Round LM-C347: of a planned time another column that says when it was done, before the steps near it ("Arrival after Window until"); of those steps the one that says it most clearly.
+    const keys = keysOf(item), alike = (own: Found) => keysOf(own).join("\n") === keys.join("\n") || item.compared.timed && own.compared.timed && same(own, item) && keysOf(own).some((key) => keys.includes(key));
+    const near = found.filter((own) => own.cut.place === item.cut.place && own.cut.beyond >= SIMPLER * item.cut.beyond && alike(own)).sort((a, b) => b.cut.beyond - a.cut.beyond), step = near.find(({ compared: { when } }) => when !== undefined)?.compared.when;
+    const rank = ({ by, cut: { more }, compared: { when } }: Found) => (more ? 0 : 8) + (when === undefined ? 0 : when === step ? 2 : 4) + Number(by !== "side" && by !== "changed");
+    told.push((item.compared.timed ? near : found.filter((own) => near.includes(own))).sort((a, b) => rank(a) - rank(b))[0]);
   }
   return told;
 }
 
 /** How long it takes from the event at which both numbers are known to the step most cases go on to (NaN for the others), or all of the case where they are known from its first event on. */
-function tookFrom({ cases, offsets, steps }: Some, { offsets: all, ends, starts, names }: LogCases["table"], { from }: Pairs, measure: SpanMeasure, wait?: readonly [number, number]): { took: Float64Array; step: number | null; other: number | null } {
+function tookFrom({ cases, offsets, steps }: Some, { offsets: all, ends, starts, names }: LogCases["table"], { from }: Pairs, measure: SpanMeasure, wait?: readonly [number, number], inside?: Inside): { took: Float64Array; step: number | null; other: number | null } {
   const begun = (at: number): number => starts && starts[at] <= ends[at] ? starts[at] : ends[at], took = new Float64Array(cases.length).fill(NaN);
+  let within = 0;
+  // Where the time often lies within the wait, those left are the short ones on the one side alone: nothing is said of it then.
+  const read = () => { let many = 0; for (const seconds of took) if (!Number.isNaN(seconds)) many++; return within > LIES_WITHIN * many ? new Float64Array(cases.length).fill(NaN) : took; };
   if (wait) {
     const [step, other] = wait;
     for (let one = 0; one < cases.length; one++) if (from[one] >= 0) for (let event = from[one]; event + 1 < offsets[one + 1]; event++) if (steps[event] === step && steps[event + 1] === other) {
       const at = all[cases[one]] + event - offsets[one];
-      if (begun(at + 1) >= ends[at]) { took[one] = measure(ends[at], begun(at + 1)); break; }
+      if (begun(at + 1) >= ends[at]) { took[one] = measure(ends[at], begun(at + 1)); if (inside?.(one, event, event + 1)) within++; break; }
     }
-    return { took, step, other };
+    return { took: read(), step, other };
   }
   const next = new Int32Array(names.length), own = new Int32Array(names.length);
   let both = 0, first = 0;
@@ -407,9 +469,9 @@ function tookFrom({ cases, offsets, steps }: Some, { offsets: all, ends, starts,
   const whole = first >= MOSTLY * both, other = next.indexOf(Math.max(...next)), step = own.indexOf(Math.max(...own));
   for (let one = 0; one < cases.length; one++) if (from[one] >= 0) {
     const start = all[cases[one]], at = start + from[one] - offsets[one], end = all[cases[one] + 1] - 1;
-    if (whole ? end > start : at < end && steps[from[one]] === step && steps[from[one] + 1] === other && begun(at + 1) >= ends[at]) { const seconds = whole ? measure(begun(start), ends[end]) : measure(ends[at], begun(at + 1)); if (seconds >= 0) took[one] = seconds; }
+    if (whole ? end > start : at < end && steps[from[one]] === step && steps[from[one] + 1] === other && begun(at + 1) >= ends[at]) { const seconds = whole ? measure(begun(start), ends[end]) : measure(ends[at], begun(at + 1)); if (seconds >= 0) { took[one] = seconds; if (inside?.(one, whole ? offsets[one] : from[one], whole ? offsets[one + 1] - 1 : from[one] + 1)) within++; } }
   }
-  return { took, step: whole ? null : step, other: whole ? null : other };
+  return { took: read(), step: whole ? null : step, other: whole ? null : other };
 }
 
 /** The waits from one step to the next that most cases have. */
@@ -419,46 +481,122 @@ function usualWaits({ cases, offsets, steps }: Some, width: number): (readonly [
   return [...counts].filter(([, times]) => times >= 2 * FEWEST).sort((a, b) => b[1] - a[1]).slice(0, MOST_WAITS).map(([pair]) => [Math.floor(pair / width), pair % width] as const);
 }
 
-/** Whether a column of dates says something of the case: neither when one of its later steps was done, nor another day at each step. */
-function* isOfTheCase(own: Float64Array, { cases, offsets }: Some, { offsets: all, ends }: LogCases["table"], clock: LogClock): Slices<boolean> {
-  let dated = 0, changes = 0, asStep = 0;
+/** Whether one of the two times lies within a wait of the case `one`, from one of its events to another: that it took longer until he was seen is what "seen late" says. */
+type Inside = (one: number, from: number, to: number) => boolean;
+function betweenSteps({ before, now }: Pairs, { clock, late }: Compared, { ends }: Moments): Inside {
+  const lies = (time: number, from: number, to: number): boolean => { const at = clock ? time + Math.ceil(from + A_STEPS_TIME - time) : time; return at > from + A_STEPS_TIME && at < to - A_STEPS_TIME; };
+  return (one, from, to) => !late && lies(before[one], ends[from], ends[to]) || lies(now[one], ends[from], ends[to]);
+}
+
+/** When the events of some cases were done, and begun, and the day their case began on. */
+interface Moments { began: Float64Array; ends: Float64Array; starts: Float64Array; }
+/** When each case began, at each of its events. */
+function beganAt(ends: Float64Array, { cases, offsets }: Some): Float64Array {
+  const began = new Float64Array(ends.length).fill(NaN);
+  for (let one = 0; one < cases.length; one++) began.fill(ends[offsets[one]], offsets[one], offsets[one + 1]);
+  return began;
+}
+/** Whether a column holds times of day without a day ("08:30"). */
+function ofClocks(traces: readonly Trace[], { key, level, dates, numeric, list }: AttributeBreakdown): boolean {
+  if (dates || numeric || list) return false;
+  let read = 0, clocks = 0;
+  for (let index = 0, step = Math.max(1, Math.floor(traces.length / CLOCKS_READ)); index < traces.length; index += step) {
+    const { attributes, events } = traces[index], text = level === "case" ? attributes?.[key] as string | null | undefined : cellAt(events[events.length - 1], key) ?? cellAt(events[0], key);
+    if (!text) continue;
+    read++; if (text.length <= 11 && looksLikeTimeOfDay(text)) clocks++;
+  }
+  return read > 0 && clocks >= MOSTLY * read;
+}
+
+/** A column of dates, to the day and as exactly as they are written. `kind`: days alone, with a time of day, or that alone. */
+interface DateColumn { key: string; kind: "days" | "timed" | "clock"; days: Float64Array; exact: Float64Array; /** It says when one of the steps was done. */ ofStep: boolean; /** And it was planned, agreed or promised. */ planned: boolean; }
+/** What a column of dates says of the cases; null where it is another one at each step. */
+function* dateColumn({ key }: AttributeBreakdown, exact: Float64Array, some: Some, { offsets: all, ends }: LogCases["table"], clock: LogClock, moments: Moments): Slices<DateColumn | null> {
+  const { cases, offsets } = some;
+  let known = 0, parts = 0, clocks = 0, dated = 0, changes = 0, asStep = 0;
+  for (const value of exact) if (!Number.isNaN(value)) { known++; if (value >= 0 && value < 1) clocks++; if (!Number.isInteger(value)) parts++; }
+  const kind = clocks > MOSTLY * known ? "clock" : parts >= TIMED * known ? "timed" : "days", days = exact.map(Math.floor), own = kind === "days" ? days : exact;
   yield* inChunks(cases.length, (from, to) => { for (let one = from; one < to; one++) {
     const start = all[cases[one]], shift = start - offsets[one], day = (event: number) => Math.floor(clockWall(clock, ends[event + shift]).getTime() / 86_400_000);
     let date = NaN, other = false;
     for (let at = offsets[one]; at < offsets[one + 1]; at++) if (!Number.isNaN(own[at])) { if (Number.isNaN(date)) date = own[at]; else if (own[at] !== date) { other = true; break; } }
     if (Number.isNaN(date)) continue;
     dated++; if (other) changes++;
+    if (kind !== "days") { for (let at = offsets[one]; at < offsets[one + 1]; at++) { const gap = moments.ends[at] - date; if (Math.abs(kind === "clock" ? nearest(gap) : gap) <= A_STEPS_TIME) { asStep++; break; } } continue; }
     if (Number.isNaN(ends[start]) || day(offsets[one]) === date) continue;
     for (let at = offsets[one] + 1; at < offsets[one + 1]; at++) if (!Number.isNaN(ends[at + shift]) && day(at) === date) { asStep++; break; }
   } });
-  return dated >= 2 * FEWEST && changes <= EACH_STEPS * dated && asStep < A_STEPS_DAY * dated;
+  if (dated < 2 * FEWEST || changes > EACH_STEPS * dated) return null;
+  // What is agreed lies on the quarter of an hour, and what people do does not.
+  const agreed = kind !== "days" && onQuarters(Array.from(exact, (value) => Math.round(value * 1440) * 60_000)) >= ON_QUARTERS && !(onQuarters(Array.from(moments.ends, (value) => Math.round(value * 1440) * 60_000)) >= 0.5);
+  const planned = deadlineName(key) || plannedColumnName(key) || agreed;
+  // At the time of day a visit was planned for something else is done on another day.
+  return { key, kind, days, exact, ofStep: asStep >= A_STEPS_DAY * dated && !(planned && kind === "clock"), planned };
 }
 
-/** Which dates are held against which: each two, and against the day the case began those that lie before it. What a number of the log says already is left out. */
-function* datesCompared(keys: readonly string[], said: ReadonlyMap<string, Float64Array>, began: Float64Array, numbers: readonly Float64Array[], some: Some): Slices<Compared[]> {
-  const found: Compared[] = [], { cases, offsets, steps } = some;
-  const typical = (one: Float64Array, two: Float64Array): number => {
+/** Which dates are held against which: each two, against the day the case began those that lie before it, and (round LM-C347) a planned one against the steps near it. What a number of the log says already is left out. */
+function* datesCompared(columns: readonly DateColumn[], { began, ends, starts }: Moments, numbers: readonly { key: string; of: Float64Array; /** What comes of it is told of the number. */ told: boolean }[], some: Some, names: readonly string[], also: string[]): Slices<Compared[]> {
+  const found: Compared[] = [], { cases, offsets, steps } = some, counting = new Set<string>(), followed = new Set<string>();
+  /** The time from the one to the other, typically, and how far apart they typically are. */
+  const typical = (one: Float64Array, two: Float64Array, clock = false): [number, number] => {
     const gaps: number[] = [];
-    for (let index = 0; index < cases.length; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(one[at] + two[at])) { gaps.push(one[at] - two[at]); break; }
-    return gaps.length < 2 * FEWEST ? NaN : middleOf(inOrder(Float64Array.from(gaps)));
+    for (let index = 0; index < cases.length; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(one[at] + two[at])) { const gap = one[at] - two[at]; gaps.push(clock ? nearest(gap) : gap); break; }
+    return middles(gaps);
   };
-  const unitOf = (days: number): DateUnit => Math.abs(days) >= IN_YEARS ? "year" : Math.abs(days) >= IN_MONTHS ? "month" : "day";
-  const counted = (one: Float64Array, two: Float64Array, unit: DateUnit) => numbers.some((number) => isGapOf(number, one.map((day) => day / UNIT_DAYS[unit]), two.map((day) => day / UNIT_DAYS[unit]), some, 1));
+  const middles = (gaps: readonly number[]): [number, number] => gaps.length < 2 * FEWEST ? [NaN, NaN] : [middleOf(inOrder(Float64Array.from(gaps))), middleOf(inOrder(Float64Array.from(gaps, Math.abs)))];
+  const unitOf = (days: number): DateUnit => Math.abs(days) >= IN_YEARS ? "year" : Math.abs(days) >= IN_MONTHS ? "month" : "day", shortUnit = (days: number): DateUnit | null => days < IN_MINUTES ? "minute" : days < IN_HOURS ? "hour" : null;
+  const counted = (one: Float64Array, two: Float64Array, unit: DateUnit) => numbers.find(({ of }) => (isShort(unit) ? ["minute", "hour"] as const : [unit]).some((own) => isGapOf(of, one.map((day) => day / UNIT_DAYS[own]), two.map((day) => day / UNIT_DAYS[own]), some, own === "hour" ? 0.05 : 1)));
   const begins = new Map<number, number>();
   for (let index = 0; index < cases.length; index++) begins.set(steps[offsets[index]], (begins.get(steps[offsets[index]]) ?? 0) + 1);
   const [first, times] = [...begins].sort((a, b) => b[1] - a[1])[0];
-  for (const [at, one] of keys.entries()) {
+  for (const [at, one] of columns.entries()) for (const two of columns.slice(at + 1)) {
     yield;
-    const own = said.get(one)!, days = typical(own, began);
-    if (days < 0 && !counted(began, own, unitOf(days))) found.push({ key: one, unit: unitOf(days), first: times >= MOSTLY * cases.length ? first : null });
-    for (const two of keys.slice(at + 1)) {
-      yield;
-      const other = said.get(two)!, between = typical(own, other);
-      if (Number.isNaN(between) || counted(own, other, unitOf(between))) continue;
-      // The later one is told of, or the one that is known later.
-      const [key, against] = between > 0 || between === 0 && laterOf(own, other, some) ? [one, two] : [two, one];
-      found.push({ key, other: against, unit: unitOf(between) });
+    const pair = [one, two], clock = pair.some(({ kind }) => kind === "clock"), toDays = pair.some(({ kind }) => kind === "days");
+    // Two that each say when a step was done are the time between those; of days alone one is enough.
+    if (toDays ? clock || pair.some(({ kind, ofStep }) => ofStep && kind === "days") : one.ofStep && two.ofStep) continue;
+    const [exact, apart] = toDays ? [NaN, NaN] : typical(one.exact, two.exact, clock), short = shortUnit(apart) ?? (clock ? "minute" : null);
+    if (!toDays && Number.isNaN(exact)) continue;
+    const [own, other] = short ? [one.exact, two.exact] : [one.days, two.days], between = short ? exact : typical(own, other)[0], unit = short ?? unitOf(between);
+    if (Number.isNaN(between)) continue;
+    const number = clock ? undefined : counted(own, other, unit), as = number ? { as: number.key } : {};
+    if (number?.told) { counting.add(one.key).add(two.key); if (one.planned !== two.planned) followed.add(one.planned ? one.key : two.key); continue; }
+    // The later one is told of, or the one that is known later; round LM-C347: of a plan and what was done the latter.
+    const second = short && one.planned !== two.planned ? two.planned : between > 0 || between === 0 && laterOf(own, other, some), [key, against] = second ? [one.key, two.key] : [two.key, one.key];
+    found.push({ key, other: against, unit, ...as, ...(clock ? { clock } : {}), ...(toDays ? {} : { timed: true as const }), ...(short && one.planned && two.planned ? { plans: true as const } : {}), ...(short && one.planned !== two.planned ? { late: true as const } : {}) });
+  }
+  const exactBegan = beganAt(ends, some);
+  for (const { key, kind, days, exact, ofStep, planned } of columns) {
+    yield;
+    const timed = kind === "days" ? {} : { timed: true as const };
+    // Round LM-C347: where a column holds the days between two dates, neither is told of against the day the case began.
+    if (kind !== "clock" && !ofStep && !counting.has(key)) {
+      const [back, apart] = kind === "timed" ? typical(exact, exactBegan) : [NaN, NaN], short = back < 0 ? shortUnit(apart) : null, [own, start] = short ? [exact, exactBegan] : [days, began], gap = short ? back : typical(own, start)[0], unit = short ?? unitOf(gap);
+      const number = gap < 0 ? counted(start, own, unit) : undefined;
+      if (number?.told) { if (BORN.test(spaced(key))) also.push(key); }
+      else if (gap < 0) found.push({ key, unit, ...(number ? { as: number.key } : {}), first: times >= MOSTLY * cases.length ? first : null, ...timed });
     }
+    // Nor is a planned time held against the steps near it, where a column says how late it was done.
+    if (!planned || followed.has(key) || kind !== "days" && ofStep) continue;
+    // The steps done nearest to it, in the cases that have it by then.
+    const gaps = names.map((): number[] => []), seen = new Int32Array(names.length).fill(-1), done = startDateName(key) ? starts : ends, like = stepsNamedLike(key, names);
+    let dated = 0;
+    for (let index = 0; index < cases.length; index++) {
+      let date = NaN;
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+        if (!Number.isNaN(exact[at])) { if (Number.isNaN(date)) dated++; date = exact[at]; }
+        if (Number.isNaN(date) || Number.isNaN(done[at]) || seen[steps[at]] === index) continue;
+        seen[steps[at]] = index;
+        const gap = (kind === "days" ? Math.floor(done[at]) : done[at]) - date;
+        gaps[steps[at]].push(kind === "clock" ? nearest(gap) : gap);
+      }
+    }
+    yield;
+    // What a number says of one of them it says of the others as well.
+    const ofStepAlone = (step: number) => done.map((time, at) => steps[at] === step ? kind === "days" ? Math.floor(time) : time : NaN);
+    const near = gaps.map((own, step) => ({ step, apart: own.length >= MOST_DID * dated ? middles(own)[1] : NaN, like: Boolean(like?.[step]) })).filter(({ apart }) => !Number.isNaN(apart));
+    const held = near.sort((a, b) => Number(b.like) - Number(a.like) || a.apart - b.apart).slice(0, NEAR_STEPS).map(({ step, apart }): Compared & { when: number; unit: DateUnit } => ({ key, unit: kind === "days" ? unitOf(apart) : shortUnit(apart) ?? (kind === "clock" ? "minute" : unitOf(apart)), when: step, timed: true, ...(kind === "clock" ? { clock: true as const } : {}) }));
+    const said = held.map(({ when, unit, clock }) => clock ? undefined : counted(ofStepAlone(when), kind === "days" ? days : exact, unit));
+    if (!said.some((number) => number?.told)) found.push(...held.map((item, at) => said[at] ? { ...item, as: said[at].key } : item));
   }
   return found;
 }
@@ -535,21 +673,23 @@ function oneTextSays({ before, now, from }: Pairs, came: Uint8Array, count: numb
 }
 
 /** "3 days", "2 years" for 24 months. */
-const timeWords = (limit: number, unit: DateUnit): string => { const [many, name] = unit === "month" && limit % 12 === 0 ? [limit / 12, "year"] : [limit, unit]; return `${many.toLocaleString("en-US")} ${name}${many === 1 ? "" : "s"}`; };
+const timeWords = (limit: number, unit: DateUnit): string => { const [many, name] = unit === "month" && limit % 12 === 0 ? [limit / 12, "year"] : unit === "minute" && limit % 60 === 0 ? [limit / 60, "hour"] : [limit, unit]; return `${many.toLocaleString("en-US")} ${name}${many === 1 ? "" : "s"}`; };
 /** "Confirmed Delivery 8 days or more after Requested Delivery", "Purchase Date 2 years or more before “Claim opened”", "an age of 75 or more (Date of Birth)". */
-function dateWords({ key, other, by, above, limit, unit, first, under }: Beside & { unit: DateUnit }, names: readonly string[]): string {
+function dateWords({ key, other, by, above, limit, unit, first, under, when }: Beside & { unit: DateUnit }, names: readonly string[], step?: number): string {
+  // Round LM-C347: "“Delivered” 15 minutes or more after promisedAt"; and said of that step already, "From “Delivered” with promisedAt 15 minutes or more before it".
+  if (when !== undefined) { const far = by === "side" ? "" : `${under ? "less than " : ""}${timeWords(limit, unit)} ${under ? "" : "or more "}`; return step === when ? `${key} ${far}${above ? "before" : "after"} it` : `“${names[when]}” ${far}${above ? "after" : "before"} ${key}`; }
   const against = other ?? (first === null ? "the case began" : `“${names[first!]}”`), way = above ? "after" : "before";
   if (by === "side") return `${key} ${way} ${against}`;
-  if (unit !== "day" && !above && BORN.test(spaced(key))) { const age = unit === "year" ? String(limit) : timeWords(limit, unit); return `an age ${under ? `under ${age}` : `of ${age} or more`}${other === undefined ? "" : ` at “${other}”`} (${key})`; }
+  if (unit !== "day" && !isShort(unit) && !above && BORN.test(spaced(key))) { const age = unit === "year" ? String(limit) : timeWords(limit, unit); return `an age ${under ? `under ${age}` : `of ${age} or more`}${other === undefined ? "" : ` at “${other}”`} (${key})`; }
   return `${key} ${under ? "less than " : ""}${timeWords(limit, unit)} ${under ? "" : "or more "}${way} ${against}`;
 }
 /** Of a value that changes: "Assignment group changed 3 times or more". */
 const changeWords = ({ key, by, limit, done }: Beside): string => done !== undefined ? `“${key}” ${limit === 2 ? "twice" : `${limit} times`} or more` : by === "back" ? `${key} back to an earlier one` : `${key} changed ${limit === 1 ? "on the way" : `${limit === 2 ? "twice" : `${limit} times`} or more`}`;
 
 /** `from`: said of the later step already ("From “Rechnung” with …"). "Invoice Amount above PO Amount", "Temp °C 4 or more higher", with where: " at “Unloaded” than at “Loaded”". */
-export function besideWords(beside: Beside, names: readonly string[], from = false): [string, string] {
+export function besideWords(beside: Beside, names: readonly string[], from = false, step?: number): [string, string] {
   const { key, other, since, at, by, above, limit, unit } = beside;
-  if (unit) return [dateWords({ ...beside, unit }, names), ""];
+  if (unit) return [dateWords({ ...beside, unit }, names, from ? step : undefined), ""];
   if (by === "times" || by === "back") return [changeWords(beside), ""];
   const there = at === undefined || from ? "" : ` at “${names[at]}”`, far = by === "side" || by === "changed" ? "" : `${by === "share" ? fromWords(limit).replace(/[\d.,]+/u, "$&%") : fromWords(limit)} `;
   if (by === "changed") return [`another ${key}`, `${there} than at “${names[since!]}”`];

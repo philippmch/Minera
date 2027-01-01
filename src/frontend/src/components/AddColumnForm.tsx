@@ -11,8 +11,10 @@ import type { CaseAttributeStat, EventAttributeStat } from "../types";
 import { AddColumnDialog } from "./AddColumnDialog";
 import { filterColumns } from "./ColumnValueFilter";
 
-export function AddColumnForm({ column, filters, activities, attributes, caseAttributes, stats, resources, phases, withStarts, onDone, onCancel }: {
+export function AddColumnForm({ column, suggested, filters, activities, attributes, caseAttributes, stats, resources, phases, withStarts, onDone, onCancel }: {
   column?: AddedColumn;
+  /** Round LM-C347: what a new one opens with. */
+  suggested?: AddedColumn;
   /** The filters applied: the renames and the columns already added. */
   filters: FilterOptions;
   activities: readonly string[];
@@ -43,5 +45,5 @@ export function AddColumnForm({ column, filters, activities, attributes, caseAtt
     };
   }, [attributes, caseAttributes, stats, resources, base, filters]);
   const steps = useMemo(() => [...new Set(activities.map((name) => filters.renameActivities?.find(([from]) => from === name)?.[1] ?? name))], [activities, filters]);
-  return <AddColumnDialog column={column} filters={base} columns={columns} activities={steps} held={held} numeric={numeric} dated={dated} phases={phases} withStarts={withStarts} onDone={onDone} onCancel={onCancel} />;
+  return <AddColumnDialog column={column} suggested={suggested} filters={base} columns={columns} activities={steps} held={held} numeric={numeric} dated={dated} phases={phases} withStarts={withStarts} onDone={onDone} onCancel={onCancel} />;
 }

@@ -56,6 +56,8 @@ function useColumnStat(column: AddedColumn | null, filters: FilterOptions, start
 export interface AddColumnDialogProps {
   /** The column being changed; none: a new one. */
   column?: AddedColumn;
+  /** Round LM-C347: what a new one opens with, where a finding asks for it. */
+  suggested?: AddedColumn;
   /** The renames in force, and the columns that come before this one (it can be worked out from them). */
   filters: FilterOptions;
   /** All the reader's columns, whose names are taken. */
@@ -72,8 +74,8 @@ export interface AddColumnDialogProps {
   onCancel: () => void;
 }
 
-export function AddColumnDialog({ column, filters, columns, activities, held, numeric, dated, phases, withStarts, onDone, onCancel }: AddColumnDialogProps) {
-  const [draft, setDraft] = useState<ColumnDraft>(() => column ? columnDraft(column) : newColumnDraft());
+export function AddColumnDialog({ column, suggested, filters, columns, activities, held, numeric, dated, phases, withStarts, onDone, onCancel }: AddColumnDialogProps) {
+  const [draft, setDraft] = useState<ColumnDraft>(() => column ?? suggested ? columnDraft((column ?? suggested)!) : newColumnDraft());
   const [refused, setRefused] = useState(false);
   const box = useRef<HTMLDivElement | null>(null), title = useId(), choices = useId();
   const [setting, setSetting] = useWorkingHours();

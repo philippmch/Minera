@@ -1,5 +1,5 @@
 import { CardRows } from "./CardRows";
-import { AddColumnButton } from "./AddedColumns";
+import { AddColumnButton, AsColumnButton } from "./AddedColumns";
 import { weekSentence, windowWords } from "../week-times";
 import { bandWords } from "../number-bands";
 import { dottedColorColumnSlices } from "../dotted-chart";
@@ -44,6 +44,7 @@ import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
 import { readNumberSlices } from "../log-findings";
+import { besideColumn } from "../beside-column";
 import { datesTold, readingCases, readingSentence, readingsHeading, saidBeside, withoutBesideCauses } from "../readings";
 import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers } from "../reading-waits";
 import { bandLimits } from "../number-bands";
@@ -226,7 +227,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   }, [asked], false);
   const readKeys = useMemo(() => new Set(slower?.read.waits.filter(({ beside }) => !beside).map(({ key }) => key)), [slower]), nextTold = useMemo(() => nextLimitTold(slower?.said ?? [], activities), [slower, activities]), besideTold = useMemo(() => saidBeside(slower?.read.readings ?? []), [slower]), ownValues = useMemo(() => slower && withoutReadNumbers(slower.own, readKeys), [slower, readKeys]);
   // Round LM-C346: of a date held against another one, or how old it makes somebody, no month is told.
-  const dateKeys = useMemo(() => datesTold([...slower?.read.readings ?? [], ...slower?.read.waits ?? []]), [slower]);
+  const dateKeys = useMemo(() => datesTold([...slower?.read.readings ?? [], ...slower?.read.waits ?? []], slower?.read.also), [slower]);
   const longer = useMemo(() => slower && ownValues && withoutReadNumbers(withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), ownValues), readKeys).filter(({ key }) => !dateKeys.has(key)), [slower, ownValues, readKeys, dateKeys]);
   const byStep = useMemo(() => slower && withoutOnesOfValues(slower.steps ?? [], slower.items), [slower]);
   const outcomes = useMemo(() => slower && withoutCancelled(slower.outcomes, slower.said).filter(({ key, row, step: next }) => (row.band || !nextTold(key, next)) && !besideTold(key, next)), [slower, nextTold, besideTold]), combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(withoutBesideCauses(withoutNumberCauses(pairsWithoutCancelled(slower.combined, slower.said), nextTold), besideTold), outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
@@ -433,8 +434,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     const name = stepOf(step);
     onFilter?.({ key: item.key, level: item.level, keep, row: item.row, shown: traces, ...(name !== null && step !== null ? { activity: name, activityIndex: step } : {}) });
   };
-  const readNumbers = slower ? [...slower.read.readings.filter(({ key, step: next, beside }) => beside || !nextTold(key, next)).map((item) => ({ line: readingSentence(item, activities), words: readingCases(item, activities), ids: item.ids })),
-    ...slower.read.waits.map((item) => ({ line: readingWaitSentence(item, activities, inWords), words: readingWaitCases(item, activities), ids: item.ids }))] : [];
+  const readNumbers = slower ? [...slower.read.readings.filter(({ key, step: next, beside }) => beside || !nextTold(key, next)).map((item) => ({ line: readingSentence(item, activities), words: readingCases(item, activities), ids: item.ids, beside: item.beside })),
+    ...slower.read.waits.map((item) => ({ line: readingWaitSentence(item, activities, inWords), words: readingWaitCases(item, activities), ids: item.ids, beside: item.beside }))] : [];
   const waitsTold = waits && withoutReadNumbers(waits, readKeys);
   const standOutKeep = (item: { key: string; level: "case" | "event"; row: AttributeValueRow; label: string }, step: number | null) => {
     if (!onFilter) return null;
@@ -562,8 +563,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {readNumbers.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-read">
           <p className="filters-hint">What goes with {readingsHeading([...slower!.read.readings, ...slower!.read.waits])}{part ? " (among these cases)" : ""}:</p>
-          <ul>{readNumbers.map(({ line, words, ids }, place) => <li key={place}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
-            {ids.length < total && keepCases(words, ids.length, () => Array.from(ids, (index) => traces[index].case_id))}</li>)}</ul>
+          <ul>{readNumbers.map(({ line, words, ids, beside }, place) => <li key={place}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
+            {ids.length < total && keepCases(words, ids.length, () => Array.from(ids, (index) => traces[index].case_id))}{beside && <AsColumnButton column={besideColumn(beside, activities, (key) => breakdowns.some((entry) => entry.key === key && entry.level === "case") ? `case:${key}` : key)} />}</li>)}</ul>
         </div>
       )}
       {slower && ownValues && ownValues.length > 0 && (

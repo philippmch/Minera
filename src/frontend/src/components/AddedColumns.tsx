@@ -6,7 +6,7 @@ export interface AddedColumnActions {
   columns: readonly AddedColumn[];
   busy: boolean;
   /** Opens the form, on a column to change it. */
-  onForm: (column?: AddedColumn) => void;
+  onForm: (column?: AddedColumn, /** Round LM-C347: as it opens, for a new one. */ suggested?: AddedColumn) => void;
   onRemove: (column: AddedColumn) => void;
 }
 
@@ -17,6 +17,13 @@ export function AddColumnButton({ className = "btn-ghost" }: { className?: strin
   const actions = useContext(AddedColumnsContext);
   return actions && <button type="button" className={className} disabled={actions.busy} onClick={() => actions.onForm()}
     title="A column of your own, worked out for every case: late or not, a margin, a group, the time between two steps, who approved">Add a column…</button>;
+}
+
+/** Round LM-C347: a finding's own ("Appointment to Started (minutes)"), ready to be added. */
+export function AsColumnButton({ column }: { column: AddedColumn | null }) {
+  const actions = useContext(AddedColumnsContext);
+  if (!actions || !column || actions.columns.some(({ terms }) => JSON.stringify(terms) === JSON.stringify(column.terms))) return null;
+  return <button type="button" className="btn-ghost" disabled={actions.busy} onClick={() => actions.onForm(undefined, column)} title={`Add “${column.name}” as a column of every case, for tables, filters, Compare and the downloads`}>As a column…</button>;
 }
 
 /** The columns added, each with its way of being worked out, above the log. */

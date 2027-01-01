@@ -126,13 +126,13 @@ export function* weekToldSlices(asked: Omit<FindingsAsked, "breakdowns">, cases:
   return found.some(({ kind }) => kind === "step") ? yield* weekWithoutWaits(found, yield* longWaitSlices(asked, cases, clock, dayHours), { ...cases, measure: asked.measure ?? calendarSeconds }) : found;
 }
 
-const readAt = sharedSlices<{ readings: Reading[]; waits: ReadingWait[] }>();
+const readAt = sharedSlices<{ readings: Reading[]; waits: ReadingWait[]; also?: readonly string[] }>();
 /** Round LM-C344: what comes of the numbers read at the steps, and from which number on it takes longer there. */
-export const readNumberSlices = (asked: FindingsAsked): Slices<{ readings: Reading[]; waits: ReadingWait[] }> => readAt(asked.traces, keyOf(asked), function* () {
+export const readNumberSlices = (asked: FindingsAsked): Slices<{ readings: Reading[]; waits: ReadingWait[]; /** Further columns of which that says it all. */ also?: readonly string[] }> => readAt(asked.traces, keyOf(asked), function* () {
   if (noProcess(asked.traces)) return { readings: [], waits: [] };
   const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null);
   const measure = asked.measure ?? calendarSeconds, beside = yield* besideSlices(asked.traces, cases, asked.breakdowns, measure), changes = yield* changeSlices(asked.traces, cases, asked.breakdowns, measure);
-  return { readings: yield* readingSlices(asked.traces, cases, asked.breakdowns, [...beside.readings, ...changes.readings]), waits: withBesideWaits(yield* readingWaitSlices(asked.traces, cases, asked.breakdowns, measure), [...beside.waits, ...changes.waits.filter((item) => !beside.waits.some((other) => other.beside.key === item.beside.key))]) };
+  return { also: beside.also, readings: yield* readingSlices(asked.traces, cases, asked.breakdowns, [...beside.readings, ...changes.readings]), waits: withBesideWaits(yield* readingWaitSlices(asked.traces, cases, asked.breakdowns, measure), [...beside.waits, ...changes.waits.filter((item) => !beside.waits.some((other) => other.beside.key === item.beside.key))]) };
 });
 
 /** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers. */

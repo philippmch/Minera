@@ -16,7 +16,7 @@ import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { limitBetween, numberLimitSlices } from "./step-limits";
-import { type Beside, type BesideReading, besideWords } from "./two-numbers";
+import { type Beside, type BesideReading, besideWords, isShort } from "./two-numbers";
 import type { Trace } from "./types";
 
 /** `held` of the `cases` that had a value of `key` beyond `from` (`above`: that much or more, else less) before it come to `step`, `othersHeld` of the `others`. `at`: the step nearly all such values are of. `ids`: the cases, by their places. */
@@ -218,11 +218,11 @@ export const saidBeside = (readings: readonly Reading[]): ((key: string, step: n
   return (key, step) => besides.some((item) => item.step === step && (item.key === key || item.beside!.other === key));
 };
 /** Round LM-C346: the dates held against another one, or against the day the case began, of which something is told: of the month they lie in nothing is. */
-export const datesTold = (items: readonly { beside?: Beside }[]): ReadonlySet<string> => new Set(items.flatMap(({ beside }) => beside?.unit ? [beside.key, ...(beside.other === undefined ? [] : [beside.other])] : []));
+export const datesTold = (items: readonly { beside?: Beside }[], /** Round LM-C347: nor of the year of birth where a column says the age. */ also: readonly string[] = []): ReadonlySet<string> => new Set([...also, ...items.flatMap(({ beside }) => beside?.unit ? [beside.key, ...(beside.other === undefined ? [] : [beside.other])] : [])]);
 /** What a list of them is about: numbers read at the steps; round LM-C346: or how two dates lie, or how often a value changes. */
 export function readingsHeading(items: readonly { beside?: Beside }[]): string {
   const dates = items.some(({ beside }) => beside?.unit), often = items.some(({ beside }) => beside?.done !== undefined), changes = items.some(({ beside }) => beside?.done === undefined && (beside?.by === "times" || beside?.by === "back")), numbers = items.some(({ beside }) => !beside?.unit && beside?.by !== "times" && beside?.by !== "back");
-  const parts = [...numbers ? ["a number read at a step"] : [], ...dates ? ["how the dates of a case lie"] : [], ...changes ? ["how often a value changes"] : [], ...often ? ["how often a step is done"] : []];
+  const timed = items.some(({ beside }) => beside?.when !== undefined || isShort(beside?.unit)), parts = [...numbers ? ["a number read at a step"] : [], ...dates ? [timed ? "how the dates and times of a case lie" : "how the dates of a case lie"] : [], ...changes ? ["how often a value changes"] : [], ...often ? ["how often a step is done"] : []];
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} or ${parts.at(-1)}` : parts[0] ?? "";
 }
 /** What goes with one value on a step alone, without that. */

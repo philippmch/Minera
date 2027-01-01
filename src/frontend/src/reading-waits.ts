@@ -98,8 +98,8 @@ function casesOf(events: readonly number[], offsets: Int32Array): Int32Array {
 }
 
 /** "Weight of 25 or more", "Temperature of 2 to under 8". */
-export function readingLimitWords({ key, from, until, above, beside }: Pick<ReadingWait, "key" | "from" | "until" | "above" | "beside">, names: readonly string[] = []): string {
-  if (beside) return besideWords(beside, names, true).join("");
+export function readingLimitWords({ key, from, until, above, beside, step }: Pick<ReadingWait, "key" | "from" | "until" | "above" | "beside"> & { step?: number }, names: readonly string[] = []): string {
+  if (beside) return besideWords(beside, names, true, step).join("");
   const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return `${key} ${until === undefined ? bandWords(above ? fromWords(from) : belowWords(from)) : `of ${number(from)} to under ${number(until)}`}`;
 }

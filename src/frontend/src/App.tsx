@@ -1479,7 +1479,7 @@ export default function App() {
     applyFilters(filters);
   };
   // Round LM-C235: columns of the reader's own (added-columns.ts), added to the log beside the filters. `form`: the one being changed, or none for a new one.
-  const [columnForm, setColumnForm] = useState<{ column?: AddedColumn } | null>(null);
+  const [columnForm, setColumnForm] = useState<{ column?: AddedColumn; suggested?: AddedColumn } | null>(null);
   useEffect(() => setColumnForm(null), [sourceLoadSerial]);
   const addedColumns = appliedFilters?.addedColumns ?? NO_COLUMNS, addedStats = useAddedColumnStats(data && source ? appliedFilters : null, cacheGeneration.current);
   const caseColumns = useMemo(() => source && addedStats.length ? [...source.caseAttributes, ...asCaseAttributes(addedStats)] : source?.caseAttributes ?? [], [source?.caseAttributes, addedStats]);
@@ -1491,7 +1491,7 @@ export default function App() {
     if (before) columnRenamed(before.name, column.name);
     putFilters(before ? withColumnChanged(filters, before.name, column).filters : { ...filters, addedColumns: [...addedColumns, column] });
   };
-  const columnActions = useMemo(() => source && data ? { columns: addedColumns, busy: mining, onForm: (column?: AddedColumn) => setColumnForm({ column }), onRemove: (column: AddedColumn) => putFilters(withColumnChanged(appliedFilters ?? {}, column.name, null).filters) } : null, [source, data, appliedFilters, mining]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columnActions = useMemo(() => source && data ? { columns: addedColumns, busy: mining, onForm: (column?: AddedColumn, suggested?: AddedColumn) => setColumnForm({ column, suggested }), onRemove: (column: AddedColumn) => putFilters(withColumnChanged(appliedFilters ?? {}, column.name, null).filters) } : null, [source, data, appliedFilters, mining]); // eslint-disable-line react-hooks/exhaustive-deps
   // Round LM-C73: the filters set on a step, person or value follow its new name.
   const ownNames = () => ({activities: filterActivities, resources: source?.resources ?? []});
   const withRenames = (renames: Pick<FilterOptions, "renameActivities" | "renameResources" | "renameValues">): FilterOptions & MinerOptions => filtersWithRenames(appliedFilters ?? {}, renames, ownNames()).filters;
@@ -2304,7 +2304,7 @@ export default function App() {
       </div>
       {palette}
       {homeConfirmation}
-      {columnForm && source && <AddColumnForm key={columnForm.column?.name ?? ""} column={columnForm.column} filters={appliedFilters ?? {}} activities={filterActivities}
+      {columnForm && source && <AddColumnForm key={columnForm.column?.name ?? columnForm.suggested?.name ?? ""} column={columnForm.column} suggested={columnForm.suggested} filters={appliedFilters ?? {}} activities={filterActivities}
         attributes={source.attributes} caseAttributes={source.caseAttributes} stats={addedStats} resources={source.resources} phases={logPhases}
         withStarts={async (filters) => { const known = durationStarts.current.get(sourceId); return withDurationStart(filters, !needsStartColumn(filters) ? null : known !== undefined ? known : data ? await readDurationStart(sourceId, data) : null); }}
         onDone={(column) => putColumn(column, columnForm.column)} onCancel={() => setColumnForm(null)} />}

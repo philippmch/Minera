@@ -240,6 +240,8 @@ export interface ReportFindings {
   readings?: readonly Reading[];
   /** Round LM-C344: from which number on, read at a step, the wait beside it is longer (reading-waits.ts). */
   readingWaits?: readonly ReadingWait[];
+  /** Further columns of which that says it all (two-numbers.ts). */
+  also?: readonly string[];
   /** Round LM-C300: cases that went ahead before the approval came. */
   early?: (EarlyFinding & { often: OftenBroken | null }) | null;
   /** Round LM-C114: whom the finished cases wait for. */
@@ -603,14 +605,21 @@ function withoutReadingParts(f: ReportFindings, ranges: boolean): ReportFindings
     ...(f.combined ? { combined: withoutNumberCauses(f.combined, told) } : {}) };
   if (f.readings?.some(({ beside }) => beside)) { const beside = saidBeside(f.readings); f = { ...f, ...(f.combined ? { combined: withoutBesideCauses(f.combined, beside) } : {}), ...(f.outcomes ? { outcomes: f.outcomes.filter(({ key, step }) => !beside(key, step)) } : {}), ...(f.said ? { said: f.said.filter((item) => !item.next || !beside(item.key, activityNames.indexOf(item.value))) } : {}) }; }
   // Round LM-C346: a permit that runs out before the works are to end is asked to be longer: how near it was when they began says that less well.
-  const readings = f.readings ?? [], dates = datesTold([...readings, ...(ranges ? readingWaitsTold(f) : f.readingWaits ?? [])]);
+  const readings = f.readings ?? [], dates = datesTold([...readings, ...(ranges ? readingWaitsTold(f) : f.readingWaits ?? [])], f.also);
   if (dates.size) {
     const beside = saidBeside(readings.filter((item) => item.beside?.unit)), notOf = <T extends { key: string }>(items: readonly T[]) => items.filter(({ key }) => !dates.has(key));
-    f = { ...f, longer: notOf(f.longer), waitingLonger: notOf(f.waitingLonger), ...(f.farAhead ? { farAhead: f.farAhead.filter(({ label, late, step }) => late || step === null || !beside(label, step)) } : {}), ...(f.shortBefore ? { shortBefore: f.shortBefore.filter(({ label, said, step }) => said || !beside(label, step)) } : {}) };
+    f = { ...f, longer: notOf(f.longer), waitingLonger: notOf(f.waitingLonger), ...(f.lateOutcomes ? { lateOutcomes: f.lateOutcomes.filter((item) => item.value || !readings.some((own) => own.beside?.unit && own.step === item.then && sameLate(own, item))) } : {}), ...(f.farAhead ? { farAhead: f.farAhead.filter(({ label, late, step }) => late || step === null || !beside(label, step)) } : {}), ...(f.shortBefore ? { shortBefore: f.shortBefore.filter(({ label, said, step }) => said || !beside(label, step)) } : {}) };
   }
   if (!keys.size) return f;
   const kept = <T extends { key: string; row?: AttributeValueRow }>(items: readonly T[]) => withoutReadNumbers(items, keys, ranges);
   return { ...f, longer: kept(f.longer), waitingLonger: kept(f.waitingLonger), ...(f.atOwnSteps ? { atOwnSteps: kept(f.atOwnSteps) } : {}), ...(ranges && f.stepsLonger ? { stepsLonger: f.stepsLonger.filter(({ reason }) => !(reason.kind === "value" && keys.has(reason.name))) } : {}) };
+}
+/** The part of the cases of two findings that are the same ones for the two to say the same. */
+const SAME_LATE = 0.6;
+/** Round LM-C347: who is seen 30 minutes after the appointment is seen long after he checked in as well: the same cases, and the time that was agreed says it more clearly. */
+function sameLate({ ids, held, cases }: Reading, { ids: waited, late }: LateOutcome): boolean {
+  const own = new Set(ids), both = waited.reduce((sum, index) => sum + Number(own.has(index)), 0);
+  return both >= SAME_LATE * Math.min(ids.length, waited.length) && held / cases >= 0.95 * late.held / late.cases;
 }
 /** Those lines left out. */
 function withoutOwnParts(f: ReportFindings): ReportFindings {
@@ -726,7 +735,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     // Round LM-C182: nor that 85% of the freehold sales are completed, where half of the leasehold ones fall through is told.
     otherWayOut = (item: EndBoard, value: number, end: number) => outcome !== undefined && item.values[value].column === outcome.key && item.ends[end].step !== outcome.step && item.ends.some(({ step }) => step === outcome.step) && tellsMuch(outcome),
     // Round LM-C346: nor that 3% of the claims for a machine bought in Q3 2023 end with "Claim rejected", where it is told from which age on they do.
-    dated = datesTold([...f.readings ?? [], ...readingWaitsTold(f)]),
+    dated = datesTold([...f.readings ?? [], ...readingWaitsTold(f)], f.also),
     better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome || newly.length || dated.size) ? { ...all, told: all.told.filter(([value, end]) => !dated.has(all.values[value].column) && !isNews(all, value, end) && !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
