@@ -17,6 +17,7 @@ import type { LogClock } from "./log-clock";
 import type { LogCases } from "./over-time";
 import { stepsIn } from "./lean-cases";
 import { stepsNamed, type ReportText, type SummaryItem } from "./report";
+import { saysItIsOpen } from "./verdict-words";
 import { inChunks, type Slices } from "./slices";
 import { halfwayLeftOutSlices } from "./seen-whole";
 import { earlierOf } from "./time-columns";
@@ -41,7 +42,7 @@ const oddCases = function* (kind: OddCases["kind"], rule: RuleResult, traces: re
 };
 
 /** Which cases of a log do what the model of the main paths (`tree`) allows: MET or MISSED, or OPEN for one still running that did what others began with, who kept to it: it may yet do so too. */
-function* wayMetSlices(tree: ProcessTreeNode, variants: readonly Pick<VariantStat, "activities">[], { offsets, steps, ids: { length } }: FlatCases, running: Uint8Array): Slices<Int8Array | null> {
+function* wayMetSlices(tree: ProcessTreeNode, variants: readonly Pick<VariantStat, "activities">[], { names, offsets, steps, ids: { length } }: FlatCases, running: Uint8Array): Slices<Int8Array | null> {
   const flow = flowOf(tree);
   if (!flow) return null;
   const kept = new Set<string>(), begun = new Set<string>();
@@ -54,11 +55,13 @@ function* wayMetSlices(tree: ProcessTreeNode, variants: readonly Pick<VariantSta
     }
     if (at % PATHS_AT_ONCE === PATHS_AT_ONCE - 1) yield;
   }
-  const met = new Int8Array(length);
+  const met = new Int8Array(length), stands = names.map(saysItIsOpen);
   yield* inChunks(length, (from, to) => {
     for (let index = from; index < to; index++) {
-      const path = steps.subarray(offsets[index], offsets[index + 1]).join();
-      met[index] = kept.has(path) ? MET : running[index] === RUNNING && begun.has(path) ? OPEN : MISSED;
+      const end = offsets[index + 1], path = steps.subarray(offsets[index], end).join();
+      // Round LM-C365: the last step of a ticket that is open may be how it stands (“Blocked”): that is no other way than the usual one.
+      const onWay = () => begun.has(path) || end - offsets[index] > 1 && stands[steps[end - 1]] && begun.has(steps.subarray(offsets[index], end - 1).join());
+      met[index] = kept.has(path) ? MET : running[index] === RUNNING && onWay() ? OPEN : MISSED;
     }
   });
   return met;

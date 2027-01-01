@@ -29,6 +29,7 @@ import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { madeFirst, plannedBesideDone } from "./csv-record-dates";
 import { standingDates, statusDates } from "./csv-status-dates";
+import { closedByStatus } from "./csv-closed-as";
 import { dealDates, dealOver, expectedColumn } from "./csv-deals";
 import { outcomeName, stepOutcomes } from "./csv-step-outcomes";
 import { versionColumn } from "./csv-versions";
@@ -73,6 +74,8 @@ export interface MilestoneDate {
   alike?: string[];
   /** Round LM-C363: the status is the stage of a deal: of one that is open still the date is the day it is to be closed by (csv-deals.ts). */
   deal?: true;
+  /** Round LM-C365: the status is how a case stands that is closed on the date ("Done", "Won't Do"); one without a status is closed all the same (csv-closed-as.ts). */
+  closes?: true;
   /** Round LM-C313: the column that says what came of the step ("Decision" of "Date of Decision"). */
   outcome?: string;
   /** Round LM-C296: some rows have a word in its place that says what became of it ("cancelled"). */
@@ -731,7 +734,8 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common += standingDates(names, rows, dates, slashes);
   common += madeFirst(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates, slashes);
-  stepOutcomes(names, rows, dates);
+  stepOutcomes(names, rows, dates, slashes);
+  closedByStatus(names, rows, dates, slashes);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
     return date.notes ? values.flatMap((value) => datedNotes(value).map((note) => note.date)) : values;
@@ -1646,7 +1650,7 @@ export interface MilestonePlan {
   /** Round LM-C194: a case whose name comes again on a row that begins at another time is another one: "Lena Haas (2)" (`namesOwnRows`). */
   ownRows?: boolean;
   /** Round OX: of steps named by a status, its column and the values that are no step, in the order of `steps`. */
-  status?: Array<{ column: string; told: readonly string[]; deal?: true } | null>;
+  status?: Array<{ column: string; told: readonly string[]; deal?: true; closes?: true } | null>;
   /** Round LM-C313: the columns that say what came of a step, which is named by it too ("Decision: Accept"), in the order of `steps`. */
   outcomes?: Array<string | null>;
   /** Round OY: what a row without any of the dates is, and the name of that step. */
@@ -1677,7 +1681,7 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
   return `${candidates[0]} ${index}`;
 };
 
-const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: [...date.told ?? [], ...date.alike ?? []], ...(date.deal ? { deal: true as const } : {}) }; };
+const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: [...date.told ?? [], ...date.alike ?? []], ...(date.deal ? { deal: true as const } : {}), ...(date.closes ? { closes: true as const } : {}) }; };
 const outcomeOf = (columns: MilestoneColumns, step: string) => columns.dates.find((item) => item.name === step)?.outcome ?? null;
 /** Round OY: the step of what was called off, unless the table has a date of it, or its planned date is a step. */
 const offStep = ({ calledOff: off }: MilestoneColumns, steps: readonly string[]): (CalledOff & { name: string }) | null => {
@@ -1901,8 +1905,8 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const place = plan.steps.map((name, order) => plan.status?.[order] ? order + plan.steps.length : dayOnly.has(order) && FIRST_NAME.test(nameWords(name).join(" ")) ? order - plan.steps.length : order);
   const statusAt = new Map((plan.status ?? []).flatMap((status, order) => status ? [[order, header.indexOf(status.column)] as const] : []));
   const statusOf = new Map([...statusAt.keys()].map((order) => {
-    const told = new Set(plan.status![order]!.told), deal = plan.status![order]!.deal;
-    return [order, (value: string) => { const status = value.trim(); return !status || told.has(status) || deal && !dealOver(status) ? null : cell(status, delimiter); }] as const;
+    const told = new Set(plan.status![order]!.told), deal = plan.status![order]!.deal, closes = plan.status![order]!.closes;
+    return [order, (value: string) => { const status = value.trim(); return closes && !status ? cell(named[order], delimiter) : !status || told.has(status) || deal && !dealOver(status) ? null : cell(status, delimiter); }] as const;
   }));
   (plan.outcomes ?? []).forEach((column, order) => {
     const at = column === null ? -1 : header.indexOf(column);

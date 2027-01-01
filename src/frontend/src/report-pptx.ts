@@ -197,7 +197,8 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
       switch (block.kind) {
         case "text": return text(block.text, block.small === true, leadsOn(blocks, index) && blocks[index + 1].kind !== "subheading" ? least(blocks[index + 1], noted(blocks[index + 2])) : 0);
         case "subheading": {
-          const next = blocks[index + 1], after = next?.kind === "text" ? 30 + least(blocks[index + 2]) : least(next, noted(blocks[index + 2]));
+          // Round LM-C365: a text below it may have two or three lines: counted as one, the heading stood alone at the foot of the slide before.
+          const next = blocks[index + 1], after = next?.kind === "text" ? Math.max(30, high(plain(next.text), next.small ? SMALL : BODY, WIDTH) + GAP) + least(blocks[index + 2]) : least(next, noted(blocks[index + 2]));
           under = "";
           const fresh = slide.y > TOP && 30 + after > room();
           under = block.text;

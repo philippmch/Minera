@@ -8,8 +8,10 @@
 // step is named by both: "Decision: Major Revision". Only a column that says by its name that it is what came of it ("Decision",
 // "Test Result") and holds a few texts again and again is taken: a payment's kind, a visit's doctor or a number is none.
 import { isVerdict, saysHowItEnded } from "./case-columns";
+import { closingDate } from "./csv-closed-as";
 import type { MilestoneDate } from "./csv-milestones";
 import { DATE_WORD, nameWords } from "./csv-step-pairs";
+import { endedOtherwise } from "./verdict-words";
 
 /** What stands for no value. */
 const STAND_IN = /^(?:n\/?a|null|none|nan|nat|nil|-+|\?)$/i;
@@ -20,13 +22,15 @@ const MOST = 8, LONGEST = 40, SAID = 0.8, AGAIN = 3;
 const stem = (name: string) => nameWords(name).filter((word) => !DATE_WORD.test(word) && !JOINS.test(word)).join(" ");
 
 /** Finds for each step the column that says what came of it, and keeps its name with the step's date. */
-export function stepOutcomes(names: readonly string[], rows: readonly (readonly string[])[], dates: readonly MilestoneDate[]): void {
+export function stepOutcomes(names: readonly string[], rows: readonly (readonly string[])[], dates: readonly MilestoneDate[], dayFirst = false): void {
   const dated = new Set(dates.map((date) => date.name)), says = names.flatMap((name, at) => dated.has(name) || !saysHowItEnded(name) ? [] : [{ name, at, words: stem(name) }]);
+  // Round LM-C365: of "Resolved" and "Closed" the last one says how.
+  const closing = closingDate(names, rows, dates, dayFirst);
   for (const date of dates) {
     if (!date.step || date.notes || date.day || date.status !== undefined) continue;
     const step = stem(date.name), own = names.indexOf(date.name);
     if (!step) continue;
-    const over = CLOSED.test(step) ? closedAs(names, rows, own, dated) : undefined;
+    const over = date === closing ? closedAs(names, rows, own, dated) : undefined;
     if (over) { date.outcome = over; continue; }
     const found = says.find(({ words }) => words === step || words.startsWith(`${step} `) && SAYS_IT.test(words.slice(step.length + 1)) || step.startsWith(`${words} `) && SAYS_IT.test(words) && step.slice(words.length + 1) === "made");
     if (!found) { const status = DECIDED.test(step) ? statusSaysIt(names, rows, own, dated) : statusOfStep(names, rows, own, step, dated); if (status) date.outcome = status; continue; }
@@ -45,10 +49,9 @@ export function stepOutcomes(names: readonly string[], rows: readonly (readonly 
   }
 }
 
-const CLOSED = /^(?:(?:case|ticket|report|issue|request|incident|claim) )?(?:closed|closure|resolved|closing|geschlossen|abgeschlossen|erledigt|cerrado|ferme|cloture|chiuso|gesloten|afgesloten)$/,
-  CLOSED_AS = /^(?:(?:case|ticket|report|issue|request|incident|claim) )?(?:sub ?state|sub ?status|resolution|disposition|(?:close|closed|closing|closure|resolution)(?: (?:code|reason|type|status))|resolved as|closed as|abschlussgrund|schliessgrund|losungsart)$/;
-/** The most cases that may be closed as one thing: where nearly all are "Done" the step says as much. */
-const NEARLY_ALL_AS = 0.8;
+const CLOSED_AS = /^(?:(?:case|ticket|report|issue|request|incident|claim) )?(?:sub ?state|sub ?status|resolution|disposition|reason|(?:state|status) reason|(?:close|closed|closing|closure|resolution)(?: (?:code|reason|type|status))|resolved as|closed as|abschlussgrund|schliessgrund|losungsart)$/;
+/** The most cases that may be closed as one thing: where nearly all are "Done" the step says as much. Round LM-C365: 95% where the others are said to be closed otherwise ("Won't Do"); and texts such a column has at most. */
+const NEARLY_ALL_AS = 0.8, ALL_BUT = 0.95, MOST_AS = 12;
 /**
  * Round LM-C323: a report is closed as "resolved", "duplicate" or "informative", which HackerOne keeps in a column called "substate", others in "Resolution" or
  * "Close reason": every case ended with "closed_at", and that four in ten on one website are duplicates was said nowhere. Not where a case still open has one of these texts too.
@@ -67,7 +70,7 @@ function closedAs(names: readonly string[], rows: readonly (readonly string[])[]
       said++;
       counts.set(text, (counts.get(text) ?? 0) + 1);
     }
-    return counts.size > 1 && counts.size <= MOST && said >= SAID * closed && said >= AGAIN * counts.size && Math.max(...counts.values()) <= NEARLY_ALL_AS * said
+    return counts.size > 1 && counts.size <= MOST_AS && said >= SAID * closed && said >= AGAIN * counts.size && Math.max(...counts.values()) <= ([...counts.keys()].some(endedOtherwise) ? ALL_BUT : NEARLY_ALL_AS) * said
       && [...counts.keys()].every((text) => !still.has(text) && text.length <= LONGEST && /\p{L}{2}/u.test(text));
   });
 }

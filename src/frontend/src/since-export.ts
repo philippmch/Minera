@@ -112,6 +112,8 @@ export function* sinceExportSlices({ table, sides }: Pick<JoinedLogs, "table" | 
   const earlier = end[0] < end[1] ? 0 : 1, at = end[earlier];
   const [earlyFrom, earlyTo, lateFrom, lateTo] = earlier === 0 ? [0, firstSize, firstSize, size] : [firstSize, size, 0, firstSize];
   const before = new Map<string, number>();
+  /** The steps the later export has. */
+  let laterSteps: Set<number> | undefined;
   for (let index = earlyFrom; index < earlyTo; index++) before.set(ids[index], index);
   const openOnly = listed[1 - earlier] || listed[earlier] && (yield* alsoListed(true)), allOpenThen = openOnly && (listed[earlier] || (yield* alsoListed(false)));
   const isOpen = (index: number) => openOnly && (index >= lateFrom && index < lateTo || allOpenThen) || running[index] !== 0;
@@ -149,7 +151,9 @@ export function* sinceExportSlices({ table, sides }: Pick<JoinedLogs, "table" | 
     if (open && step >= 0) { const at = standsAt(step); at.now++; if (was === undefined || lastStep[was] !== step || goneOn(was, index)) at.came++; }
     if (was === undefined) { put(first[index] <= at ? "missed" : open ? "newOpen" : "newOver", index); if (open || last[index] > at) came.push({ now: index, open, end: open ? -1 : step }); continue; }
     found.add(ids[index]);
-    const on = last[index] > at || dated && goneOn(was, index), wasOver = running[was] === 0 && !allOpenThen && !(openOnly && !on);
+    // Round LM-C365: one that was over then and is now, at the same time, did not go on because its end is called otherwise.
+    const asThen = running[was] === 0 && !open && Math.abs(last[index] - last[was]) <= SAME_TIME;
+    const on = last[index] > at || dated && !asThen && goneOn(was, index), wasOver = running[was] === 0 && !allOpenThen && !(openOnly && !on);
     if (!wasOver) { fates.set(was, { was, now: index, fate: open ? "open" : "closed", end: open ? -1 : step }); openThen.push({ step: lastStep[was], went: on && (!latest || !open || goneOn(was, index)), place: index }); if (lastStep[was] >= 0) aged[0].push(was); }
     else if (open) came.push({ now: index, open, end: -1 });
     if (wasOver) put(on ? "again" : "asBefore", index);
@@ -224,9 +228,10 @@ export function* sinceExportSlices({ table, sides }: Pick<JoinedLogs, "table" | 
       return held;
     };
     // Steps of one moment stand in any order; one of the very end may lie on either side of it.
-    const left = own(now), sure = (place: number) => ends[place] < at - SAME_TIME;
+    const left = own(now), sure = (place: number) => ends[place] < at - SAME_TIME, renamed = running[was] === 0 && !(laterSteps ??= new Set(steps.subarray(offsets[lateFrom], offsets[lateTo]))).has(lastStep[was]);
     for (const place of own(was)) {
-      const same = left.findIndex((other) => steps[other] === steps[place] && Math.abs(ends[other] - ends[place]) <= SAME_TIME);
+      // Round LM-C365: an end the later export has nowhere has another name there: "Resolved", since one ticket is closed with "Won't Do" the others are with "Done".
+      const same = left.findIndex((other) => (steps[other] === steps[place] || renamed && ends[place] === last[was]) && Math.abs(ends[other] - ends[place]) <= SAME_TIME);
       if (same >= 0) left.splice(same, 1); else if (sure(place)) return true;
     }
     return left.some(sure);
@@ -262,7 +267,9 @@ export function sinceRows(since: SinceExport, names: readonly string[], { day, d
   const put = (what: string, cases: readonly number[], share: number | null, more: string, keep: string | null) => { if (cases.length) rows.push({ what, cases, of: share, more, keep }); };
   const { moves, listed } = since, over = of("newOver"), open = of("newOpen"), [early, late] = since.earlier === 0 ? filtered : [filtered[1], filtered[0]];
   put("Started since", [...over, ...open].sort((a, b) => a - b), null, listed ? "all of them open; those closed again by now are not in the later list" : !over.length ? "none of them is over yet" : !open.length ? "all of them are over" : `${count(over.length)} of them ${over.length === 1 ? "is" : "are"} over, ${count(open.length)} still open`, `started after ${day}`);
-  put("Open then, over now", of("finished"), wereOpen, [...(since.overAt.length ? [stoodAt(since.overAt)] : []), ...(since.finishedAfter === null ? [] : [`half of them within ${duration(since.finishedAfter)}`])].join("; "), `open on ${day} and over since`);
+  // Round LM-C365: those that ended in a way few others did are not lost: 20, 4 and 2 of 27.
+  const otherwise = of("finished").length - since.overAt.reduce((sum, { cases }) => sum + cases, 0);
+  put("Open then, over now", of("finished"), wereOpen, [...(since.overAt.length ? [`${stoodAt(since.overAt)}${otherwise ? ` and ${count(otherwise)} otherwise` : ""}`] : []), ...(since.finishedAfter === null ? [] : [`half of them within ${duration(since.finishedAfter)}`])].join("; "), `open on ${day} and over since`);
   put(since.latest ? "Open then, stand elsewhere now" : "Open then, went on, still open", of("moved"), wereOpen, listedFew(moves.map(({ from, to, cases }) => `${count(cases)} from “${names[from]}” to “${names[to]}”`), "way"), `open on ${day}, further on and still open`);
   put("Open then, closed since", of("closed"), wereOpen, `not in the later list, which holds open cases only${oneStep ? "" : `; then ${stoodAt(since.closedAt)}`}`, null);
   put("Open then, changed since, but stand where they did", of("touched"), wereOpen, "", `open on ${day}, changed since and still where they stood`);

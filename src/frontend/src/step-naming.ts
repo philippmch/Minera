@@ -11,9 +11,10 @@ import type { Trace } from "./types";
 /**
  * Round LM-C323: "6.1% of the cases do not go the usual way: 100% of those with Status “No Show”, none of the others" said of a log with the
  * step "No Show" that whoever does not show up does not. Whether a value only names a step of the log, or what one came to ("Closed: duplicate").
+ * Round LM-C365: or what all such steps say: "22% of those with State “Resolved”, none of the others" is that the others are not over.
  */
 export function namingStep(names: readonly string[]): (value: string) => boolean {
-  const steps = new Set(names.flatMap((name) => { const own = plainWords(name), at = own.indexOf(": "); return at < 0 ? [own] : [own, own.slice(at + 2)]; }));
+  const steps = new Set(names.flatMap((name) => { const own = plainWords(name), at = own.indexOf(": "); return at < 0 ? [own] : [own, own.slice(0, at), own.slice(at + 2)]; }));
   return (value) => steps.has(plainWords(value));
 }
 const plainWords = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, " ");

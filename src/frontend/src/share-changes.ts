@@ -623,6 +623,8 @@ export function bitByBit({ deed, group, periods, since }: ShareChange, columns: 
   return total((one) => one.cases * (share(one) - y - slope * (one.at - x)) ** 2) < sides.reduce((sum, side, place) => sum + total((one) => one.cases * (share(one) - means[place]) ** 2, side), 0);
 }
 
+/** Round LM-C365: the part of a value's cases that still run, and of all those that do, for it to say no more than that. */
+const STANDS_FOR_IT = 0.9, WHY_SO = /(?:^|[ _])(?:reason|grund|motif|motivo|reden)$/i;
 /** The values the cases have, but for those of columns that follow the calendar. */
 export function* kindDeedSlices({ table, running, end }: Pick<LogCases, "table" | "running" | "later" | "goOn"> & Partial<Pick<LogCases, "end">>, columns: readonly LogPart[], when: CasePeriods): Slices<Deeds | null> {
   const count = when.periods.length, size = table.ids.length, byColumn = new Map<string, { part: LogPart; lasts: number }[]>(), all = new Float64Array(count);
@@ -648,9 +650,11 @@ export function* kindDeedSlices({ table, running, end }: Pick<LogCases, "table" 
   let still = 0;
   for (const one of running) if (one === RUNNING) still++;
   if (still >= A_FEW) for (const { by, cases } of columns) {
-    if (begins.has(by) || !saysOutcome(by.replace(/^(?:case|event):/, ""))) continue;
-    const own = cases.reduce((sum, index) => sum + (running[index] === RUNNING ? 1 : 0), 0);
-    if (2 * own >= cases.length && 2 * own >= still) begins.add(by);
+    const label = by.replace(/^(?:case|event):/, ""), outcome = saysOutcome(label);
+    if (begins.has(by) || !outcome && !WHY_SO.test(label.trim())) continue;
+    // Round LM-C365: and the “Reason” for it, “New” for all of Azure's items that are open and no others.
+    const own = cases.reduce((sum, index) => sum + (running[index] === RUNNING ? 1 : 0), 0), least = outcome ? 0.5 : STANDS_FOR_IT;
+    if (own >= least * cases.length && own >= least * still) begins.add(by);
   }
   // Nor do dates: the day of the export on each of its rows is another one in the next.
   for (const [by, values] of byColumn) if (values.every(({ part }) => looksLikeDate(part.group.id))) begins.add(by);

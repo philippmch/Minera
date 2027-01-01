@@ -11,6 +11,7 @@ import type { ComparisonText } from "./compare";
 import { casesWithValue, type FoundCases } from "./finding-cases";
 import { isVerdict } from "./verdict-words";
 import type { LogCases } from "./over-time";
+import { namingStep } from "./step-naming";
 import { inChunks, type Slices } from "./slices";
 
 export interface KindWays {
@@ -60,6 +61,8 @@ export function* kindWaySlices({ table, running }: Pick<LogCases, "table" | "run
       const alone = names.flatMap((_, step) => { const held = through[at][own * width + step]; return held >= DO * its && all[at][step] - held <= OTHERS * others ? [step] : []; });
       return alone.length ? [{ value, cases: its, steps: alone }] : [];
     }).sort((a, b) => b.cases - a.cases);
+    // Round LM-C365: how a ticket was closed is no process: “Resolved: Solved (Permanently)” is done only with the Close code “Solved (Permanently)”, which gave the step its name.
+    if (kinds.every(({ value, steps: alone }) => alone.every((step) => namingStep([names[step]])(value)))) continue;
     if (kinds.length < KINDS || kinds.reduce((sum, kind) => sum + kind.cases, 0) < HELD * counted[at]) continue;
     if (!best || kinds.length > best.kinds.length) { best = { label, kinds }; from = columns[at]; }
   }

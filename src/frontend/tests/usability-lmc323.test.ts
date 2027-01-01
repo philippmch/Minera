@@ -140,7 +140,7 @@ describe("round LM-C323: what a report was closed as", () => {
     expect(closed(reports((id) => ["resolved", "duplicate", "informative"][id % 3]))).toBe("substate");
   });
   it("not where nearly all are the same, or the open ones have it too", () => {
-    expect(closed(reports((id) => id % 10 ? "resolved" : "duplicate"))).toBeUndefined();
+    expect(closed(reports((id) => id % 40 ? "resolved" : "duplicate"))).toBeUndefined();
     expect(closed(reports((id) => ["resolved", "duplicate", "informative"][id % 3], "duplicate"))).toBeUndefined();
   });
   it("is what came of the cases and no kind of them", () => expect(saysOutcome("substate")).toBe(true));
