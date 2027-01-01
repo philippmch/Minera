@@ -244,7 +244,7 @@ export function shownCasesText(shown: number, total: number): string {
   if (shown >= total) return `Showing all ${count(total)} cases`;
   const share = total > 0 ? shown / total * 100 : 0;
   const percent = share >= 10 ? Math.round(share) : share >= 1 ? Math.round(share * 10) / 10 : Math.round(share * 100) / 100;
-  return `Showing ${count(shown)} of ${count(total)} cases (${percent}%)`;
+  return `Showing ${count(shown)} of ${count(total)} cases (${percent === 100 ? "over 99" : percent}%)`;
 }
 
 /** Round LM-C46: handovers in words: "work went from “Huber” to “Kaya” or from “Huber” to “Anna Schulz”"; work a

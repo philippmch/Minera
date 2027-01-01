@@ -38,6 +38,7 @@ import { casesOfLogSlices } from "./flat-cases";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import { fewLeave, leftAlong, LONGEST_WAY } from "./how-far";
 import { withoutLasting } from "./lasting";
+import { withoutLateBeginnings } from "./late-beginnings";
 import { lateEntrySlices } from "./late-entries";
 import { otherEndSlices, withTurnedDown } from "./other-ends";
 import { numbersOf } from "./number-list";
@@ -358,7 +359,9 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   // Round LM-C82: a log whose every step is at one moment (a table without times) does not end anywhere.
   if (end === start || allComplete()) return { open: null, stopped: null };
   // A step is an end (a beginning) where at least half of the cases with it end (begin) there; an end also where it was marked as one.
-  const beginSteps = Uint8Array.from(activities, (_, step) => Number(starting[step] > 0 && 2 * starting[step] >= withStep[step]));
+  // Round LM-C355: of them not those that only seem so in a log shorter than its cases.
+  const seemSteps = Uint8Array.from(activities, (_, step) => Number(starting[step] > 0 && 2 * starting[step] >= withStep[step])), beginSteps = yield* withoutLateBeginnings(seemSteps, withStep, starting, { cases: traces.length, step: (c) => firsts[c][0], time: (c) => firsts[c][1], span: [logStart, logEnd],
+    eachOf: (c, tell) => { const own = stepsIn(traces[c]), at = eventTimes(traces[c]); for (let i = 0; i < own.length; i++) if (!Number.isNaN(at[i])) tell(own[i], at[i]); } });
   const usualSteps = (counts: Uint32Array, are: Uint8Array) => {
     const usual: Array<[string, number]> = [];
     for (let step = 0; step < steps; step++) if (are[step]) usual.push([activities[step], counts[step]]);
@@ -414,7 +417,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const go = activities.map((_, step) => step).filter((step) => ordinary[step] && !lastOnes[step]).sort((a, b) => ending[b] - ending[a]);
   if (atEnd && go.length) atEnd.lasting = go.map((step) => activities[step]);
   yield;
-  const atStart = side(firsts, starting, beginSteps, before, usualWaits(starting, beginSteps, before), (time) => time - start, start, false);
+  // In a log shorter than its cases nobody knows how long they take to come to a step: all that begin halfway had begun before.
+  const atStart = side(firsts, starting, beginSteps, before, beginSteps === seemSteps ? usualWaits(starting, beginSteps, before) : Float64Array.from(activities, (_, step) => starting[step] && !beginSteps[step] ? Infinity : NaN), (time) => time - start, start, false);
   yield;
   const length = measure ?? calendarSeconds;
   // Round OP: "end with “/product/17017” or 36,117 other steps" says nothing: so many ends are names or addresses, not ends.

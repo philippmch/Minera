@@ -4,6 +4,7 @@
 // nothing had changed; 16 of 26 made-up logs of that kind had a false line in "In short", most of them of this sort.
 
 import type { FlatCases } from "./flat-cases";
+import { withoutLateBeginnings } from "./late-beginnings";
 import { numberList } from "./number-list";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { usualWait } from "./usual-waits";
@@ -36,7 +37,10 @@ function* findUnderWay({ offsets, steps, ends, names, ids }: FlatCases): Slices<
     starting[first[index]]++;
     if (start[index] < begin) begin = start[index];
   } });
-  const waits = names.map((_, step) => starting[step] > 0 && 2 * starting[step] < having[step] ? numberList() : null);
+  // Round LM-C355: nor does a case begin with a step that only seems a beginning in a log shorter than its cases.
+  const begins = yield* withoutLateBeginnings(Uint8Array.from(names, (_, step) => Number(starting[step] > 0 && 2 * starting[step] >= having[step])), having, starting, { cases: size, step: (index) => first[index], time: (index) => start[index], span: [begin, end],
+    eachOf: (index, tell) => { for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(ends[at])) tell(steps[at], ends[at]); } });
+  const waits = names.map((_, step) => starting[step] > 0 && !begins[step] ? numberList() : null);
   let halfway = 0;
   waits.forEach((list, step) => { if (list) halfway += starting[step]; });
   if (halfway < UNDER_WAY) return null;

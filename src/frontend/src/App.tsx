@@ -391,6 +391,7 @@ import {
   type Tab,
 } from "./app-logic";
 import { dataClock, logSpan, rememberUnnamedZone, type LogClock, zoneUnnamed } from "./log-clock";
+import { keptFrom, showKeptFrom, watchedSpan } from "./watched-span";
 
 /** The choices a file's steps were put together with, as the column picker starts from them. */
 /** How `sampleNotice` begins. */
@@ -569,6 +570,8 @@ export default function App() {
   // Round OC: names given anew leave nothing out: what is told of the whole log stands.
   const partShown = useMemo(() => filtersActive && appliedFilters !== null && leavesOut(appliedFilters), [filtersActive, appliedFilters]);
   const filterWords = useMemo(() => filtersActive && appliedFilters ? describeFilters(appliedFilters) : [], [filtersActive, appliedFilters]);
+  // Round LM-C355: of cases cut at the edges of a time frame nothing later is known.
+  const wholeSpan = source?.nearSpan ?? source?.span, watched = useMemo(() => { showKeptFrom(filtersActive ? keptFrom(appliedFilters) : null); return filtersActive ? watchedSpan(wholeSpan, appliedFilters) : wholeSpan; }, [filtersActive, wholeSpan, appliedFilters]);
   const exportNames = useMemo(() => logExportNames(sourceHeader, source?.options), [sourceHeader, source?.options]);
   // Round LM-C14: the filters of the log open before this one, offered on it.
   const [carriedFilters, setCarriedFilters] = useState<CarriedFilters | null>(null);
@@ -1916,7 +1919,7 @@ export default function App() {
     onFilter: source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined,
     busy: mining,
     // Round LM-C25: the cases, loaded on a click, say why a path waits and how the cases ending at a step end.
-    cases: { data, logSpan: source?.nearSpan ?? source?.span, hidden: mapActivities.hidden },
+    cases: { data, logSpan: watched, hidden: mapActivities.hidden },
     stepNames: data.activities.map((activity) => activity.name),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   } : undefined, [data, mapActivities, Boolean(source), mining, source?.span]);
@@ -2569,7 +2572,7 @@ export default function App() {
   // Round LM-C13: the statistics tables' workbooks are named after the log ("orders - filtered - variants.xlsx").
   const tableFileBase = exportBaseName(data.dataset, filtersActive);
   // Round QJ, QK: what can be done with cases that Conformance and Behavior found. Another part of the log is analysed anew, and what was found is gone: the cases kept are shown.
-  const foundLog = { logSpan: source?.nearSpan ?? source?.span, busy: mining, fileBase: tableFileBase, onCompareCases: compareCell,
+  const foundLog = { logSpan: watched, busy: mining, fileBase: tableFileBase, onCompareCases: compareCell,
     onFilterCases: source ? (ids: string[], keep: boolean, text: string) => { filterCases(ids, keep, text); selectView("log"); } : undefined };
   const askModel = shownTab === "llm" && <AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} />;
   const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report";
@@ -2592,7 +2595,7 @@ export default function App() {
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
       {data.event_count === 0 && !emptied && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && !emptied && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
-      {!emptied && (shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} wholeId={wholeId} compact={shownTab !== "log"} />}
+      {!emptied && (shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} watched={watched} wholeId={wholeId} compact={shownTab !== "log"} />}
       {source && !mining && !filtersActive && <FilteredFileNotice key={wholeId} name={shownLogName(source.file.name)} cases={data.trace_count} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
@@ -2954,7 +2957,7 @@ export default function App() {
     <LogShownContext.Provider value={{ data, filters: filterWords, allCases: partShown ? source?.totalCases ?? data.trace_count : null }}>
       {shownTab === "log" && (
         <main className="layout-log">
-          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} part={partShown} filterWords={filterWords} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
+          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} part={partShown} filterWords={filterWords} busy={mining} fileBase={tableFileBase} logSpan={watched} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             onKeepPeriod={source ? keepPeriod : undefined} onNearSpan={(nearSpan) => setSource((current) => current && current.nearSpan?.[0] !== nearSpan[0] ? { ...current, nearSpan } : current)}
             wholeId={wholeId}
             onDropSteps={source ? dropSteps : undefined} onFilterSteps={source ? filterSteps : undefined} onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
@@ -2981,7 +2984,7 @@ export default function App() {
       )}
       {shownTab === "dotted" && (
         <main className="layout-log">
-          <WorkOverTimeView data={data} logSpan={source?.nearSpan ?? source?.span} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined}
+          <WorkOverTimeView data={data} logSpan={watched} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined}
             onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} busy={mining} splitRequest={splitRequest} />
           <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined} busy={mining}
             marked={chartCase} onClearMark={() => setChartCase(null)} />
@@ -2995,12 +2998,12 @@ export default function App() {
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsLeftOut.overdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
-            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} onKeepCases={source ? filterCases : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
+            logSpan={watched} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} onKeepCases={source ? filterCases : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
         </main>
       )}
       {shownTab === "rules" && !crowded && (
         <main className="layout-log">
-          <RulesView key={cacheGeneration.current} data={data} logSpan={source?.nearSpan ?? source?.span} busy={mining} onFilterCases={source ? filterCases : undefined} fileBase={tableFileBase} onCompare={compareRule} />
+          <RulesView key={cacheGeneration.current} data={data} logSpan={watched} busy={mining} onFilterCases={source ? filterCases : undefined} fileBase={tableFileBase} onCompare={compareRule} />
         </main>
       )}
       {shownTab === "compare" && !crowded && (
@@ -3015,7 +3018,7 @@ export default function App() {
         </main>
       )}
       {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} filters={filterWords} onPhases={changePhases} onCondition={source ? addCondition : undefined} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.nearSpan ?? source?.span} filtered={partShown} wholeId={wholeId} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined} onTable={(show) => { keepLastTable(shownLogName(data.dataset), { rows: "started:month", columns: null, show }); selectView("tables"); }}/>}
+        logSpan={watched} filtered={partShown} wholeId={wholeId} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined} onTable={(show) => { keepLastTable(shownLogName(data.dataset), { rows: "started:month", columns: null, show }); selectView("tables"); }}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} log={foundLog}/>}
       {shownTab === "conformance" && models.status === "ready" && (
         <main className="layout-log">
@@ -3048,13 +3051,13 @@ export default function App() {
       {shownTab === "resources" && !crowded && (
         <main className="layout-log">
           <Resources key={cacheGeneration.current} onFilterSteps={source ? filterSteps : undefined} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined}
-            onShowOnMap={showOnMap} onShowOverTime={showOverTime} logSpan={source?.nearSpan ?? source?.span} onFilterCases={source ? filterCases : undefined} onCompareHands={compareHands} onChooseColumns={source?.picked && sourceHeader && !source.sample ? () => chooseColumnsAgain(logColumnRoles(sourceHeader, source.options)) : undefined} />
+            onShowOnMap={showOnMap} onShowOverTime={showOverTime} logSpan={watched} onFilterCases={source ? filterCases : undefined} onCompareHands={compareHands} onChooseColumns={source?.picked && sourceHeader && !source.sample ? () => chooseColumnsAgain(logColumnRoles(sourceHeader, source.options)) : undefined} />
         </main>
       )}
       {shownTab === "embeddings" && (
         <main className="layout-log">
           <section className="panel reveal"><div className="panel-head"><h2>Cases like one of them</h2><span className="panel-meta">The same steps in the same order</span></div>
-            <CasesLike key={`${cacheGeneration.current}:${alikeTo ?? ""}`} data={data} asked={alikeTo} logEnd={(source?.nearSpan ?? source?.span)?.[1] ?? null} onFilterCases={source ? filterCases : undefined} busy={mining} />
+            <CasesLike key={`${cacheGeneration.current}:${alikeTo ?? ""}`} data={data} asked={alikeTo} logEnd={watched?.[1] ?? null} onFilterCases={source ? filterCases : undefined} busy={mining} />
           </section>
           <EmbeddingSearch key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} />
         </main>
@@ -3062,7 +3065,7 @@ export default function App() {
       {shownTab === "llm" && <main className="layout-log">
         {/* Round RF: a picture of a view to ask about goes by the page with every setting, as that one takes images. */}
         {visualizationDraft?.generation === cacheGeneration.current ? askModel : <>
-          <AskLog key={cacheGeneration.current} data={data} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null} filtered={partShown} wholeId={wholeId} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} rowsOverdue={rowsLeftOut.overdue} names={exportNames} busy={mining} />
+          <AskLog key={cacheGeneration.current} data={data} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null} filtered={partShown} wholeId={wholeId} logSpan={watched} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} rowsOverdue={rowsLeftOut.overdue} names={exportNames} busy={mining} />
           <Advanced title="With every setting" hint="What the model is told word by word, pictures, tokens and temperature; groups of cases and guesses by a model">{askModel}</Advanced>
         </>}
       </main>}
@@ -3073,7 +3076,7 @@ export default function App() {
       {shownTab === "dfg" && mapOf !== "phases" && <MainStepsOffer data={data} />}
       {shownTab === "dfg" && (
         <main className="layout">
-          {mapOf === "phases" ? <PhaseMap key={cacheGeneration.current} data={data} logEnd={source?.nearSpan?.[1] ?? source?.span?.[1] ?? null} controls={<MapOfSwitch of={mapOf} onChange={setMapOf} />} onPhases={changePhases}
+          {mapOf === "phases" ? <PhaseMap key={cacheGeneration.current} data={data} logEnd={watched?.[1] ?? null} controls={<MapOfSwitch of={mapOf} onChange={setMapOf} />} onPhases={changePhases}
             onCondition={source ? addCondition : undefined} onFilterCases={source ? filterCases : undefined} busy={mining} /> : <><ProcessMap
             controls={logPhases.length > 0 || data.activities.length > FEWEST_STEPS ? <MapOfSwitch of={mapOf} onChange={setMapOf} /> : undefined}
             layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}

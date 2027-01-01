@@ -31,6 +31,9 @@ const DUE = 20, PACE = 0.3;
 /** What the first quarter of the time since then has at least of an even share: a step that is done now and then at first came in slowly, or was always rare. */
 const FROM_THE_START = 0.4;
 
+/** An export of the cases open at some time in a quarter: one in a HUNDRED is over when the others begin to end, and in the first TENTH of the time since then this part of an even share at least. */
+const HUNDRED = 0.01, TENTH = 0.1, AT_ONCE = 0.5;
+
 const kept = sharedSlices<Float64Array>();
 
 /** For each step the day it is new since, where it came in while the log went on; NaN for all that were there from the beginning. */
@@ -50,7 +53,7 @@ function* findNewSince({ names, offsets, steps, ends }: LogCases["table"]): Slic
   } });
   const asked = names.map((_, step) => step).filter((step) => times[step] >= FEWEST && first[step] - from >= Math.max(DAYS * DAY, BEFORE * (to - from)) && to - first[step] >= AFTER * (to - from));
   if (!asked.length) return since;
-  const place = new Int32Array(width).fill(-1), early = asked.map(() => 0), before = asked.map(() => 0), delays: number[][] = asked.map(() => []), endHere = asked.map(() => 0), overBefore = asked.map(() => 0), seen = new Int32Array(asked.length).fill(-1);
+  const place = new Int32Array(width).fill(-1), early = asked.map(() => 0), before = asked.map(() => 0), delays: number[][] = asked.map(() => []), endHere = asked.map(() => 0), overBefore = asked.map(() => 0), lasts = new Float64Array(size).fill(Infinity), seen = new Int32Array(asked.length).fill(-1);
   asked.forEach((step, at) => { place[step] = at; });
   yield* inChunks(size, (start, end) => { for (let index = start; index < end; index++) { for (let at = offsets[index]; at < offsets[index + 1]; at++) {
     const when = ends[at], own = place[steps[at]];
@@ -63,13 +66,21 @@ function* findNewSince({ names, offsets, steps, ends }: LogCases["table"]): Slic
     const last = offsets[index + 1] - 1;
     if (last < offsets[index]) continue;
     asked.forEach((step, other) => { if (steps[last] === step) endHere[other]++; else if (ends[last] < first[step]) overBefore[other]++; });
+    if (!Number.isNaN(ends[last])) lasts[index] = ends[last];
   } });
+  // Until when none of such an export's cases had ended, a few aside; of a log that has all its cases some end from its start on.
+  const fewOver = lasts.slice().sort()[Math.floor(HUNDRED * size)], soon = fewOver + TENTH * (to - fewOver);
+  let overSoon = 0;
+  for (const last of lasts) if (last > fewOver && last <= soon) overSoon++;
+  const noneBefore = overSoon >= AT_ONCE * TENTH * size ? soon : -Infinity;
   let all = 0;
   for (const count of times) all += count;
   asked.forEach((step, at) => {
     const gone = first[step] - from, left = to - first[step], usual = delays[at].sort((a, b) => a - b)[Math.floor(delays[at].length / 2)];
     // Round QB: an export of the cases closed since February has none that was over before: what they end with is not new then.
     if (2 * endHere[at] >= delays[at].length && overBefore[at] < FEWEST) return;
+    // Round LM-C355: nor is what such cases come to halfway.
+    if (first[step] <= noneBefore) return;
     if (delays[at].length >= FEWEST && gone >= LATER * usual && times[step] * gone / left >= DUE && early[at] >= FROM_THE_START * times[step] / 4 && before[at] / gone >= PACE * (all - before[at] - times[step]) / left) since[step] = first[step];
   });
   return since;

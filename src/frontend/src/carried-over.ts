@@ -7,6 +7,7 @@ import type { CaseSpans } from "./case-groups";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { ascending } from "./sorted";
+import { shownKeptFrom } from "./watched-span";
 
 export interface CarriedOver {
   /** The cases by their place in the log. */
@@ -43,8 +44,26 @@ const WAVE = 1.6;
  * before the first one ends; here so many do, and cases of the time after are over so much sooner, that others must have
  * ended before and been left out.
  */
-export const carriedOverSlices = (spans: CaseSpans, table?: FlatCases): Slices<CarriedOver | null> => carriedOf(spans, [table], function* () { const open = yield* findCarried(spans), chosen = table ? yield* findChosen(spans, table) : null; return chosen && chosen.cases.length > 2 * (open?.cases.length ?? 0) ? chosen : open; });
+export const carriedOverSlices = (spans: CaseSpans, table?: FlatCases): Slices<CarriedOver | null> => carriedOf(spans, [table, shownKeptFrom()], function* () { const known = keptFromBefore(spans, shownKeptFrom()); if (known) return known; const open = yield* findCarried(spans), chosen = table ? yield* findChosen(spans, table) : null; return chosen && chosen.cases.length > 2 * (open?.cases.length ?? 0) ? chosen : open; });
 const carriedOf = sharedSlices<CarriedOver | null>();
+
+/** Of the cases shown, one in a HUNDRED may be over before the time they were kept by: a time frame goes by every moment of a case. */
+const HUNDRED = 0.01;
+/** Round LM-C355: "cases ended in June" has of those begun in March only the ones that took three months: known, where the user kept them by that. */
+function keptFromBefore({ first, last, seconds }: CaseSpans, from: number | null): CarriedOver | null {
+  if (from === null) return null;
+  const before: number[] = [];
+  let over = 0;
+  for (let index = 0; index < first.length; index++) { if (first[index] < from) before.push(index); if (last[index] < from) over++; }
+  if (!before.length || over > HUNDRED * first.length) return null;
+  const old = new Set(before);
+  return { cases: Int32Array.from(before), at: from, typical: [medianOf(seconds, seconds.keys()), medianOf(seconds, [...seconds.keys()].filter((index) => !old.has(index)))] };
+}
+/** As the median case duration of the log. */
+function medianOf(seconds: CaseSpans["seconds"], places: Iterable<number>): number {
+  const taken = ascending(Array.from(places, (index) => seconds[index]).filter((value) => !Number.isNaN(value))), half = taken.length >> 1;
+  return taken.length % 2 ? taken[half] : (taken[half - 1] + taken[half]) / 2;
+}
 
 /** A step many cases come to once each, and how many of those begun before its first time must have come to it, held against the others: a step that is new has few of them. */
 const CHOSEN_BY = 0.4, AS_MANY = 0.5, MOST_STEPS = 60;
@@ -98,10 +117,8 @@ function* findCarried({ first, last, seconds }: CaseSpans, surely = false): Slic
   }
   const usual = after.length / (latest - at) * (at - earliest);
   if (sum <= UNLIKELY || before.length > WAVE * usual || surely && !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()) || before.length >= MISSING * usual && (surely || !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()))) return null;
-  // As the median case duration of the log.
-  const median = (places: Iterable<number>) => { const taken = ascending(Array.from(places, (index) => seconds[index]).filter((value) => !Number.isNaN(value))), half = taken.length >> 1; return taken.length % 2 ? taken[half] : (taken[half - 1] + taken[half]) / 2; };
   const old = new Set(before);
-  return { cases: Int32Array.from(before), at, typical: [median(seconds.keys()), median([...seconds.keys()].filter((index) => !old.has(index)))] };
+  return { cases: Int32Array.from(before), at, typical: [medianOf(seconds, seconds.keys()), medianOf(seconds, [...seconds.keys()].filter((index) => !old.has(index)))] };
 
   function endAtOnce(): boolean {
     let end = -Infinity, all = 0, soon = 0;

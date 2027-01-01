@@ -2,6 +2,8 @@
 // longer (over-time.ts), a part of them does (part-changes.ts), they do a step or keep a target more or less often
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
 import { doerCasesWords } from "./change-doers";
+import { amountsNotCutAtEndSlices } from "./cut-at-end";
+import { changeRankSlices } from "./value-changes";
 import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { withDoersSlices } from "./change-doers";
@@ -211,7 +213,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
     times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, order.length ? follows : undefined),
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
-    amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
+    amounts: yield* amountsNotCutAtEndSlices(yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when), (change) => changeRankSlices(change, cases, amounts, measure), cases, when),
   }, cases, ended, periods, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);
   // Round LM-C283: the cases of whoever does the step there is more of are other ones than before.
   const own = new Map(parts.flatMap((part) => part.by === "resource" ? [[part.group, part.group.id.trim().toLowerCase()] as const] : []));

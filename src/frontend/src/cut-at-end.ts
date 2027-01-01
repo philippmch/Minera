@@ -5,12 +5,14 @@
 // patients wait four weeks had ever fewer of them. Nothing had changed. A log that also has the cases still open leaves such weeks out by
 // itself; here each case started since then is held against the ones before that were over within the time it had: where these did it as often,
 // it is the end of the list, and no news. (late-starts.ts does the same where the user sets two groups of cases beside each other.)
+import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import type { CasePeriods } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { deedSlices, type ShareChange } from "./share-changes";
-import { inOrder } from "./sorted";
+import { ascending, inOrder } from "./sorted";
 import { inChunks, type Slices } from "./slices";
+import type { ValueChange } from "./value-changes";
 
 /** A list of cases that are over has less than this part of the running ones to be expected of those that started late. */
 const STILL_RUN = 0.25;
@@ -20,10 +22,23 @@ const MISSING = 0.02, LEFT_OF_IT = 0.5;
 const LENGTHS = 200;
 
 /** Without the changes that only follow from the list's end. */
-export function* notCutAtEndSlices(changes: readonly ShareChange[], { table, running, end }: Pick<LogCases, "table" | "running" | "end">, when: CasePeriods): Slices<ShareChange[]> {
+export const notCutAtEndSlices = (changes: readonly ShareChange[], cases: Pick<LogCases, "table" | "running" | "end">, when: CasePeriods): Slices<ShareChange[]> =>
+  stillSoSlices(changes, ({ deed }) => deed.kind === "target" ? null : deedSlices(deed, cases.table), cases, when);
+
+/** Round LM-C355: what a case is worth as well: the grain of private customers is paid the day it is weighed, and "since the week of 21 Jul the weight is 83% lower" was told of the loads paid in July. `ranks`: each case's rank by the number, NaN without one. */
+export const amountsNotCutAtEndSlices = (changes: readonly ValueChange[], ranks: (change: ValueChange) => Slices<Float64Array>, cases: Pick<LogCases, "table" | "running" | "end">, when: CasePeriods): Slices<ValueChange[]> =>
+  stillSoSlices(changes, function* (change) {
+    const own = yield* ranks(change), sides: [number[], number[]] = [[], []];
+    for (let index = 0; index < own.length; index++) if (when.of[index] >= 0 && !Number.isNaN(own[index]) && change.periods[when.of[index]]?.usable && (!change.group || change.group.holds(index))) sides[when.of[index] >= change.at ? 1 : 0].push(own[index]);
+    // How many lie above what is halfway between the typical case before and since.
+    const [before, since] = sides.map((side) => ascending(side)[side.length >> 1]), between = (before + since) / 2;
+    return own.map((rank) => Number.isNaN(rank) ? NaN : Number(rank > between));
+  }, cases, when);
+
+/** `does`: 1 for each case the change is told of, 0 for the others, NaN for those not counted; null: the change stays. */
+function* stillSoSlices<Change extends { at: number; group: CaseGroup | null; periods: readonly { usable: boolean }[] }>(changes: readonly Change[], does: (change: Change) => Slices<ArrayLike<number>> | null, { table, running, end }: Pick<LogCases, "table" | "running" | "end">, when: CasePeriods): Slices<Change[]> {
   const { offsets, ends, ids } = table, size = ids.length, { of, seconds } = when;
-  const asked = changes.filter(({ deed }) => deed.kind !== "target");
-  if (!asked.length || !Number.isFinite(end)) return [...changes];
+  if (!changes.some((change) => does(change)) || !Number.isFinite(end)) return [...changes];
   const took = inOrder(Float64Array.from({ length: size }, (_, index) => of[index] >= 0 && running[index] !== RUNNING ? seconds[index] : NaN).filter((value) => !Number.isNaN(value)));
   yield;
   if (!took.length || !(took[took.length - 1] > 0)) return [...changes];
@@ -45,21 +60,22 @@ export function* notCutAtEndSlices(changes: readonly ShareChange[], { table, run
     if (running[index] === RUNNING) still++;
   } });
   if (still >= STILL_RUN * due) return [...changes];
-  const kept: ShareChange[] = [];
+  const kept: Change[] = [];
   for (const change of changes) {
-    if (change.deed.kind === "target") { kept.push(change); continue; }
-    const does = yield* deedSlices(change.deed, table), members = change.group, all = new Float64Array(LENGTHS), held = new Float64Array(LENGTHS), since: number[] = [];
+    const told = does(change);
+    if (!told) { kept.push(change); continue; }
+    const own = yield* told, members = change.group, all = new Float64Array(LENGTHS), held = new Float64Array(LENGTHS), since: number[] = [];
     let before = 0, beforeHeld = 0, after = 0, afterHeld = 0, missing = 0;
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       const period = of[index];
-      if (period < 0 || had[index] < 0 || Number.isNaN(seconds[index]) || !change.periods[period]?.usable || members && !members.holds(index)) continue;
-      if (period >= change.at) { after++; afterHeld += does[index]; missing += 1 - (had[index] + 1) / LENGTHS; since.push(had[index]); }
-      else { const own = Math.min(LENGTHS - 1, lengthOf(seconds[index])); before++; beforeHeld += does[index]; all[own]++; held[own] += does[index]; }
+      if (period < 0 || had[index] < 0 || Number.isNaN(seconds[index]) || !change.periods[period]?.usable || Number.isNaN(own[index]) || members && !members.holds(index)) continue;
+      if (period >= change.at) { after++; afterHeld += own[index]; missing += 1 - (had[index] + 1) / LENGTHS; since.push(had[index]); }
+      else { const length = Math.min(LENGTHS - 1, lengthOf(seconds[index])); before++; beforeHeld += own[index]; all[length]++; held[length] += own[index]; }
     } });
     if (!before || !after || missing < MISSING * after) { kept.push(change); continue; }
     for (let at = 1; at < LENGTHS; at++) { all[at] += all[at - 1]; held[at] += held[at - 1]; }
     let expected = 0, counted = 0;
-    for (const own of since) if (all[own]) { expected += held[own] / all[own]; counted++; }
+    for (const time of since) if (all[time]) { expected += held[time] / all[time]; counted++; }
     const share = afterHeld / after, gap = share - beforeHeld / before, left = counted ? share - expected / counted : gap;
     if (Math.sign(left) === Math.sign(gap) && Math.abs(left) >= LEFT_OF_IT * Math.abs(gap)) kept.push(change);
   }

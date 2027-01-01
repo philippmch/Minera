@@ -30,9 +30,9 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
         {unended.slice(0, SHOWN_STEPS).map(({ activity, name, cases }, index) => <span key={activity} title={name}>{index > 0 ? ", " : ""}“{cutName(name)}” ({numberFormat.format(cases)})</span>)}
         {unended.length > SHOWN_STEPS ? ` and ${unended.length - SHOWN_STEPS} more step${unended.length === SHOWN_STEPS + 1 ? "" : "s"}` : ""}.{steps.length > 0 && " "}
       </>}
-      {steps.length > 0 && <>{there > 0 || openRows > 0 ? "The others" : one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : `${one ? "starts" : "start"} at a step most cases come to from an earlier one, less than its usual wait after the start`}:{" "}
+      {steps.length > 0 && <>{there > 0 || openRows > 0 ? "The others" : one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : `${one ? "starts" : "start"} at a step most cases come to from an earlier one${steps.some(({ within }) => !Number.isFinite(within)) ? ", and the log is shorter than many of its cases" : ", less than its usual wait after the start"}`}:{" "}
       {steps.map((step, index) => (
-        <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case ${end ? "went on from" : "came to"} “${step.name}”, it did within ${longDuration(step.within)}`}>
+        <span key={step.activity} title={Number.isFinite(step.within) ? `95% of the ${numberFormat.format(step.goOn)} times a case ${end ? "went on from" : "came to"} “${step.name}”, it did within ${longDuration(step.within)}` : `Later in the log cases come to “${step.name}” from an earlier step`}>
           {index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})
         </span>
       ))}

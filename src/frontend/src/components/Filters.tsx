@@ -901,7 +901,8 @@ export function Filters({
   const [endActivitiesPositive, setEndActivitiesPositive] = useState(true);
   const [timeFrom, setTimeFrom] = useState("");
   const [timeTo, setTimeTo] = useState("");
-  const [timeMode, setTimeMode] = useState<TimeFilterMode>("events");
+  // Round LM-C355: a month picked cut the cases at its edges unless one saw the field beside it.
+  const [timeMode, setTimeMode] = useState<TimeFilterMode>("traces_starting");
   // Round LM-C4: the log's first and last minute on its own clock, as datetime-local values.
   const logStart = span ? clockInputValue(clock, span[0], "down") : undefined;
   const logEnd = span ? clockInputValue(clock, span[1], "up") : undefined;
@@ -2958,16 +2959,17 @@ export function Filters({
                 value={timeMode}
                 onChange={(e) => setTimeMode(e.target.value as TimeFilterMode)}
               >
-                <option value="events">events in the window</option>
-                <option value="traces_contained">cases fully inside</option>
-                <option value="traces_intersecting">cases touching it</option>
                 <option value="traces_starting">cases started in it</option>
                 <option value="traces_completing">cases ended in it</option>
+                <option value="traces_intersecting">cases touching it</option>
+                <option value="traces_contained">cases fully inside</option>
+                <option value="events">only the events in it</option>
               </select>
             </label>
           </div>
 
           {timeMode === "events" && (timeFrom || timeTo) && <small className="filters-hint">A case that runs over the ends of the window loses its events outside it, and reads shorter than it was. To see cases whole, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
+          {timeMode === "traces_contained" && (timeFrom || timeTo) && <small className="filters-hint">A case that takes long rarely fits into the window, so those kept read quicker than usual. To see the long ones too, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
 
           {(columns.length > 0 || numberFieldsUsed || conditions.length > 0) && <div className="filters-subhead">Cases with certain values</div>}
           <ColumnValueFilter look={look} columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
