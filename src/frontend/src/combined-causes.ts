@@ -179,7 +179,7 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   const ruled = new Set(breakdowns.flatMap(({ limits }) => limits?.filter(({ since }) => since === undefined).map(({ step }) => step) ?? []));
   const byRule = ({ causes, comes }: CombinedCause) => comes !== undefined && causes.length > 1 && !comes.again && !comes.after && [comes.step, comes.twin].some((step) => step !== undefined && ruled.has(step)) && comes.held * comes.others > comes.othersHeld * comes.cases;
   // Round SJ: a step that saves cases: 15% of the orders whose payment failed are abandoned with a reminder, 60% without.
-  const helped = (yield* helpingStepSlices(table, read.over, read.periods)).map(({ gate, step, end, cases, held, others, othersHeld, side }): CombinedCause => ({ causes: [{ kind: "undone", step }], ids: idsOf((index) => side[index] === 1, side.length), comes: { step: end, after: gate, last: true, cases, held, others, othersHeld } }));
+  const helped = (yield* helpingStepSlices(table, read.over, read.periods)).map(({ gate, step, end, passing, cases, held, others, othersHeld, side }): CombinedCause => ({ causes: [{ kind: "undone", step }], ids: idsOf((index) => side[index] === 1, side.length), comes: { step: end, after: gate, ...(!passing && { last: true as const }), cases, held, others, othersHeld } }));
   return [...gaps, ...helped, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byOneNumber(pair, kinds, read, table) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)).filter((pair, place, kept) => !kept.slice(0, place).some((other) => sameHours(pair, other))), ...again];
 }
 

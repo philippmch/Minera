@@ -1287,19 +1287,20 @@ function widestStep(values: readonly (readonly number[])[], traces: readonly Tra
 
 function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<string, ColumnFacts>, traces: readonly Trace[], valueOf: (entry: AttributeBreakdown) => (index: number) => string | null | undefined, spanOf: (index: number) => number): Slices<AttributeBreakdown[]> {
   const size = traces.length, factOf = ({ level, key }: AttributeBreakdown) => facts.get(`${level}:${key}`)!;
+  // Round SK: between one column and the next the page may answer: five cases of 170,000 events each are one piece of work for each of them, 15 seconds in all.
   // Round LM-C69: a step's code and a row's number say again which step it is: every case that goes through has them.
   for (const entry of result) if (entry.level === "event" && (factOf(entry).ofStep || entry.key === SEEN_UNTIL)) entry.restates = "step";
   // Round LM-C175: nor does the step before, as a change's "Status From" has it: that cases with "Waiting for material" there on "In progress"
   // take longer is that they went through it.
-  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
-  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.numeric && !entry.dates && !entry.list && saysStepLength(traces, entry.key)) entry.restates = "duration";
-  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case";
+  for (const entry of result) { yield; if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step"; }
+  for (const entry of result) { yield; if (!entry.restates && entry.level === "event" && !entry.numeric && !entry.dates && !entry.list && saysStepLength(traces, entry.key)) entry.restates = "duration"; }
+  for (const entry of result) { yield; if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case"; }
   // Round LM-C221: nor is the number an item has on its order: "15% of the cases with Position “00010” …" is told of every order's first item.
   if (result.some((entry) => entry.level === "event" && !entry.perCase && !entry.restates && !entry.dates)) {
     const parts = yield* casePartSlices(traces), counted = parts && countsParts(parts) ? result.find(({ level, key }) => level === "event" && key === parts.column) : undefined;
     if (counted && !counted.restates) counted.restates = "case";
   }
-  for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && namesVariants(traces, entry.level, entry.key)) entry.restates = "path";
+  for (const entry of result) { yield; if (!entry.restates && !entry.dates && !entry.list && namesVariants(traces, entry.level, entry.key)) entry.restates = "path"; }
   // Round OX: nor does what only counts how far a case got, as a prescription's fill or a trial's visits.
   for (const entry of result) if (!entry.restates && entry.level === "event" && factOf(entry).countsOn && !saysWay(entry.key)) entry.restates = "step";
   // Round LM-C227: of "GroupID" 103 and "GroupName" Desktop the one with words is told.
@@ -1328,7 +1329,7 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   for (const entry of result) if (!entry.restates && (entry.level === "case" ? holdsTime(entry.key) : timeBetweenSteps(entry.key))) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
   // Round LM-C327: nor that the first of a case's blocks lies in the processor until all of them are out.
-  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && entry.values.length > 1 && numbersPieces(traces, entry.key)) entry.restates = "piece";
+  for (const entry of result) { yield; if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && entry.values.length > 1 && numbersPieces(traces, entry.key)) entry.restates = "piece"; }
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(entry), spanOf, 1000, false, isPrice(entry)))) entry.restates = "duration";
   yield* saysTimeApartSlices(result.filter((entry) => !entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase) && (MEASURED_TIME.test(entry.key.replace(/_/g, " ")) || TOOK.test(spacedKey(entry.key)))), traces, valueOf);

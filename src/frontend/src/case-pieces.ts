@@ -14,6 +14,8 @@ const GOES_ON = 0.5;
 
 export function numbersPieces(traces: readonly Trace[], key: string): boolean {
   const every = Math.max(1, Math.ceil(traces.length / LOOKED)), first = new Map<string, number>();
+  // Round SK: so many cases must have several; five of 170,000 rows were gone through for it, each row's number with those before it copied.
+  if (traces.length < CASES) return false;
   let having = 0, several = 0, onward = 0, rounds = 0, apart = 0;
   for (let index = 0; index < traces.length; index += every) {
     const steps = new Map<number, string[]>(), stands = new Map<string, Set<number>>();
@@ -22,7 +24,8 @@ export function numbersPieces(traces: readonly Trace[], key: string): boolean {
       if (!value) continue;
       // "A1", "A1-2", "3": a number, with a letter or two of the part it is of.
       if (!/^[A-Z]{0,2}\d{1,5}(?:[-./][A-Z]?\d{1,3})*$/i.test(value)) return false;
-      steps.set(event.activity, [...steps.get(event.activity) ?? [], value]);
+      const own = steps.get(event.activity);
+      if (own) own.push(value); else steps.set(event.activity, [value]);
       stands.set(value, (stands.get(value) ?? new Set()).add(event.activity));
     }
     if (!stands.size) continue;

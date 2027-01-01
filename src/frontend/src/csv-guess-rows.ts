@@ -6,7 +6,7 @@
 //
 // Round LM-C196: and a table sorted by case starts with a handful of cases where these are long (`longCases`).
 import { csvRecords, csvHeaderNames } from "./app-logic";
-import { amountNamed, caseNamed, looksLikeDate, partOfTimeNamed, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
+import { amountNamed, caseNamed, kindOfCaseNamed, looksLikeDate, ownerNamed, partOfTimeNamed, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 
 /** Rows looked at at first, and how much of the file is read where they are not enough. */
@@ -27,11 +27,22 @@ export function lonelyCases(names: readonly string[], rows: readonly (readonly s
   const named = names.flatMap((name, at) => (caseNamed(name) || subjectNamed(name) || ACCOUNT.test(name)) && !personNamed(name) ? [at] : []);
   // Round LM-C297: nothing called for a case, but numbers that all look alike and hardly come back: New York's inspections go by "CAMIS",
   // in no order, and the five kinds of violation were the cases.
-  if (!named.length) return names.flatMap((name, at) => personNamed(name) || amountNamed(name) || partOfTimeNamed(name) || !(filled => filled && ofOneKind(filled))(hardlyBack(at)) ? [] : [at]);
+  // Round SK: nor is what sort of order it is or whose it is ("Order type", "Vendor no.") the case beside such numbers: 105,000 order lines under "PO line" opened as
+  // one case for each of five companies, and the page stood still for fourteen seconds over cases of 170,000 events.
+  const back = (at: number) => { const filled = values(rows, at).filter(Boolean), kinds = new Set(filled).size; return kinds < filled.length * (kinds <= KINDS ? ALONE : OFTEN); };
+  if (named.every((at) => kindOfCaseNamed(names[at]) || ownerNamed(names[at]) || CUSTOMER.test(names[at]) || !caseNamed(names[at]) && back(at))) {
+    const codes = names.flatMap((name, at) => named.includes(at) || personNamed(name) || amountNamed(name) || partOfTimeNamed(name) || surelyStep(name) || !(filled => filled && ofOneKind(filled))(hardlyBack(at)) ? [] : [at]);
+    if (codes.length || !named.length) return codes;
+  }
   return named.filter((at) => hardlyBack(at));
 }
+/** Round SK: so few different values in the first rows are kinds, places or companies. */
+const KINDS = 20;
+/** Of more than that, as many as this share of the rows: forty ledger accounts in 200 rows. */
+const OFTEN = 0.35;
+const CUSTOMER = /customer|client|kunde|debitor/i;
 /** Whether these are codes of one form, six letters and digits or more, as only numbers given to something are. */
-const ofOneKind = (filled: readonly string[]) => new Set(filled.map((value) => value.length)).size <= 2 && filled.every((value) => /^(?=(?:.*\d){4})[A-Z\d-]{6,}$/i.test(value) && !looksLikeDate(value));
+const ofOneKind = (filled: readonly string[]) => new Set(filled.map((value) => value.length)).size <= 2 && filled.every((value) => /^(?=(?:.*\d){4})[A-Z\d]+(?:[-/_. ]{1,3}[A-Z\d]+)*$/i.test(value) && value.length >= 6 && !/^\d+\.\d+$/.test(value) && !looksLikeDate(value));
 
 /** The rows of the cases that come back, in the file's order: as many cases as fill ROWS rows; null where none of the columns does. */
 export function rowsOfCases(rows: readonly string[][], columns: readonly number[]): string[][] | null {

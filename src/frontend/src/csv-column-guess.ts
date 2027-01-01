@@ -202,6 +202,8 @@ export const caseNamed = (name: string) => {
 };
 /** Round LM-C112: what kind of case it is ("Order type", "Auftragsart", "Case Status"), not which one: a log of invoices opened with its two order types for cases. */
 const KIND_OF_CASE = /(?:type|typ|kind|status|state|category|kategorie|class|klasse|priority|prioritat|channel|kanal|reason|grund|diagnos(?:is|es?|en|i|tic|tico)|(?:^|[^a-z]|[gs])art)$/;
+/** Round SK: for the rows the columns are guessed by (csv-guess-rows.ts). */
+export const kindOfCaseNamed = (name: string) => KIND_OF_CASE.test(folded(name).trim());
 /** Round LM-C134: "line_no", "Position Nr", "Attempt number": where, or the how manieth, not which case. Round LM-C141: "SiteNumber" of a clinical trial. */
 const PLACE_NUMBER = /(^|[^a-z])(?:line|linie|row|zeile|pos|position|step|schritt|seq|sequence|attempt|version|rev|revision|page|seite|site|station|machine|maschine|room|raum|bed|gate|phone|telefon|tel|fax|zip|postal)[ _-]?(?:no|nr|num|number|nummer)$/;
 /** Round LM-C118: "Chargé de dossier", "Gestionnaire du dossier" are people. */
@@ -480,6 +482,8 @@ function clinicalRoles(names: readonly string[], rows: readonly string[][]): Csv
 
 /** Whose a case is, many of which one has. */
 const OWNER_ID = /customer|client|account|vendor|supplier|partner|company|kunde|lieferant|firma/;
+/** Round SK: whom it was bought from or for what it was booked ("Vendor no.", "Cost centre no."): one has many orders. */
+export const ownerNamed = (name: string) => hinted(name, /vendor|supplier|company|partner|material|artikel|lieferant|kreditor|fournisseur|proveedor|fornitore|cost[ _-]?cent(?:er|re)|kostenstelle|profit[ _-]?cent(?:er|re)/);
 
 /** Round LM-C133: "resource" of a payment service's answer says what each record is ("payment" on every row), not who did it. */
 const RECORD_KIND = /^(?:payment|order|refund|invoice|customer|subscription|charge|capture|mandate|settlement|shipment|event|ticket|issue|contact|deal|record|item)s?$/i;
@@ -838,7 +842,9 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round SB: nor is what each numbered request is about: 130,000 repairs ("service_request" SR0000001) of 9,000 lifts opened as 9,000 cases of 122 events, by "lift_id".
     const dealings = repeating.filter(column => DEALING.test(folded(column.name).trim()) && numbered(column) && column.filled >= most * 0.9 && !personNamed(column.name));
     const askedOf = (column: ColumnProfile) => whichCase(column.name) && !WHOLE_CASE.test(folded(column.name)) && !DEALING_ID.test(folded(column.name).trim()) && !hinted(column.name, DEALING_PART) && dealings.some(other => other !== column && other.distinct >= column.distinct && within(rows, other.index, column.index)) ? 3 : 0;
-    const score = (column: ColumnProfile) => machine(column) - askedOf(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
+    // Round SK: nor is whom an order line was bought from, though "Vendor no." is a number and "PO line" none by its name, where each line has one vendor and a vendor many lines.
+    const boughtFrom = (column: ColumnProfile) => ownerNamed(column.name) && wholes.some(other => other !== column && !ownerNamed(other.name) && other.distinct > column.distinct && within(rows, other.index, column.index)) ? 3 : 0;
+    const score = (column: ColumnProfile) => machine(column) - askedOf(column) - boughtFrom(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
