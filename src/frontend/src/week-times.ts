@@ -114,6 +114,8 @@ const LONGER = 1.25;
 const LESS = 0.5, ALONE = 0.25;
 /** Round LM-C288: of those of one kind at some hours, how many of another kind there may be for the kind to be alone there. */
 const HARDLY_ANY = 0.05;
+/** Round SR: how much smaller the part somebody does of what came at some hours must be than of the rest for it to be what the others left. */
+const LEFT_OVER = 0.7;
 /** Round LM-C214: the times one of the others needs on either side to be held against their own. */
 const OF_ANOTHER = 8;
 /** Six hours, or two days, with less than this share of what is done are a pause. */
@@ -549,10 +551,20 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       continue;
     }
     if (!(rest[0] - rest[1] <= (item.night || what.who >= staff ? ALONE : LESS) * (longer[0] - longer[1])) || item.night && sides.some((side) => side.length < FEWEST)) continue;
+    if (what.kind === "wait" && what.who < staff && window.unit === "hour" && leftOver(ours, sides)) continue;
     if (what.who < staff && !(alikeOthers(what.who, all, places, window, lasted) <= LESS * (longer[0] - longer[1]))) continue;
     others.set(item, rest);
     if (rest[0] - rest[1] <= ALONE * (longer[0] - longer[1])) alone.add(sameTimes(from, step, window.unit));
     yield;
+  }
+  /**
+   * Round SR: "From “Final inspection” to “Packing” it typically takes 7.4 hours with Op 01 where “Final inspection” is between 16:00 and 4:00, 1.5 hours at other times;
+   * with the others 1.8 hours either way", of a factory in three shifts: Op 01 has the early one, and of what was inspected at night they only get what the night
+   * shift left. Whoever has work of their own waiting for them gets as much of what came at those hours as of the rest.
+   */
+  function leftOver(ours: readonly { length: number }[], sides: readonly { length: number }[]): boolean {
+    const [then, otherwise] = ours.map(({ length }, side) => length / (length + sides[side].length));
+    return then <= LEFT_OVER * otherwise;
   }
   /**
    * Round LM-C214: how much longer it takes the typical one of the others then, each held against their own other times. "17 hours with Sven

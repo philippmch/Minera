@@ -263,7 +263,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (known) differing++;
       const split = (usable: readonly number[], errors: number) => {
         const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]);
-        const point = has.length < 4 ? null : changePoint(pick(mine.cases), pick(mine.sums), pick(mine.squares), errors, wide);
+        const point = has.length < 4 ? null : changePoint(pick(mine.cases), pick(mine.sums), pick(mine.squares), errors, wide, values[one].kind === "time" ? "more" : "either");
         // A few cases that happen to lie close together make their own spread small: that of both sides together counts too.
         // Round LM-C222: and an average of 22 cases needs more than one of a hundred: "Since Mar cases with Amount under 220,000 wait 5 days, 2.9 before" was luck.
         const own = point && [has.slice(0, point.at), has.slice(point.at)].reduce((sum, side) => sum + varianceOf(mine, one, side), 0);

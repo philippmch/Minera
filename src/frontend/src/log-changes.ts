@@ -7,6 +7,7 @@ import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./at
 import { withDoersSlices } from "./change-doers";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withHoursSlices } from "./change-hours";
+import { clockColumnSlices } from "./clock-columns";
 import { closesCases } from "./closing-step";
 import { allButSparedSlices, changeBesidesSlices, sparedWords, type ChangeBesides } from "./change-besides";
 import { tellsHowFarSlices } from "./as-soon";
@@ -177,9 +178,11 @@ function withoutStepsAgain(parts: readonly LogPart[], breakdowns: readonly Attri
 }
 
 /** The parts of the log a change may be in; those of its columns; and which of them are ranges of an amount. */
-function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], when: CasePeriods, amount: ChosenAmount | null, measure: SpanMeasure) {
+function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], when: CasePeriods, amount: ChosenAmount | null, measure: SpanMeasure, clock: LogClock) {
   // Round SB: two offices put together are one part of the log, before that day and since.
-  const { found: successions, groupings } = yield* valueSuccessionSlices(yield* partGroupingSlices(traces, table, breakdowns), when, (yield* caseSpanSlices(table, when.measure ?? measure)).first);
+  // Round SR: and that fewer steps are done by the night shift is what comes of a change, and says when they are done.
+  const byClock = yield* clockColumnSlices(traces, table, breakdowns, clock);
+  const { found: successions, groupings } = yield* valueSuccessionSlices(yield* partGroupingSlices(traces, table, byClock.size ? breakdowns.filter(({ key, level }) => level !== "event" || !byClock.has(key)) : breakdowns), when, (yield* caseSpanSlices(table, when.measure ?? measure)).first);
   const { of, periods } = when, parts = yield* withSameWorkSlices(withoutStepsAgain(yield* logPartSlices(groupings, traces.length), breakdowns, traces.length), table, of, periods.length, running);
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
   const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
@@ -191,7 +194,7 @@ function* changeParts(traces: readonly Trace[], { table, running }: LogCases, br
 function* withTargets(found: LogChanges, traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[], amount: ChosenAmount | null): Slices<LogChanges> {
   const cases = yield* underNewNames(yield* countedOfSlices(given)), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return found;
-  const { columns, ofAmount } = yield* changeParts(traces, cases, breakdowns, when, amount, measure), targets = yield* targetChangeSlices(results, columns, when);
+  const { columns, ofAmount } = yield* changeParts(traces, cases, breakdowns, when, amount, measure, clock), targets = yield* targetChangeSlices(results, columns, when);
   return targets.length ? { ...found, targets: yield* targetOriginsSlices(targets, found.causes ?? [], cases, when, results, new Set(columns.filter(ofAmount).map(({ group }) => group))) } : found;
 }
 
@@ -204,7 +207,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C166: `ended` holds the durations of the cases that did not leave off on the way, where cases do so all along it, and `timed` those cases only.
   const leavers = yield* leaverSlices(cases.table, cases.running), some = <T extends Int16Array | Float64Array>(values: T, none: number): T => leavers ? values.map((value: number, index: number) => leavers.left[index] ? none : value) as T : values;
   const ended: CasePeriods = leavers ? { ...when, seconds: some(when.seconds, NaN) } : when, timed: CasePeriods = leavers ? { ...ended, of: some(when.of, -1), ended: true } : when, marked = leavers ? { ended: true as const } : {};
-  const all = yield* changeParts(traces, cases, breakdowns, when, amount, measure), { amounts, ofAmount } = all;
+  const all = yield* changeParts(traces, cases, breakdowns, when, amount, measure, clock), { amounts, ofAmount } = all;
   // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
   const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), columns = all.columns.filter(lasting), parts = yield* allButSparedSlices(periods, all.parts.filter((part) => lasting(part) && !saysOnlyOver(part)), columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.

@@ -7,6 +7,7 @@ import { BEFORE, SINCE, spanHoldsSlices, type SideOf } from "./as-soon";
 import { handsText, type NewHands } from "./change-hands";
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
+import { kindColumns, NO_VALUE } from "./case-columns";
 import { RUNNING } from "./case-target";
 import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint, fewMake, halfWords } from "./group-overview";
@@ -57,9 +58,14 @@ export interface PartChange {
 const ERRORS = 4.5, TOLD = 3;
 /** Round SJ: the part of the cases of a person and of a column's value of the same name that must be both, for the column to be told. */
 const SAME_ONES = 0.85;
+/** Round SR: how much of what a part changed beyond the others must be left without the period that speaks for it most. */
+const STAYS_BESIDE = 0.35;
+/** Of one kind the others there must be in each period, and the part of its cases that must be of such kinds. */
+const BESIDE = 5, SHARED = 0.8;
 /** Of a step's change, how much there may be among the cases outside a column's part for it to lie in that part. */
 const STILL = 0.25;
 
+interface Candidate { part: LogPart; own: Sums; rest: Sums; usable: number[]; start: number; gap: number; weight: number }
 interface Sums { timed: number[]; sums: number[]; squares: number[]; still: number[]; all: number[]; }
 
 /** The parts of the log whose cases take longer or shorter since some period while the others do not, the clearest first. */
@@ -85,14 +91,43 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     const part = averages(own), others = averages(rest), gap = part.mean[1] - part.mean[0], beside = others.mean[1] - others.mean[0];
     return { ...part, others, gap, beside, weight: Math.abs(gap - beside) / Math.sqrt(part.spread + others.spread) };
   };
+  /**
+   * Round SR: a lathe stood still for five days of April, and since May all shafts and gears wait longer for the furnace: "Since Apr 2026 cases with Machine “CNC-02”
+   * take 9 hours longer, 3.9 of them between “Cutting” and “Turning”" was both in one, as the housings among the other cases see neither a lathe nor the furnace.
+   * Beside others of the same kinds, column by column, some of the change must be left without the period that speaks for it most.
+   */
+  function* lastsBeside({ part, own, rest, usable, start, gap }: Candidate): Slices<boolean> {
+    const more = gap - held(own, rest, usable, start).beside, way = Math.sign(more), before = usable.filter((at) => at < start), since = usable.filter((at) => at >= start && own.timed[at] > 0);
+    const left = (theirs: (at: number) => number): boolean => {
+      const apart = (among: readonly number[]) => { const seen = among.filter((at) => own.timed[at] > 0 && !Number.isNaN(theirs(at))), cases = seen.reduce((sum, at) => sum + own.timed[at], 0); return seen.reduce((sum, at) => sum + own.sums[at] - own.timed[at] * theirs(at), 0) / cases; };
+      const usual = apart(before), further = (at: number) => way * (apart([at]) - usual) * own.timed[at], furthest = since.reduce((one, at) => further(at) > further(one) ? at : one, since[0]);
+      const rest = way * (apart(since.length < 2 ? since : since.filter((at) => at !== furthest)) - usual);
+      return Number.isNaN(rest) || rest >= STAYS_BESIDE * Math.abs(more);
+    };
+    if (!left((at) => rest.sums[at] / rest.timed[at])) return false;
+    const members = new Uint8Array(size), count = periods.length;
+    for (const index of part.cases) members[index] = 1;
+    for (const { of: kind, values } of kindColumns(table.columns, table.people?.names ?? []).filter((column) => column.tells && !column.late && table.columns!.get(part.by) !== column)) {
+      const width = values.length, cases = new Float64Array(width * count), sums = new Float64Array(width * count), mine = new Float64Array(width);
+      yield* inChunks(size, (from, until) => { for (let index = from; index < until; index++) {
+        const value = kind[index], at = of[index];
+        if (value === NO_VALUE || at < 0 || told[index]) continue;
+        if (members[index]) mine[value]++; else if (!Number.isNaN(seconds[index])) { cases[value * count + at]++; sums[value * count + at] += seconds[index]; }
+      } });
+      // Of the kinds that others have as well in every period.
+      const shared = values.map((_, value) => value).filter((value) => mine[value] > 0 && usable.every((at) => cases[value * count + at] >= BESIDE)), all = shared.reduce((sum, value) => sum + mine[value], 0);
+      if (all >= SHARED * mine.reduce((one, other) => one + other, 0) && !left((at) => shared.reduce((sum, value) => sum + mine[value] * sums[value * count + at] / cases[value * count + at], 0) / all)) return false;
+    }
+    return true;
+  }
   const whole = yield* tally(null, every);
   let parts = [...all];
   const found: PartChange[] = [];
   while (found.length < TOLD && parts.length) {
-    const again: LogPart[] = [], likely: { part: LogPart; own: Sums; rest: Sums; usable: number[]; start: number; gap: number; weight: number }[] = [], left = found.length ? yield* tally(null, told) : whole;
+    const again: LogPart[] = [], likely: Candidate[] = [], left = found.length ? yield* tally(null, told) : whole;
     for (const part of parts) {
       const own = yield* tally(part.cases, told), rest = without(left, own), usable = usableOf(own, rest);
-      const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS);
+      const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS, undefined, "more");
       if (!split || !enoughFor(split.cases, split.mean)) continue;
       again.push(part);
       const start = usable[split.at], { gap, beside, weight, others } = held(own, rest, usable, start);
@@ -104,6 +139,7 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     likely.sort((a, b) => b.weight - a.weight);
     let best: { change: PartChange; part: LogPart } | null = null;
     for (const item of likely) {
+      if (!(yield* lastsBeside(item))) continue;
       const change = yield* changeOf(item);
       if (change) { best = { part: item.part, change }; break; }
     }

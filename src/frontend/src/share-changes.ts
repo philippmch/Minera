@@ -25,6 +25,7 @@ import { shareText } from "./share-words";
 import { sameEndSlices } from "./same-ends";
 import { partOrderSlices } from "./part-orders";
 import { newSinceSlices } from "./new-steps";
+import { hadBegunBefore, onlyOtherKinds } from "./value-after";
 import { inChunks, type Slices } from "./slices";
 
 /** What a case does or does not: goes through a step, does it more than once, or keeps a target; round LM-C105: or is one with a column's value; round LM-C115: or goes through without staff (system-work.ts; `words`: "without a person"), or does `step` before `then`; round LM-C123: or goes no further than a step (`ends`). */
@@ -148,8 +149,12 @@ export interface Deeds {
   wholeFirst?: true;
   /** Round OX: the cases it is asked of again, with those from before read as soon after they began (or came to the step `from`) as the file was made after the later ones; and of which deeds: a customer's country is the same on any day, a status is not. */
   soon?: { table: LogCases["table"]; end: number | undefined; from?: number; of?: (deed: number) => boolean };
+  /** Round SR: the place among a case's events of the first one that does it, NO_CASE_EVENT without one (value-after.ts). */
+  firstAt?: (deed: number, index: number) => number;
 }
 
+/** No event of a case. */
+export const NO_CASE_EVENT = -1;
 /** Cases by period, those still open, and for each deed (`deed * periods + period`) those that do it, those of them still open, those that have not and may yet, and how many of those over may after all. */
 export interface Tally { all: Float64Array; open: Float64Array; held: Float64Array; heldOpen: Float64Array; yet: Float64Array; coming: Float64Array; }
 
@@ -230,7 +235,9 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
         // Where more do it, those still open count as cases that do not; where fewer do, as cases that do.
         const might = known ? does : usable.map((at, place) => does[place] + own.yet[deed * count + at]);
         if (might.reduce((one, other) => one + other, 0) < HOLDERS || total === sum(own.all, usable)) continue;
-        const splitBy = (errors: number) => { const more = changePoint(all, does, does, errors, wide), fewer = more && more.mean[1] > more.mean[0] ? null : changePoint(all, might, might, errors, wide); return more && more.mean[1] > more.mean[0] ? more : fewer && fewer.mean[1] < fewer.mean[0] ? fewer : null; };
+        // Round SR: the last period speaks by itself only where no later one that is nearly over says more.
+        const last = !known && !early && over(deed, MAY_YET).length > usable.length ? null : "either";
+        const splitBy = (errors: number) => { const more = changePoint(all, does, does, errors, wide, last), fewer = more && more.mean[1] > more.mean[0] ? null : changePoint(all, might, might, errors, wide, last); return more && more.mean[1] > more.mean[0] ? more : fewer && fewer.mean[1] < fewer.mean[0] ? fewer : null; };
         const differs = rest !== null && differ(own, rest, deed, usable), sure = splitBy(errors), split = sure ?? (differs ? splitBy(ERRORS_SINCE) : null);
         if (differs && !counted) { differing++; counted = true; }
         if (!split || Math.min(...split.cases) < FEWEST || Math.max(split.mean[0] * split.cases[0], split.mean[1] * split.cases[1]) < HOLDERS) continue;
@@ -274,7 +281,7 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
       .reduce((one, item) => place(item.deed) < place(one.deed) ? item : one, strongest);
     // Round LM-C305: "79% go through “Request Sent”, 95% before; 21% go through “Cancelled by ILL Staff”, 5% before": the news is what as many more cases come to instead.
     const best = clearest(nearest.gap < 0 && deeds.deeds[nearest.deed].kind === "through" ? pool.filter((item) => item.part === nearest.part && deeds.deeds[item.deed].kind === "through" && item.gap > 0 && item.after[0] === nearest.after[0] && Math.abs(item.gap + nearest.gap) <= AS_MANY_MORE * -nearest.gap && item.weight >= NEARLY_AS_SURE * nearest.weight) : []) ?? nearest;
-    if (!(yield* holds(best))) { candidates = candidates.filter((item) => item !== best); continue; }
+    if (best.part && deeds.firstAt && (hadBegunBefore(best.part, deeds.firstAt, best.deed) || onlyOtherKinds(best.part, best, deeds, when)) || !(yield* holds(best))) { candidates = candidates.filter((item) => item !== best); continue; }
     const there = best.part ? null : yield* whereOf(best), finding = yield* described(best, deeds, when, told);
     found.push(there ? { ...finding, within: { group: there.part.group, shares: there.shares } } : finding);
     if (found.length === most) break;
@@ -455,6 +462,8 @@ export function* stepDeedSlices({ table, running, later, goOn, end }: Pick<LogCa
   return {
     deeds, counts: (index) => !cut[index], open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(does[at]); }, lists: { until, does }, later: true, soon: { table, end }, ...(ahead ? { ahead } : {}),
     place: (deed) => { const { step } = deeds[deed] as { step: number }; return places[step] / through[step]; },
+    // Of one done again the last time counts.
+    firstAt: (deed, index) => { const asked = deeds[deed] as { kind: string; step: number; times?: number }, many = asked.kind === "again" ? asked.times ?? 2 : 1; for (let at = offsets[index], met = 0; at < offsets[index + 1]; at++) if (steps[at] === asked.step && ++met === many) return at - offsets[index]; return NO_CASE_EVENT; },
   };
 }
 
@@ -671,7 +680,9 @@ export function* kindDeedSlices({ table, running, end }: Pick<LogCases, "table" 
   yield;
   return {
     soon: { table, end, of: (deed) => saysOutcome(kept[deed].by.replace(/^(?:case|event):/, "")) },
-    deeds: kept.map(({ group }): CaseDeed => ({ kind: "of", group })), idle: (deed, part) => kept[deed].by === part.by, by: (deed) => kept[deed].by, known: (deed) => fixed.has(kept[deed].by), wholeFirst: true, counts: () => true, open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(has[at]); }, lists: { until, does: has },
+    deeds: kept.map(({ group }): CaseDeed => ({ kind: "of", group })), idle: (deed, part) => kept[deed].by === part.by,
+    firstAt: (deed, index) => { const { inEvent, holds } = kept[deed].group; if (!inEvent || !holds(index)) return NO_CASE_EVENT; for (let event = 0; event < table.offsets[index + 1] - table.offsets[index]; event++) if (inEvent(index, event)) return event; return NO_CASE_EVENT; },
+    by: (deed) => kept[deed].by, known: (deed) => fixed.has(kept[deed].by), wholeFirst: true, counts: () => true, open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(has[at]); }, lists: { until, does: has },
   };
 }
 

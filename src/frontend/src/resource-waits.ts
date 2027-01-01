@@ -155,6 +155,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
   // Round LM-C140: nor is a surgeon slow whose operations are all hips: held against each other are the cases of one kind,
   // column by column. Where nobody else has that kind it is the kind that takes longer, and Cases by attribute says so.
   // Round LM-C205: nor is a radiologist who is given the large scans: held against each other are the cases with as much to do.
+  const typical = (lists: readonly number[][]) => middleOf(ascending(lists.flat()));
   if (found.length) {
     const { starts, offsets, columns } = table, counts = countsOfCases(table.amounts).flatMap(({ label, sizes }) => { const of = alikeInSize(sizes); return of ? [{ label, sizes, of }] : []; }), kinds = kindColumns(columns, people.names);
     interface Done { who: number[]; when: number[]; seconds: number[]; worked: number[]; before: number[]; cases: number[]; work: Map<number, number[]>; waited: Map<number, number[]>; }
@@ -164,11 +165,10 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
       const step = asked.get(steps[at]), who = people.of[at];
       if (!step || who < 0 || apart.has(people.names[who])) return;
       while (offsets[index + 1] <= at) index++;
-      step.who.push(who); step.when.push(table.ends[at]); step.seconds.push(seconds); step.worked.push(seconds - (Number.isNaN(wait) ? 0 : wait)); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
+      step.who.push(who); step.when.push(starts && starts[at] < table.ends[at] ? starts[at] : table.ends[at]); step.seconds.push(seconds); step.worked.push(seconds - (Number.isNaN(wait) ? 0 : wait)); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
       if (starts && starts[at] < table.ends[at]) put(step.work, who, Math.max(0, measure(starts[at], table.ends[at])));
       if (starts && !Number.isNaN(wait)) put(step.waited, who, wait);
     });
-    const typical = (lists: readonly number[][]) => middleOf(ascending(lists.flat()));
     for (const { step, others, weight, people: told, work: onlyWork } of found) {
       if (onlyWork && slow.some((item) => item.step === step && item.work)) continue;
       const done = asked.get(step)!, { who, before, cases, work, waited } = done, seconds = onlyWork ? done.worked : done.seconds, slower = new Set(told.map((person) => person.who));
@@ -181,9 +181,10 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
         if (size < LARGER * othersSize || times.typical < LARGER * times.others) return null;
         return { step, name: people.names[person.who], ...times, of: label, size, othersSize, ...(done && theirs.length ? { work: true } as const : {}), weight: (person.typical - others) * person.times };
       };
-      let stays = told;
+      let stays: readonly (typeof told)[number][] = told;
       // Round LM-C206: the counts first: whoever is no longer slow beside jobs of one size gets the larger ones, which Resources says.
       const byKind: { kindOf: (at: number) => number; count?: (typeof counts)[number]; column?: { label: string; values: readonly string[] } }[] = [...counts.map((count) => ({ kindOf: (at: number) => count.of[cases[at]], count })), { kindOf: (at) => before[at] }, ...kinds.map(({ of, label, values }) => ({ kindOf: (at: number) => of[cases[at]], column: { label, values } }))];
+      stays = yield* notByTheirHours(stays, done, seconds, others);
       const only = new Map<number, NonNullable<SlowHands["only"]>>();
       for (const { kindOf, count, column } of byKind) {
         if (!stays.length) break;
@@ -243,6 +244,30 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
       if (said) slow.splice(one, 1);
     }
   }
+  /**
+   * Round SR: "“Hardening” waits longer for Op 12 (typically 11 hours), Op 15 (11 hours), Op 09 (10 hours) and 15 more than for the others who do it (6.7 hours)": the
+   * furnace is filled at 6:00, and the 18 are who has the early shift. So everybody's times are held against those of what is done at the same hour of the day, by
+   * all others who do it then.
+   */
+  function* notByTheirHours<T extends { who: number; typical: number; times: number }>(told: readonly T[], { who, when }: { who: readonly number[]; when: readonly number[] }, seconds: readonly number[], others: number): Slices<readonly T[]> {
+    const kept: T[] = [], byHour = Array.from({ length: 24 }, () => new Map<number, number[]>());
+    yield* inChunks(who.length, (from, to) => { for (let at = from; at < to; at++) put(byHour[((Math.floor(when[at] / 3_600_000) % 24) + 24) % 24], who[at], seconds[at]); });
+    for (const person of told) {
+      yield;
+      let beside = 0, held = 0;
+      // The others here are the slower ones too, so what the hour explains is what is less than beside all of them at any hour.
+      const gap = Math.min(person.typical - others, person.typical - typical(byHour.flatMap((doers) => [...doers].flatMap(([doer, list]) => doer === person.who ? [] : [list]))));
+      for (const doers of byHour) {
+        const own = doers.get(person.who), theirs = own ? [...doers].flatMap(([doer, list]) => doer === person.who ? [] : [list]) : [];
+        if (!own || theirs.reduce((sum, list) => sum + list.length, 0) < BESIDE) continue;
+        held += own.length; beside += own.length * (typical([own]) - typical(theirs));
+      }
+      // Nobody else works then: whether it is the hour or they, the log cannot say.
+      if (held < 0.5 * person.times || beside >= STAYS * held * gap) kept.push(person);
+    }
+    return kept;
+  }
+
   const later = yield* handsOverSlices({ table, running }, measure, apart, total);
   // Round LM-C255: that a step meant for some cases comes less often after one person's work is that they leave it out there.
   const leftOut = yield* kindSkipSlices(table, running, apart), next = (yield* handsNextSlices(table, running, apart, systems)).filter(({ then, people: [first], others }) => !laidOutByName(table.names[then], table.people?.names ?? [], first.times / first.of, others.times / others.of));

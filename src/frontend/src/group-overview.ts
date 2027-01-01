@@ -406,6 +406,13 @@ const CHANGE_PERIODS = 2, CHANGE_HELD = 0.8;
 /** Round LM-C194: that share where the periods on the wrong side are of so few cases that luck puts them there, the standard errors that is judged by, and how many more the change must have then. */
 const MOSTLY_HELD = 2 / 3, OF_LUCK = 3, SURER = 0.5;
 
+/**
+ * Round SR: of a log of half a year whatever changed in its last full month was told of nowhere, as two months must show it: a paint shop's housings came back six
+ * times as often in June, and "what got worse lately" is what a log is opened for. One period by itself is enough where the difference is beyond anything the
+ * `LAST_AFTER` or more before it did: so many times what the furthest of them lies off their average, with so many more standard errors, and of no fewer cases than this part of a usual one.
+ */
+const LAST_AFTER = 4, BEYOND_ALL = 3, LAST_SURER = 1.5, AS_MANY = 0.5;
+
 /** Where a row of periods is best parted in two: its place, and the cases and average durations before it and from it on. */
 export interface ChangePoint { at: number; cases: readonly [number, number]; mean: readonly [number, number]; }
 
@@ -413,10 +420,11 @@ export interface ChangePoint { at: number; cases: readonly [number, number]; mea
  * The split of a row of periods (cases, sums and sums of squares of their durations) that explains most of how the
  * durations vary, when the two sides differ by `errors` standard errors and by a tenth or more, and the periods keep to
  * their side, so that one odd month is not a change; else null. `wide` says which differences are worth telling:
- * a minute of cases that take ten, and (round LM-C149) a fifth of a machine's rounds of one or two.
+ * a minute of cases that take ten, and (round LM-C149) a fifth of a machine's rounds of one or two. `last`: whether the last
+ * period may be a side of its own, where it is higher ("more": its slow cases may not be over yet) or either way.
  */
 export function changePoint(timed: readonly number[], sums: readonly number[], squares: readonly number[], errors = 4,
-  wide = (before: number, after: number) => Math.abs(after - before) >= Math.max(Math.min(60, 0.2 * before), 0.1 * before)): ChangePoint | null {
+  wide = (before: number, after: number) => Math.abs(after - before) >= Math.max(Math.min(60, 0.2 * before), 0.1 * before), last: "more" | "either" | null = null): ChangePoint | null {
   const size = timed.length, total = (values: readonly number[], from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[at]; return sum; };
   let best = 0, most = 0;
   for (let at = CHANGE_PERIODS; at <= size - CHANGE_PERIODS; at++) {
@@ -425,6 +433,8 @@ export function changePoint(timed: readonly number[], sums: readonly number[], s
     const gap = total(sums, at, size) / after - total(sums, 0, at) / before, weight = gap * gap * before * after / (before + after);
     if (weight > most) { best = at; most = weight; }
   }
+  const lately = last && lastByItself();
+  if (lately) return lately;
   if (!best) return null;
   const sides = (values: readonly number[]) => [total(values, 0, best), total(values, best, size)] as const;
   const cases = sides(timed), sum = sides(sums), square = sides(squares), mean = [sum[0] / cases[0], sum[1] / cases[1]] as const, gap = mean[1] - mean[0];
@@ -454,6 +464,18 @@ export function changePoint(timed: readonly number[], sums: readonly number[], s
     return left > 0 && wide(own ? mean[0] : rest / left, own ? rest / left : mean[1]) && Math.sign(rest / left - mean[other]) === side && meansDiffer(sum[other], square[other], cases[other], rest, square[own] - squares[strongest], left, OF_LUCK);
   };
   return holds(0, best, -Math.sign(gap)) && holds(best, size, Math.sign(gap)) ? { at: best, cases, mean } : null;
+
+  /** Round SR: the last period, where parting it off explains more than any other split. */
+  function lastByItself(): ChangePoint | null {
+    const at = size - 1, before = total(timed, 0, at), after = timed[at];
+    if (at < LAST_AFTER || !before || after < AS_MANY * before / at) return null;
+    const mean = [total(sums, 0, at) / before, sums[at] / after] as const, gap = mean[1] - mean[0];
+    if (gap * gap * before * after / (before + after) <= most || last === "more" && gap < 0 || !wide(mean[0], mean[1])) return null;
+    if (!meansDiffer(total(sums, 0, at), total(squares, 0, at), before, sums[at], squares[at], after, errors + LAST_SURER)) return null;
+    const usual = before / at / 4;
+    for (let one = 0; one < at; one++) if (timed[one] > usual && BEYOND_ALL * Math.abs(sums[one] / timed[one] - mean[0]) > Math.abs(gap)) return null;
+    return { at, cases: [before, after], mean };
+  }
 }
 
 /**
@@ -464,7 +486,7 @@ function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], d
   times: readonly { sum: Float64Array; squares: Float64Array; part: TimePart }[]): OverviewChange | null {
   const usable = rows.map((row, at) => ({ row, at, group: shown.findIndex((group) => group.id === row.id) })).filter(({ row }) => !row.unfinished && row.timed > 0 && row.from);
   const total = (values: ArrayLike<number>, from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[usable[at].group]; return sum; };
-  const own = (values: readonly number[]) => usable.map(({ group }) => values[group]), found = changePoint(own(durations.timed), own(durations.sums), own(durations.squares));
+  const own = (values: readonly number[]) => usable.map(({ group }) => values[group]), found = changePoint(own(durations.timed), own(durations.sums), own(durations.squares), undefined, undefined, "more");
   if (!found) return null;
   const { at: best, cases, mean } = found, gap = mean[1] - mean[0], sides = (values: ArrayLike<number>) => [total(values, 0, best), total(values, best, usable.length)] as const;
   const reasons = times.map((time, index) => {

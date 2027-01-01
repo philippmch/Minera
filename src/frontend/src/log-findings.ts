@@ -5,6 +5,7 @@
 
 import { areUsualColumns, caseSpan, durationStandOutSlices, logStartSource, monthsOfStart, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { itsDaySlices } from "./before-date";
+import { clockColumnSlices } from "./clock-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { setDaySlices } from "./set-days";
@@ -164,9 +165,11 @@ export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> =
     const table = yield* casesOfLogSlices(asked.traces, asked.activities), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
     // Round LM-C282: whose papers are corrected late waits less for the same day of the jury: "from “Note saisie” to “Validée par le jury”: typically 13 days, the others 24 days".
     const days = new Set([...(yield* setDaySlices(table, clock, measure)).flatMap(({ step, beside }) => [step, ...beside]), ...(yield* itsDaySlices(table, clock, measure)).map(({ step }) => step)]);
-    const found = yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => waitStandOutSlices(asked.traces, breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure,
-      function* () { const own = yield* ownValueSlices(asked); return (item) => item.onStep && isOwnLonger(item, own); }), function* (told) { return yield* waitsBeyondKind(yield* waitsBeyondOwners(told, asked, table, measure), asked, table, measure); }), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
-    return !days.size ? found : found.filter((item) => !forTheDay(item)).slice(0, TOLD).map(({ further, ...item }) => { const left = further?.filter((other) => !forTheDay(other)); return left?.length ? { ...item, further: left } : item; });
+    // Round SR: nor is a shift slow that gets what the one before it left over.
+    const byClock = yield* clockColumnSlices(asked.traces, table, asked.breakdowns, clock), leaves = days.size > 0 || byClock.size > 0;
+    const found = yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => waitStandOutSlices(asked.traces, breakdowns, asked.activities, leaves ? 2 * TOLD : TOLD, asked.measure,
+      function* () { const own = yield* ownValueSlices(asked); return (item) => item.onStep && isOwnLonger(item, own); }), function* (told) { return yield* waitsBeyondKind(yield* waitsBeyondOwners(told, asked, table, measure), asked, table, measure); }), forTheDay = ({ key, onStep, step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) || onStep && byClock.has(key) : neighbour !== null && days.has(neighbour);
+    return !leaves ? found : found.filter((item) => !forTheDay(item)).slice(0, TOLD).map(({ further, ...item }) => { const left = further?.filter((other) => !forTheDay(other)); return left?.length ? { ...item, further: left } : item; });
   }), (beside) => beside.waits); });
 
 /** Round QF: the values (a machine, a room) at whose own steps it takes longer or shorter, whichever steps they are. */
