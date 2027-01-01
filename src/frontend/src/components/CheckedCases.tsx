@@ -39,9 +39,11 @@ export function CheckedCases({ check, log, loose = false, onSettled, own, held }
 
 function Told({ check, loose, verdict, pending = false, alone = pending, children }: { /** Only its steps were looked at. */ alone?: boolean; check: ModelCheck; loose: boolean; verdict?: ModelVerdict | null; /** What the model says besides its steps is still looked at. */ pending?: boolean; children?: ReactNode }) {
   const { head, line } = verdict ? verdictWords(verdict) : alone ? stepsAloneWords(check) : checkWords(check);
+  // What follows a colon is the list of differences; this line comes between.
+  const says = loose && (verdict ?? check).through + (verdict ?? check).waiting >= 0.95 * check.cases;
   return <section className="panel conf-panel checked-cases" aria-label="What the cases do against the model">
     <div className="panel-head"><h2>{head}</h2></div>
-    <p>{line}{loose && (verdict ?? check).through + (verdict ?? check).waiting >= 0.95 * check.cases && " That says little by itself: the model also allows much that no case does, as its precision shows."}</p>
+    <p>{says ? line.replace(/:$/, ".") : line}{says && " That says little by itself: the model also allows much that no case does, as its precision shows."}</p>
     {pending && <p className="filters-hint" role="status">Looking at its choices, times and rules…</p>}
     {children}
   </section>;

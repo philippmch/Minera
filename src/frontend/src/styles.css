@@ -2543,6 +2543,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-chip.picked { background: var(--copper); border-color: var(--copper); color: var(--paper-raised); }
 .filters-chip-count { margin-left: 7px; font-size: 11px; opacity: 0.6; font-variant-numeric: tabular-nums; }
 .filters-chip.picked .filters-chip-count { opacity: 0.8; }
+/* Round SO: the processes a log holds, above the filters of every view. */
+.process-switch { margin: 14px 0 2px; }
+.process-switch-head { align-self: center; margin-right: 6px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.process-switch .filters-hint { margin: 7px 0 0; }
 .filters-chip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .filters-chip-mode { font: inherit; font-size: 12px; padding: 3px 6px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
 .filters-chip-note { font-size: 12px; color: var(--ink-45); }

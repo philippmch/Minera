@@ -28,6 +28,8 @@ const MOST_STEPS = 40, MOST_PAIRS = 200, MOST_COLUMNS = 60, TOLD = 2;
 const FAR_LATER = 1.5;
 /** The order is the usual one where hardly any of the other cases has it turned, and a value's cases turn it this much more often. */
 const HARDLY = 0.1, MORE_OFTEN = 0.1;
+/** Two steps done too soon by as many cases but for this part: by the same ones. */
+const SAME = 0.05;
 
 export function* turnedOrderSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[]): Slices<OutcomeStandOut[]> {
   const { names, offsets, steps, ends } = table, size = traces.length, events = new Int32Array(names.length);
@@ -96,9 +98,21 @@ export function* turnedOrderSlices(traces: readonly Trace[], { table, running }:
     }
   }
   if (!found.length) return [];
+  // Round SO: patients operated on before they had signed for it came to the recovery room and to the ward before that too, and the ward, the last of
+  // the three, was the step told of. Of the steps the same cases do too soon it is the one they come to first.
+  const firstTooSoon = (item: Found): Found => {
+    const own = pairs[item.pair];
+    let best = item;
+    for (const other of found) {
+      const { step, before } = pairs[other.pair], now = pairs[best.pair].step;
+      if (other.column.entry === item.column.entry && other.row === item.row && before === own.before && step !== now && Math.abs(other.held - item.held) <= SAME * item.held && other.beyond >= (1 - SAME) * item.beyond && ways[step * width + now] > ways[now * width + step]) best = other;
+    }
+    return best;
+  };
   const months = startPeriods(numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN)), out: Found[] = [];
-  for (const item of found.sort((a, b) => b.beyond - a.beyond)) {
+  for (const first of found.sort((a, b) => b.beyond - a.beyond)) {
     if (out.length === TOLD) break;
+    const item = firstTooSoon(first);
     // An order sent before it was approved went out before the second approval as well.
     const { step, before } = pairs[item.pair];
     if (out.some(({ pair }) => [pairs[pair].step, pairs[pair].before].some((other) => other === step || other === before))) continue;

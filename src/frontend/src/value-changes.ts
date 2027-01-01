@@ -80,10 +80,15 @@ const LEAST_PART = 0.02;
 /**
  * Round LM-C267: or how many times as long (or short) it takes since then, and by how many seconds at least: lorries that wait three hours to be
  * weighed, 25 minutes before, are news to whoever sends them out, though what becomes of a container takes a month.
+ * Round SO: twice as long is enough where it is two hours: that emergency patients wait five hours for a bed since June, two
+ * before, was not told, as the bill goes out two weeks later.
  */
-const TIMES_OVER = 3;
+const TIMES_OVER = 3, TWICE = 2;
 export const AN_HOUR = 3600;
-const farOver = ([before, since]: readonly [number, number]) => Math.abs(since - before) >= AN_HOUR && Math.max(before, since) >= TIMES_OVER * Math.min(before, since);
+const farOver = ([before, since]: readonly [number, number]) => {
+  const apart = Math.abs(since - before), times = Math.max(before, since) / Math.min(before, since);
+  return (apart >= AN_HOUR && times >= TIMES_OVER) || (apart >= 2 * AN_HOUR && times >= TWICE);
+};
 /** Places in the process looked at: those the cases spend most time at. */
 const PLACES = 60;
 /** Round LM-C275: how many times as many cases must have a wait for the same step for it to be told instead of the one that changed most clearly. */

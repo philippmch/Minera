@@ -130,6 +130,7 @@ import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { NoCasesLeft } from "./components/NoCasesLeft";
 import { PageSections } from "./components/PageSections";
+import { ProcessSwitch } from "./components/ProcessSwitch";
 import { Advanced, PageHeader } from "./components/ui";
 import { openAtPart } from "./components/PageSections";
 import type { OcelOpenThen } from "./ocel-in-short-help";
@@ -2105,6 +2106,8 @@ export default function App() {
   else if (asOpened.current && (asOpened.current.wholeId !== wholeId || filtersActive && wholeFlatCases(wholeId))) asOpened.current = null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the logs held beside each other change with casesKept and earlierCases
   const carriedLater = useMemo(() => carriedFilters ? laterExport(carriedFilters.from, wholeId) : null, [carriedFilters, wholeId, casesKept, earlierCases]);
+  // Round SO: the processes of a log are told apart by its cases as opened, whatever is filtered.
+  const processCases = wholeFlatCases(wholeId);
   const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level: level === "event" && key === OWNER_KEY ? "resource" : level, key: key === OWNER_KEY ? "" : key, value, serial: ++caseSerial.current }); selectView("dotted"); };
   // Round LM-C52: a person's or group's work on the Process map (a picked variant gives way to it).
   const showOnMap = (who: MapWho, value: string) => { setSelectedVariant(null); setMapFocus({ who, value, serial: ++caseSerial.current }); selectView("dfg"); };
@@ -2932,6 +2935,7 @@ export default function App() {
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && wholeId && asOpened.current && <KeepWholeCases data={asOpened.current.data} wholeId={wholeId} onKept={() => setCasesKept((count) => count + 1)} />}
+      {source && !emptied && processCases && <ProcessSwitch whole={processCases} applied={appliedFilters ?? null} view={shownTab} busy={mining} onFilters={putFilters} />}
       {source && (
         <Filters
           key={`${sourceLoadSerial}:${filterSeed.serial}`}

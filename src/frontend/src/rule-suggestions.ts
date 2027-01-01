@@ -6,13 +6,14 @@
 import { amountValues, type AmountColumn } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
 import { listParts, listSeparator } from "./attribute-breakdown";
-import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } from "./case-rules";
+import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult, type RuleWhen } from "./case-rules";
 import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
 import { doerIn, stepsIn } from "./lean-cases";
 import { measureNamed } from "./measures";
 import { numbersOf, placeList } from "./number-list";
+import { processSlices } from "./process-switch";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import type { OutcomeStandOut } from "./outcomes";
 import { orderOf } from "./sorted";
@@ -528,10 +529,33 @@ export function* turnedRuleSlices(traces: readonly Trace[], table: FlatCases, ru
   for (const item of turned) {
     const { step, before } = item;
     if (before === undefined) continue;
-    const [result] = yield* ruleResultSlices(traces, table, running, [{ kind: "before", a: table.names[before], b: table.names[step] }], cut);
+    const when = yield* ofProcessSlices(table, before, step);
+    const [result] = yield* ruleResultSlices(traces, table, running, [{ kind: "before", a: table.names[before], b: table.names[step], ...(when ? { when } : {}) }], cut);
     if (result?.kept.missed && result.kept.missed < result.kept.met) found.push({ result, item });
   }
   return found;
+}
+
+/** Of a process's cases that come to a step, the part that did the one before it, for the order to be one of that process, or none of its own. */
+const ITS_OWN = 0.5, NOT_ITS = 0.02;
+/**
+ * Round SO: only who is operated on signs for it. "“Moved to ward” only after “Consent signed”: 26,995 cases do not, 49%" counted every emergency
+ * that came to the ward, which has nothing to sign. The rule is for the process that has both steps (process-switch.ts); null: for all cases.
+ */
+function* ofProcessSlices(table: FlatCases, before: number, step: number): Slices<RuleWhen | null> {
+  const processes = yield* processSlices(table), id = processes && (processes.key.startsWith("case:") ? processes.key : `event:${processes.key}`), column = id ? table.columns?.get(id) : undefined;
+  if (!processes || !column) return null;
+  const come = new Int32Array(column.values.length), did = new Int32Array(column.values.length);
+  yield* inChunks(table.ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    const own = column.of[index];
+    if (own === NO_VALUE) continue;
+    let comes = false, does = false;
+    for (let at = table.offsets[index]; at < table.offsets[index + 1]; at++) { if (table.steps[at] === step) comes = true; else if (table.steps[at] === before) does = true; }
+    if (comes) { come[own]++; if (does) did[own]++; }
+  } });
+  const having = column.values.filter((_, at) => come[at] && did[at] >= ITS_OWN * come[at]), without = column.values.filter((_, at) => come[at] && did[at] <= NOT_ITS * come[at]);
+  if (!without.length || having.length + without.length < come.filter(Boolean).length) return null;
+  return having.length === 1 ? { column: id!, test: "is", value: having[0] } : without.length === 1 && having.length ? { column: id!, test: "not", value: without[0] } : null;
 }
 
 /** Those of `suggested` not set already, nor breaking the same cases as one that is. */

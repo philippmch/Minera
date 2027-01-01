@@ -33,7 +33,7 @@ const listed = (names: string[]) => names.length < 3 ? names.map((name) => `“$
 export function throughWords({ cases, through, without }: Pick<ModelFlow, "cases" | "through" | "without">): string | null {
   if (through === null) return null;
   if (through === cases) return "Every case runs through this model from start to end.";
-  return `${shareWords(through, cases)} of the cases run through this model from start to end. The other ${numberFormat.format(cases - through)} do something it leaves out${without.length ? `, such as ${listed(without)}` : ""}. The diagram counts the ${numberFormat.format(through)} that run through it.`;
+  return `${shareWords(through, cases).replace(/^[ou]/, (first) => first.toUpperCase())} of the cases run through this model from start to end. The other ${numberFormat.format(cases - through)} do something it leaves out${without.length ? `, such as ${listed(without)}` : ""}. The diagram counts the ${numberFormat.format(through)} that run through it.`;
 }
 
 /** Round QI: a discovered model as a flow of steps, with ways around and back, in place of a tree of →, ×, ↺ and τ. */

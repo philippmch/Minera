@@ -1,7 +1,7 @@
 import { longDuration } from "../timing-overview";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type MineraExport, type Trace, numberFormat } from "../types";
-import { rasterDotSlices } from "../dotted-raster";
+import { isCrowded, rasterDotSlices, rasterMixedSlices } from "../dotted-raster";
 import { inSlices, SlicesStopped, type Slices } from "../slices";
 import { useSlicedKept } from "./useSliced";
 import { buildDottedChartSlices, dotsOf, dottedColorColumns, dottedKeys, DOTTED_NONE, type DottedChart, type DottedColorBy, type DottedOrder } from "../dotted-chart";
@@ -115,11 +115,15 @@ export function dottedLayers(chart: DottedChart, palette: DottedPalette, focus: 
   return layers.sort((a, b) => Number(b.color === MUTED_COLOR) - Number(a.color === MUTED_COLOR) || Number(b.color === OTHER_COLOR) - Number(a.color === OTHER_COLOR));
 }
 
+/** Round SO: whether most dots of a chart are hidden under others. */
+const crowded = (chart: DottedChart): boolean => isCrowded(dotsOf(chart).count, WIDTH, dottedGeometry(chart).height, DOT_RADIUS);
+
 /** Round MM: the pixels of a large chart, worked out in slices. */
 function* dottedPixelSlices(chart: DottedChart, palette: DottedPalette, focus: number | null, keys: Int32Array | null, relative: boolean, width: number, height: number, scale: number): Slices<Uint8ClampedArray<ArrayBuffer>> {
   const layers = dottedLayers(chart, palette, focus, keys, relative, scale);
   yield;
-  return yield* rasterDotSlices(width, height, layers, DOT_RADIUS * scale, DOT_OPACITY);
+  // A picked step is drawn above all others, which are grey.
+  return yield* (focus === null && crowded(chart) ? rasterMixedSlices : rasterDotSlices)(width, height, layers, DOT_RADIUS * scale, DOT_OPACITY);
 }
 
 /**
@@ -555,7 +559,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
       {raster && (
         <p className="empty-note dotted-raster-note" role="status">
           {image
-            ? `The ${numberFormat.format(dotCount)} events are drawn as one image, which keeps the view responsive.`
+            ? `The ${numberFormat.format(dotCount)} events are drawn as one image, which keeps the view responsive.${focus === null && crowded(chart) ? ` Where many lie on one spot, it has the colour of one of them, by chance: what is common there shows most. Click a ${valueWord} below to see where it is.` : ""}`
             : image === null
               ? `This browser could not draw the ${numberFormat.format(dotCount)} events.`
               : `Drawing ${numberFormat.format(dotCount)} events…`}

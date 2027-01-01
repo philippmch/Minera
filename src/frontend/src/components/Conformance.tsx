@@ -2778,10 +2778,6 @@ export function AlignmentResultView({
   // Round RR: what is fine for some cases only sets these apart on their paths.
   const found = useFineForSome(given, own?.own, data, log?.logSpan?.[1] ?? null), some = own ? fineForIn(own.own).length : 0;
   const aside = own?.own.uncounted, fine = useMemo(() => own ? fineIn(own.own) : undefined, [own?.own.fine, own?.own.match]), alignments = useMemo(() => aside ? countedAlignments(found, data.activities, aside, own?.own.over, fine) : found, [found, data.activities, aside, own?.own.over, fine]);
-  const fittingShare =
-    alignments.trace_count > 0
-      ? alignments.fitting_traces / alignments.trace_count
-      : 1;
   const deviating = mostCasesFirst(alignments.variants.filter((v) => own ? differencesIn(v.moves) > 0 : v.cost > 0));
   const [shownVariants, setShownVariants] = useState(FIRST_PATHS);
   // Silent (τ) moves are the model's own routing: hidden by default so the deviations stand out (round LM-B).
@@ -2808,11 +2804,11 @@ export function AlignmentResultView({
       value: check.cases ? told.through / check.cases : 1,
       hint: `${numberFormat.format(told.through)} of ${numberFormat.format(check.cases)} cases ${told === check ? "do just what the model says" : `keep to ${asksWords(verdict!)}`}.${unalignedCases > 0 ? ` ${numberFormat.format(unalignedCases)} could not be aligned.` : ""}${uncountedHere.length ? ` ${uncountedHere.length > 3 ? `${numberFormat.format(uncountedHere.length)} steps do` : `${uncountedHere.join(", ")} ${uncountedHere.length > 1 ? "do" : "does"}`} not count.` : ""}${fine?.size || some ? ` ${(fine?.size ?? 0) + some === 1 ? "One thing" : `${numberFormat.format((fine?.size ?? 0) + some)} things`} it is not meant strictly about ${(fine?.size ?? 0) + some === 1 ? "is" : "are"} taken as fine${some ? fine?.size ? ", in part for some cases only" : ", for some cases only" : ""}.` : ""}`,
     } : {
+      // Round SO: as the sentence above counts them: the silent steps of a model that lets nearly anything follow cost a little as well, and
+      // "0.0%, 0 of 90,000 cases" stood under "99% of the cases do what the model says".
       label: "Cases that fit",
-      value: fittingShare,
-      hint: `${numberFormat.format(alignments.fitting_traces)} of ${numberFormat.format(
-        alignments.trace_count,
-      )} cases do just what the model says${unalignedCases > 0 ? ` (${numberFormat.format(unalignedCases)} could not be aligned)` : ""}.`,
+      value: check.cases ? check.through / check.cases : 1,
+      hint: `${numberFormat.format(check.through)} of ${numberFormat.format(check.cases)} cases do just what the model says${unalignedCases > 0 ? ` (${numberFormat.format(unalignedCases)} could not be aligned)` : ""}.`,
     },
     // The scores of pm4py count every step only the log has, and may lie below 0%.
     own && steps ? { label: "Steps that fit", value: steps.share, hint: `${numberFormat.format(steps.fit)} of ${numberFormat.format(steps.of)} steps are as the model says; the others are done besides it or left out.` } : alignmentFitnessGauge(alignments.fitness, alignments.fitting_traces, alignments.trace_count, negativeScores
