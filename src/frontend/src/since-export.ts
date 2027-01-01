@@ -3,10 +3,12 @@
 // cases have their ids in both logs, and count in each", and whoever wanted to know which of last month's open cases are
 // done by now, and which have not moved, had to look them up one by one.
 
-import type { FlatCases, JoinedLogs } from "./flat-cases";
+import type { FlatCases, JoinedLogs, KeptLog } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
+import { leftBehindSlices, STANDING_PART, standingLines, type LeftBehind, type OpenThen, type StandingAt } from "./since-standing";
 import { ascending } from "./sorted";
+import { onlyOpen, openOfKept } from "./still-open";
 import type { Measure } from "./timing-overview";
 
 /** What a case of either export did since the earlier one ends. */
@@ -21,6 +23,8 @@ export type SinceKind =
   | "again"
   /** It was open, and the later export does not hold it. */
   | "gone"
+  /** Round LM-C358: it was open, and the later export, which holds open cases alone, does not hold it: it is over. */
+  | "closed"
   /** It was over and is as it was. */
   | "asBefore";
 
@@ -36,8 +40,18 @@ export interface SinceExport {
   finishedAfter: number | null;
   /** The steps those without a step since stand at, most cases first. */
   stillAt: readonly { step: number; cases: number }[];
+  /** Round LM-C358: and those closed since stood at then. */
+  closedAt: readonly { step: number; cases: number }[];
   /** Cases in both whose steps up to the earlier export's end are told differently by the two: something was entered or changed later. */
   changed: readonly number[];
+  /** Round LM-C358: the later export holds the open cases alone, so that those missing from it are over. */
+  listed: boolean;
+  /** And the earlier one, too. */
+  bothListed: boolean;
+  /** Where the open cases stand in both, the most now first; from where to where those that went on have come, most first; and whose have not. */
+  standing: readonly StandingAt[];
+  moves: readonly { from: number; to: number; cases: number }[];
+  behind: readonly LeftBehind[];
 }
 
 /** An export goes on from another where this many of the earlier one's cases are in it again. */
@@ -45,8 +59,15 @@ const AGAIN = 0.02;
 /** Times this far apart (ms) are one: a workbook keeps the seconds one of the two files left out. */
 const SAME_TIME = 60_000;
 
-/** The later export of the two, or null where neither goes on from the other: no cases in common, or both end at the same time. */
-export function* sinceExportSlices({ table, sides }: Pick<JoinedLogs, "table" | "sides">, running: Uint8Array, measure: Measure): Slices<SinceExport | null> {
+/** Round LM-C358: cases of a list of open ones that must be missing from the later export for it to be another such list, and the part of its cases that may stand at a step that list does not know. */
+const MISSING = 5, MISSING_PART = 0.03, AT_AN_END = 0.02;
+
+/**
+ * The later export of the two, or null where neither goes on from the other: no cases in common, or both end at the same time.
+ * `listed`: whether either file holds its open cases alone (open-list.ts). The times of the other do not always say so, but beside such a list it shows: none of its cases
+ * stands at a step the list does not know, such as the one they are over with, and of an earlier list some are missing.
+ */
+export function* sinceExportSlices({ table, sides }: Pick<JoinedLogs, "table" | "sides">, running: Uint8Array, measure: Measure, listed: readonly [boolean, boolean] = [false, false]): Slices<SinceExport | null> {
   const { offsets, steps, ends, ids } = table, size = ids.length, firstSize = sides.indexOf(2);
   if (firstSize <= 0) return null;
   const end = [-Infinity, -Infinity], first = new Float64Array(size).fill(NaN), last = new Float64Array(size).fill(NaN), lastStep = new Int32Array(size).fill(-1);
@@ -62,28 +83,52 @@ export function* sinceExportSlices({ table, sides }: Pick<JoinedLogs, "table" | 
   const [earlyFrom, earlyTo, lateFrom, lateTo] = earlier === 0 ? [0, firstSize, firstSize, size] : [firstSize, size, 0, firstSize];
   const before = new Map<string, number>();
   for (let index = earlyFrom; index < earlyTo; index++) before.set(ids[index], index);
-  const cases = new Map<SinceKind, number[]>(), changed: number[] = [], after: number[] = [], still = new Map<number, number>(), found = new Set<string>();
+  const openOnly = listed[1 - earlier] || listed[earlier] && (yield* alsoListed(true)), allOpenThen = openOnly && (listed[earlier] || (yield* alsoListed(false)));
+  const openThen: OpenThen[] = [], standing = new Map<number, StandingAt>(), moves = new Map<string, { from: number; to: number; cases: number }>();
+  const standsAt = (step: number) => { let own = standing.get(step); if (!own) standing.set(step, own = { step, then: 0, now: 0, came: 0, left: 0 }); return own; };
+  const cases = new Map<SinceKind, number[]>(), changed: number[] = [], after: number[] = [], still = new Map<number, number>(), over = new Map<number, number>(), found = new Set<string>();
   const put = (kind: SinceKind, index: number) => { const own = cases.get(kind); if (own) own.push(index); else cases.set(kind, [index]); };
   yield* inChunks(lateTo - lateFrom, (from, to) => { for (let index = lateFrom + from; index < lateFrom + to; index++) {
-    const open = running[index] !== 0, was = before.get(ids[index]);
+    const open = openOnly || running[index] !== 0, was = before.get(ids[index]), step = lastStep[index];
+    if (open && step >= 0) { const at = standsAt(step); at.now++; if (was === undefined || lastStep[was] !== step || last[index] > last[was] + SAME_TIME) at.came++; }
     if (was === undefined) { put(first[index] <= at ? "missed" : open ? "newOpen" : "newOver", index); continue; }
     found.add(ids[index]);
-    const on = last[index] > at;
-    if (running[was] === 0) put(on ? "again" : "asBefore", index);
+    const on = last[index] > at, wasOver = running[was] === 0 && !allOpenThen && !(openOnly && !on);
+    if (!wasOver) openThen.push({ step: lastStep[was], went: on, place: index });
+    if (wasOver) put(on ? "again" : "asBefore", index);
     else if (!open) { put("finished", index); if (on) after.push(measure(at, last[index])); }
-    else if (on) put("moved", index);
+    else if (on) { put("moved", index); const from = lastStep[was], key = `${from} ${step}`, own = moves.get(key); if (own) own.cases++; else if (from !== step) moves.set(key, { from, to: step, cases: 1 }); }
     else { put("still", index); if (lastStep[index] >= 0) still.set(lastStep[index], (still.get(lastStep[index]) ?? 0) + 1); }
     if (toldOtherwise(was, index)) changed.push(index);
   } });
   if (found.size < Math.max(1, AGAIN * (earlyTo - earlyFrom))) return null;
   let wereOpen = 0;
-  for (let index = earlyFrom; index < earlyTo; index++) if (running[index]) { wereOpen++; if (!found.has(ids[index])) put("gone", index); }
-  const sorted = ascending(after);
+  for (let index = earlyFrom; index < earlyTo; index++) {
+    const again = found.has(ids[index]);
+    if (!again && (running[index] || allOpenThen)) { put(openOnly ? "closed" : "gone", index); if (openOnly) { openThen.push({ step: lastStep[index], went: true, place: index }); if (lastStep[index] >= 0) over.set(lastStep[index], (over.get(lastStep[index]) ?? 0) + 1); } }
+  }
+  wereOpen = openThen.length + (cases.get("gone")?.length ?? 0);
+  for (const { step } of openThen) if (step >= 0) standsAt(step).then++;
+  for (const index of cases.get("gone") ?? []) if (lastStep[index] >= 0) standsAt(lastStep[index]).then++;
+  for (const at of standing.values()) at.left = at.then - (at.now - at.came);
+  const behind = yield* leftBehindSlices(table, openThen, table.names.length);
+  const sorted = ascending(after), mostFirst = (held: ReadonlyMap<number, number>) => [...held].map(([step, count]) => ({ step, cases: count })).sort((a, b) => b.cases - a.cases || a.step - b.step);
   return {
     earlier, at, cases, wereOpen, changed, finishedAfter: sorted.length ? sorted[Math.ceil(0.5 * sorted.length) - 1] : null,
-    stillAt: [...still].map(([step, count]) => ({ step, cases: count })).sort((a, b) => b.cases - a.cases || a.step - b.step),
+    listed: openOnly, bothListed: allOpenThen, behind, standing: [...standing.values()].filter(({ then, now }) => then || now).sort((a, b) => b.now - a.now || b.then - a.then || a.step - b.step),
+    moves: [...moves.values()].sort((a, b) => b.cases - a.cases || a.from - b.from || a.to - b.to),
+    stillAt: mostFirst(still), closedAt: mostFirst(over),
   };
 
+  /** Whether the other export, the later one or the earlier, holds open cases alone as well: hardly a case of it stands at a step the list of open ones has none at, as those that are over would. */
+  function* alsoListed(later: boolean): Slices<boolean> {
+    const [listFrom, listTo, from, to] = later ? [earlyFrom, earlyTo, lateFrom, lateTo] : [lateFrom, lateTo, earlyFrom, earlyTo], known = new Set<number>();
+    let shared = 0, ended = 0;
+    for (let index = listFrom; index < listTo; index++) for (let place = offsets[index]; place < offsets[index + 1]; place++) known.add(steps[place]);
+    yield;
+    for (let index = from; index < to; index++) { if (later && before.has(ids[index])) shared++; if (!known.has(lastStep[index])) ended++; }
+    return ended <= AT_AN_END * (to - from) && (!later || earlyTo - earlyFrom - shared >= Math.max(MISSING, MISSING_PART * (earlyTo - earlyFrom)));
+  }
   /** Whether the later export has other steps up to `at` than the earlier one; what lies before its own first row was left out of it. */
   function toldOtherwise(was: number, now: number): boolean {
     const own = (index: number) => {
@@ -109,6 +154,7 @@ export interface SinceRow { what: string; cases: readonly number[]; /** Of how m
 
 /** Steps named in a line. */
 const STEPS_TOLD = 3;
+const listedFew = (items: readonly string[], what: string): string => { const left = items.length - STEPS_TOLD; return `${items.slice(0, STEPS_TOLD).join(", ")}${left > 0 ? ` and ${count(left)} other ${what}${left === 1 ? "" : "s"}` : ""}`; };
 
 /**
  * What happened since the earlier export, a line each. `day`: when it ends, in words; `filtered`: a log only part of
@@ -116,13 +162,14 @@ const STEPS_TOLD = 3;
  */
 export function sinceRows(since: SinceExport, names: readonly string[], { day, duration, filtered }: { day: string; duration: (seconds: number) => string; filtered: readonly [boolean, boolean] }): SinceRow[] {
   const of = (kind: SinceKind) => since.cases.get(kind) ?? [], rows: SinceRow[] = [], { wereOpen } = since;
+  const stoodAt = (at: readonly { step: number; cases: number }[]) => listedFew(at.map(({ step, cases }) => `${count(cases)} at “${names[step]}”`), "step");
   const put = (what: string, cases: readonly number[], share: number | null, more: string, keep: string | null) => { if (cases.length) rows.push({ what, cases, of: share, more, keep }); };
-  const over = of("newOver"), open = of("newOpen"), [early, late] = since.earlier === 0 ? filtered : [filtered[1], filtered[0]];
-  put("Started since", [...over, ...open].sort((a, b) => a - b), null, !over.length ? "none of them is over yet" : !open.length ? "all of them are over" : `${count(over.length)} of them ${over.length === 1 ? "is" : "are"} over, ${count(open.length)} still open`, `started after ${day}`);
+  const { moves, listed } = since, over = of("newOver"), open = of("newOpen"), [early, late] = since.earlier === 0 ? filtered : [filtered[1], filtered[0]];
+  put("Started since", [...over, ...open].sort((a, b) => a - b), null, listed ? "all of them open; those closed again by now are not in the later list" : !over.length ? "none of them is over yet" : !open.length ? "all of them are over" : `${count(over.length)} of them ${over.length === 1 ? "is" : "are"} over, ${count(open.length)} still open`, `started after ${day}`);
   put("Open then, over now", of("finished"), wereOpen, since.finishedAfter === null ? "" : `half of them within ${duration(since.finishedAfter)}`, `open on ${day} and over since`);
-  put("Open then, went on, still open", of("moved"), wereOpen, "", `open on ${day}, further on and still open`);
-  const at = since.stillAt.slice(0, STEPS_TOLD).map(({ step, cases }) => `${count(cases)} at “${names[step]}”`), left = since.stillAt.length - at.length;
-  put("Open then, no step since", of("still"), wereOpen, `${at.join(", ")}${left > 0 ? ` and ${count(left)} other ${left === 1 ? "step" : "steps"}` : ""}`, `open on ${day} and without a step since`);
+  put("Open then, went on, still open", of("moved"), wereOpen, listedFew(moves.map(({ from, to, cases }) => `${count(cases)} from “${names[from]}” to “${names[to]}”`), "way"), `open on ${day}, further on and still open`);
+  put("Open then, closed since", of("closed"), wereOpen, `not in the later list, which holds open cases only; then ${stoodAt(since.closedAt)}`, null);
+  put("Open then, no step since", of("still"), wereOpen, stoodAt(since.stillAt), `open on ${day} and without a step since`);
   if (!late) put("Open then, not in the later export", of("gone"), wereOpen, "what came of them cannot be told", null);
   put("Over then, went on after all", of("again"), null, "", `over on ${day} and gone on since`);
   if (!early) put("Only in the later export, though started before", of("missed"), null, "", `missing from the export of ${day}`);
@@ -131,15 +178,43 @@ export function sinceRows(since: SinceExport, names: readonly string[], { day, d
 }
 
 /** The case counts in a sentence for a heading: "43 of the 60 cases open then are over now". */
-export const sinceHead = ({ cases, wereOpen }: SinceExport): string => {
-  const over = cases.get("finished")?.length ?? 0;
-  return wereOpen ? `${count(over)} of the ${casesText(wereOpen)} open then ${over === 1 ? "is" : "are"} over now` : "no case was open then";
+export const sinceHead = ({ cases, wereOpen, listed }: SinceExport): string => {
+  const over = cases.get(listed ? "closed" : "finished")?.length ?? 0;
+  return wereOpen ? `${count(over)} of the ${casesText(wereOpen)} open then ${over === 1 ? "is" : "are"} ${listed ? "closed" : "over"} now` : "no case was open then";
 };
 
-/** For the workbook: the lines, and each case with what it did since. */
-export function sinceTables(rows: readonly SinceRow[], table: Pick<FlatCases, "ids">): SheetTable[] {
+/** Round LM-C358: where the open cases stand, and what is to be said of it. */
+export interface SinceStanding { at: readonly (StandingAt & { name: string })[]; lines: ReturnType<typeof standingLines>; /** The day the later export ends. */ later: string; /** Of the exports before these two, the earliest first: the day each ends, and how many of its open cases stand at each of `at`. */ older?: readonly { day: string; at: readonly number[] }[]; /** A time as the clock of the log shows it, for the workbook. */ wall?: (time: number) => number; }
+export const sinceStanding = ({ standing, behind }: SinceExport, names: readonly string[], later: string): SinceStanding => ({ at: standing.map((at) => ({ ...at, name: names[at.step] })), lines: standingLines(standing, behind, names), later });
+
+/** Two lists of open cases, this one the later: how many of the earlier one's (`cases`) are not in it any more; null where either is no such list. */
+export function goneSince(earlier: KeptLog | undefined, ids: readonly string[] | undefined): { gone: number; cases: number } | null {
+  if (!earlier || !ids || !onlyOpen() || !openOfKept(earlier)?.listed) return null;
+  const now = new Set(ids), gone = earlier.table.ids.reduce((sum, id) => sum + (now.has(id) ? 0 : 1), 0);
+  // None of them in both: lists of two different things.
+  return gone < earlier.table.ids.length ? { gone, cases: earlier.table.ids.length } : null;
+}
+
+/** Where a case's last step stands in the table, -1 for a case without a time. */
+function lastPlace({ offsets, ends }: Pick<FlatCases, "offsets" | "ends">, index: number): number {
+  let last = -1;
+  for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(ends[at]) && !(last >= 0 && ends[last] > ends[at])) last = at;
+  return last;
+}
+/** How many open cases of a log (`running`) stand at each step, by its name there. */
+export function* standingInSlices(table: FlatCases, running: Uint8Array): Slices<ReadonlyMap<string, number>> {
+  const counts = new Uint32Array(table.names.length);
+  yield* inChunks(table.ids.length, (from, to) => { for (let index = from; index < to; index++) if (running[index]) { const at = lastPlace(table, index); if (at >= 0) counts[table.steps[at]]++; } });
+  return new Map(table.names.map((name, step) => [name, counts[step]]));
+}
+
+/** For the workbook: the lines, where the open cases stand, and each case with what it did since. */
+export function sinceTables(rows: readonly SinceRow[], table: Pick<FlatCases, "ids"> & Partial<FlatCases>, standing?: Partial<SinceStanding> & { day: string }): SheetTable[] {
+  const wall = standing?.wall;
   return rows.length ? [
     { name: "Since the earlier export", columns: [{ header: "" }, { header: "Cases", kind: "count" }, { header: "Share", kind: "percent" }, { header: "" }], rows: rows.map(({ what, cases, of, more }) => [what, cases.length, of ? cases.length / of : null, more]) },
-    { name: "Cases since then", columns: [{ header: "Case" }, { header: "Since the earlier export" }], rows: rows.flatMap(({ what, cases }) => cases.map((index) => [table.ids[index], what])) },
+    ...(standing?.at?.length ? [{ name: STANDING_PART, columns: [{ header: "Step" }, ...(standing.older ?? []).map(({ day }) => ({ header: day, kind: "count" as const })), { header: standing.day, kind: "count" as const }, { header: standing.later!, kind: "count" as const }, { header: "Came since", kind: "count" as const }, { header: "Went on since", kind: "count" as const }], rows: standing.at.map(({ name, then, now, came, left }, row) => [name, ...(standing.older ?? []).map(({ at }) => at[row]), then, now, came, left]) }] : []),
+    { name: "Cases since then", columns: [{ header: "Case" }, { header: "Since the earlier export" }, ...(wall ? [{ header: "Last step" }, { header: "On", kind: "date" as const }] : [])],
+      rows: rows.flatMap(({ what, cases }) => cases.map((index) => { const at = wall ? lastPlace(table as FlatCases, index) : -1; return [table.ids[index], what, ...(!wall ? [] : at < 0 ? ["", null] : [table.names![table.steps![at]], wall(table.ends![at])])]; })) },
   ] : [];
 }

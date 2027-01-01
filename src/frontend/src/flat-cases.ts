@@ -15,6 +15,7 @@ import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./
 import { inChunks, sharedOnce, sharedSlices, SLICED_EVENTS, type Slices } from "./slices";
 import { rememberRows } from "./step-columns";
 import { caseSteps, findStartSource, logStarts, type StartSource } from "./step-durations";
+import type { StillOpen } from "./still-open";
 import { turnedDownSlices } from "./turned-down";
 import type { Trace } from "./types";
 
@@ -158,6 +159,8 @@ export interface KeptLog {
   table: FlatCases;
   clock: LogClock;
   filtered: boolean;
+  /** Round LM-C358: which of its cases its file calls open (still-open.ts); null for none, absent where that was not asked. */
+  stillOpen?: StillOpen | null;
 }
 
 /** Round LM-C67: the logs opened last, the latest first: this one for its filtered views, the others to compare it with. */
@@ -184,7 +187,7 @@ export function keepEarlierLog(log: KeptLog): boolean {
 /** Forgets the logs held (tests start each case without any). */
 export function forgetKeptLogs(): void { kept = []; }
 
-export function keepWholeCases(id: string, table: FlatCases, name = id, clock: LogClock = UTC_CLOCK): void { keepLog({ id, name, table, clock, filtered: false }); }
+export function keepWholeCases(id: string, table: FlatCases, name = id, clock: LogClock = UTC_CLOCK, stillOpen?: StillOpen | null): void { keepLog({ id, name, table, clock, filtered: false, ...(stillOpen === undefined ? {} : { stillOpen }) }); }
 export const wholeFlatCases = (id: string | undefined): FlatCases | null => kept.find((log) => log.id === id && !log.filtered)?.table ?? null;
 /**
  * Round PE: whether what is held against the log as opened may be worked out at once: a few filtered cases are few, but

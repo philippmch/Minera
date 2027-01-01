@@ -7,6 +7,7 @@ import type { CaseSpans } from "./case-groups";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { ascending } from "./sorted";
+import { onlyOpen } from "./still-open";
 import { shownKeptFrom } from "./watched-span";
 
 export interface CarriedOver {
@@ -52,7 +53,7 @@ const FEW_AT_FIRST = 0.5, TENTHS = 0.3, SOON_ENOUGH = 0.5, SINCE = 15;
  * before the first one ends; here so many do, and cases of the time after are over so much sooner, that others must have
  * ended before and been left out.
  */
-export const carriedOverSlices = (spans: CaseSpans, table?: FlatCases): Slices<CarriedOver | null> => carriedOf(spans, [table, shownKeptFrom()], function* () { const known = keptFromBefore(spans, shownKeptFrom()); if (known) return known; const open = yield* findCarried(spans), chosen = table ? yield* findChosen(spans, table) : null; return chosen && chosen.cases.length > 2 * (open?.cases.length ?? 0) ? chosen : open; });
+export const carriedOverSlices = (spans: CaseSpans, table?: FlatCases): Slices<CarriedOver | null> => carriedOf(spans, [table, shownKeptFrom(), onlyOpen()], function* () { /* Round LM-C358: in a list of open cases all of those begun long ago are the slow ones, and "without them a case typically takes 9.2 days, not 10.9" offered to leave out what the list is for. */ if (onlyOpen()) return null; const known = keptFromBefore(spans, shownKeptFrom()); if (known) return known; const open = yield* findCarried(spans), chosen = table ? yield* findChosen(spans, table) : null; return chosen && chosen.cases.length > 2 * (open?.cases.length ?? 0) ? chosen : open; });
 const carriedOf = sharedSlices<CarriedOver | null>();
 
 /** Of the cases shown, one in a HUNDRED may be over before the time they were kept by: a time frame goes by every moment of a case. */

@@ -16,10 +16,11 @@ import { laterCaseSlices, runningCaseSlices, RUNNING, targetResultSlices, type C
 import type { CaseSides, Pair } from "./compare";
 import { ALIKE, asFarSlices, begunEarlierSlices, exportSidesSlices, HAVING, KEPT, LEFT, type ExportsBeside } from "./exports-beside";
 import { flatSpan, togetherSlices, type FlatCases, type LogsTogether } from "./flat-cases";
-import { groupOverviewSlices, withWholeLogs, type GroupOverview } from "./group-overview";
+import { groupOverviewSlices, withWholeLogs, type GroupOverview, type OverviewRow } from "./group-overview";
 import { lateStartSlices, neededTimeSlices, type AsFar, type StartSides, type WithinTime } from "./late-starts";
 import type { LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
+import { asItsFileSays, type StillOpen } from "./still-open";
 import { inOrder } from "./sorted";
 import { usualWait } from "./usual-waits";
 import { valuesByLogSlices, type KindsByLog } from "./value-by-log";
@@ -237,7 +238,7 @@ export function* heldPairSlices({ table, sides, read, logs, names, running, targ
   return { ...held, ...(beside ? { moved: true as const } : {}), ...(asked ? { targets: asked } : {}), ...(kinds ? { kinds } : {}), ...(within ? { within } : {}) };
 }
 
-export interface EveryLog { group: CaseGroup; log: { table: FlatCases; clock: LogClock }; span: readonly [number, number] | null; }
+export interface EveryLog { group: CaseGroup; log: { table: FlatCases; clock: LogClock; /** Round LM-C358: what its file says of its cases. */ stillOpen?: StillOpen | null }; span: readonly [number, number] | null; }
 export interface EveryLogs {
   /** Null where no case has a time. */ value: GroupOverview | null;
   /** The logs, the earliest first, their cases in one table, and how many of each began in an earlier one. */ shown: readonly EveryLog[]; all: LogsTogether; begunBefore: readonly number[];
@@ -248,16 +249,20 @@ export function* everyLogSlices(logs: readonly Omit<EveryLog, "span">[], same: r
 }): Slices<EveryLogs> {
   const shown = logs.map((item): EveryLog => ({ ...item, span: flatSpan(item.log.table) })).sort((a, b) => (a.span?.[1] ?? Infinity) - (b.span?.[1] ?? Infinity) || (a.span?.[0] ?? 0) - (b.span?.[0] ?? 0));
   const apart = yield* togetherSlices(shown.map(({ log }) => log), same), read = yield* begunBesideSlices(apart.table, apart.until), all: LogsTogether = { ...apart, table: read.table }, { until, ends } = all, size = all.table.ids.length, still = new Uint8Array(size), coming = new Float32Array(size), firstOf = (place: number) => place ? until[place - 1] : 0;
-  for (const [place, { log }] of shown.entries()) { still.set(yield* runningCaseSlices(log.table), firstOf(place)); coming.set(yield* laterCaseSlices(log.table), firstOf(place)); }
+  for (const [place, { log }] of shown.entries()) { still.set(yield* asItsFileSays(log.stillOpen, () => runningCaseSlices(log.table)), firstOf(place)); coming.set(yield* asItsFileSays(log.stillOpen, () => laterCaseSlices(log.table)), firstOf(place)); }
+  // Round LM-C358: lists of open cases hold whoever is open that day: none of them is to be read on, or left out as begun too early or too late.
+  const lists = shown.every(({ log }) => log.stillOpen?.listed);
   yield* stillWaitingSlices(all.table, read.same, until, ends, still);
   // Logs that follow each other are told as periods are: a later one whose cases still run reads short.
   const inOrder = followEachOther(shown.map(({ span }) => span));
-  const tried = ends.every(Number.isFinite) ? yield* everyBesideSlices({ logs: shown.map(({ log }) => log.table), names: shown.map(({ group }) => group.name.short), read, until, ends, running: still, duration }) : null, beside = tried === "short" ? null : tried;
+  const tried = !lists && ends.every(Number.isFinite) ? yield* everyBesideSlices({ logs: shown.map(({ log }) => log.table), names: shown.map(({ group }) => group.name.short), read, until, ends, running: still, duration }) : null, beside = tried === "short" ? null : tried;
   const held = targets.length ? yield* targetResultSlices(all.table, targets, measure, still, until.map((stop, place) => ({ until: stop, end: ends[place] })), beside?.untilOf ?? ((index) => ends[until.findIndex((stop) => index < stop)])) : [];
   const kept = [...rules.length ? yield* ruleResultSlices(null, all.table, still, rules) : [], ...counted ? yield* comparedRuleSlices({ table: all.table, running: still, end: NaN }, counted) : []], amount = chosenAmount(all.table.amounts, amountPicks);
   const groups = shown.map(({ group }, place): CaseGroup => ({ ...group, holds: (index) => index < until[place] && index >= firstOf(place) })), found = (value: GroupOverview | null): EveryLogs => ({ value, shown, all, begunBefore: read.cases });
   if (!beside) {
     const value = yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount, ...(tried ? { untold: true } : {}) }), every = new Uint8Array(size);
+    // Not as periods are told, whose last ones read short; but this week's list still comes after last week's.
+    if (lists && value) { const place = new Map(groups.map(({ id }, at) => [id, at])); (value.rows as OverviewRow[]).sort((one, two) => place.get(one.id)! - place.get(two.id)!); }
     if (!value || value.rows.some((row) => row.unfinished)) return found(value);
     groups.forEach((_, place) => every.fill(place + 1, firstOf(place), until[place]));
     const kinds = yield* valuesByLogSlices(all.table, every, logs.length, inOrder, measure, still);

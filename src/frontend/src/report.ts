@@ -89,7 +89,9 @@ import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
 import { leftLyingSentence, LYING_PART, lyingIntro, whoseLyingSentence, type LeftLying } from "./left-lying";
 import type { FlatCases } from "./flat-cases";
-import type { SinceRow } from "./since-export";
+import type { SinceRow, SinceStanding } from "./since-export";
+import { onlyOpen } from "./still-open";
+import { changeText, STANDING_PART, STANDING_ROWS, standingHeads } from "./since-standing";
 import { handWords, systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
 import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
@@ -322,7 +324,7 @@ export interface ReportFindings {
   /** Round LM-C67: or every group side by side, as the Compare view shows them. */
   overview?: { value: GroupOverview; label: string } | null;
   /** Round LM-C152: what became of the cases since the export before, where two are compared. */
-  since?: { rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; table: Pick<FlatCases, "ids"> } | null;
+  since?: ({ rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; table: Pick<FlatCases, "ids"> } & Partial<SinceStanding>) | null;
   /** Round NF: while the rest is still worked out: the sections that are complete beside the first ones. */
   complete?: readonly ReportSectionId[];
 }
@@ -676,7 +678,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const stand = allStand(f) ? standSentence(f.standing!, data.trace_count, duration, f.endings?.open?.end?.listed) : null;
   // Round LM-C357: of a file of open cases alone that is the first thing to know.
   const listed = f.endings?.open?.end?.listed ? f.endings.open.end : null;
-  if (listed) tell(null, [{ b: `The log ${listed.listedBy === undefined ? "seems to hold" : "holds"} only cases that are still open` }, `${listed.listedBy === undefined ? " when it ends" : ` by their “${listed.listedBy}”`}. How long they have taken so far says how long ago they began${listed.age ? ": half of them " : "."}`, ...(listed.age ? [{ b: `${duration(listed.age)} or more` }, " before that."] : [])]);
+  if (listed) tell(null, [{ b: `The log ${listed.listedBy === undefined && !listed.listedSaid ? "seems to hold" : "holds"} only cases that are still open` }, `${listed.listedSaid ? "" : listed.listedBy === undefined ? " when it ends" : ` by their “${listed.listedBy}”`}. How long they have taken so far says how long ago they began${listed.age ? ": half of them " : "."}`, ...(listed.age ? [{ b: `${duration(listed.age)} or more` }, " before that."] : [])]);
   if (stand && f.summary && f.summary.max > 0) tell(null, [
     "Up to the last step so far half the cases took ", { b: duration(f.summary.median) }, ` or less, nine in ten ${duration(f.summary.p90)} or less; the longest ${duration(f.summary.max)}.`,
   ]);
@@ -1724,6 +1726,11 @@ function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
     { kind: "text", text: [{ b: since.names[1] }, " goes on from ", { b: since.names[0] }, `, which ends on ${since.day}: ${since.head}.`] },
     { kind: "table", columns: [{ header: "What the cases did" }, { header: "Cases", right: true }, { header: "Of those open then", right: true }, { header: "" }],
       rows: since.rows.map(({ what, cases, of, more }) => [what, count(cases.length), of ? shareCell(cases.length, of) : "", more]) },
+    ...((since.at?.length ?? 0) > 1 ? [
+      { kind: "subheading" as const, text: STANDING_PART },
+      ...(since.lines!.length ? [{ kind: "list" as const, items: since.lines!.map(({ text }) => [text]) }] : []),
+      { kind: "table" as const, columns: standingHeads([...(since.older ?? []).map(({ day }) => day), since.day, since.later!]).map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows: since.at!.slice(0, STANDING_ROWS).map((at, row) => [at.name, ...(since.older ?? []).map((other) => count(other.at[row])), count(at.then), count(at.now), changeText(at), count(at.came), count(at.left)]) },
+    ] : []),
     { kind: "subheading", text: "The two side by side" },
   ] : [];
 }
@@ -1973,7 +1980,7 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     ...(halfway ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods marked “under way before” had begun before the log does: it lacks their first steps, so they read shorter than they were; nothing is said of these periods above."] }] : []),
     ...(value.far?.ended ? [{ kind: "text" as const, small: true, text: ["How long they take is of the cases that get to the end: one that leaves off early was not quick."] }] : []),
     ...(value.beside ? [{ kind: "text" as const, small: true, text: [value.beside] }] : []),
-    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, ...(value.beside ? [{ header: HELD_BESIDE, right: true }] : []), { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
+    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, ...(value.beside ? [{ header: HELD_BESIDE, right: true }] : []), { header: onlyOpen() ? "Typically so far" : "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
       rows: [...rows.map((row) => [row.name.short, ...heldCells(row).map(count), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
         ["All cases", ...heldCells(value.all).map(count), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
     ...(value.far ? [

@@ -5,6 +5,7 @@ import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { shownLogName } from "../opened-log-file";
 import { inSlices, SlicesStopped } from "../slices";
+import { saidStillOpen } from "../still-open";
 import type { MineraExport } from "../types";
 import { workCalendarSlices } from "../work-calendar";
 import { showWorkCalendar } from "../working-hours";
@@ -23,7 +24,7 @@ export function KeepWholeCases({ data, wholeId, onKept }: { data: MineraExport; 
     const handle = window.setTimeout(() => inSlices((function* () {
       const table = { ...yield* casesOfLogSlices(traces, names), begun: yield* begunCaseSlices(traces, names) }, clock = dataClock(data, traces);
       return { table, clock, calendar: yield* workCalendarSlices(table, clock) };
-    })(), stop.signal).then(({ table, clock, calendar }) => { keepWholeCases(wholeId, table, shownLogName(data.dataset), clock); showWorkCalendar(wholeId, calendar); onKept?.(); },
+    })(), stop.signal).then(({ table, clock, calendar }) => { keepWholeCases(wholeId, table, shownLogName(data.dataset), clock, saidStillOpen()); showWorkCalendar(wholeId, calendar); onKept?.(); },
       (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 100);
     return () => { stop.abort(); window.clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `onKept` is told of what is kept, it does not change it

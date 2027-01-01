@@ -10,7 +10,7 @@ import type { LogClock } from "../log-clock";
  * them this log does not have. Round LM-C76: also those of an earlier export
  * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, held, onKeep, onHold, onCompare, onTogether, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, gone, held, onKeep, onHold, onCompare, onTogether, onDismiss }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
@@ -22,6 +22,8 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   /** Round LM-C254: the ids of this log's cases, once they are loaded. */
   caseIds?: readonly string[] | null;
   onApply: (filters: CarriedFilters["filters"]) => void;
+  /** Round LM-C358: both are lists of open cases, and so many of the earlier one's `cases` are not in this one any more. */
+  gone?: { gone: number; cases: number } | null;
   /** Round QW: what was found of this log's cases when they were held against the earlier export; `onKeep` filters it to the unusual ones. */
   held?: Pick<HeldBeside, "ids" | "against"> | null;
   onKeep?: () => void;
@@ -49,12 +51,14 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   return (
     <div className="lifecycle-steps-notice carried-filters-notice" role="status">
       <p>
-        {nothing ? <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{same ? `${carried.from} was ${did} before it was opened again` : `${carried.from} was ${did}`}:</strong>{" "}
+        {nothing ? gone ? <>This is a later list of open cases than <strong>{carried.from}</strong>.</> : <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{same ? `${carried.from} was ${did} before it was opened again` : `${carried.from} was ${did}`}:</strong>{" "}
         {onlyColumns ? added.map(({ name }) => `“${name}”`).join(", ") : offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "its settings were changed"}.</>}
         {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : onlyColumns ? ", so cases may have nothing in them" : ""}.</>}
+        {gone && <> {gone.gone ? <><strong>{gone.gone.toLocaleString("en-US")}</strong> of the {gone.cases.toLocaleString("en-US")} cases open then {gone.gone === 1 ? "is" : "are"} no longer in it.</> : <>All {gone.cases.toLocaleString("en-US")} cases open then are still in it.</>}</>}
         {held && held.against === carried.from && <> {held.ids.length ? <><strong>{held.ids.length.toLocaleString("en-US")} {held.ids.length === 1 ? "case" : "cases"}</strong> of {dataset} {held.ids.length === 1 ? "is" : "are"} unusual beside it; the <a href="#/view/report">report</a> says why.</> : <>No case of {dataset} is unusual beside it.</>}</>}
       </p>
       <span className="carried-filters-actions">
+        {gone && onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Which cases of ${carried.from} are closed, which moved on and which stand where they stood`}>What happened since?</button>}
         {!nothing && offer.keepsNothing && moved}
         {nothing ? null : offer.withoutTimeFrame
           ? button(moved ? "Leave out the time frame" : "Apply them without the time frame", offer.withoutTimeFrame, `${as}, leaving out its time frame${shown}`)
@@ -62,8 +66,8 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
         {!offer.keepsNothing && moved}
         {onKeep && held && held.against === carried.from && held.ids.length > 0 && <button type="button" className="lifecycle-steps-action" onClick={onKeep} title="Filter the log to these cases, on every view">Keep only {held.ids.length === 1 ? "this case" : "these cases"}</button>}
         {onHold && <button type="button" className="lifecycle-steps-action" onClick={onHold.go} title={`Which cases of ${onHold.later} do what no case of ${onHold.earlier} does, take far longer, or go against the rules and targets set on it`}>What is unusual in {onHold.later === dataset ? "this one" : onHold.later}?</button>}
-        {onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}
-        {onTogether && <button type="button" className="lifecycle-steps-action" onClick={onTogether} title={`Put ${carried.from} and ${dataset} together in one log. A case that is in both is read once, as the later one has it`}>Open both as one log</button>}
+        {onCompare && !gone && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}
+        {onTogether && !gone && <button type="button" className="lifecycle-steps-action" onClick={onTogether} title={`Put ${carried.from} and ${dataset} together in one log. A case that is in both is read once, as the later one has it`}>Open both as one log</button>}
         <button type="button" className="btn-ghost" onClick={onDismiss}>Not now</button>
       </span>
     </div>

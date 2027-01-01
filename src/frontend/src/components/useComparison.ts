@@ -11,7 +11,7 @@ import { errorsAmong } from "../chance";
 import { compareSlices, QUESTIONS, tooSoonToTell, withEvery, type Comparison, type GroupName, type Pair } from "../compare";
 import { besideCell, CELL, useCell } from "../compared-cell";
 import { begunBesideSlices, type BegunBeside } from "../begun-beside";
-import { flatSpan, joinLogSlices, otherLogs, smallBeside, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { flatSpan, joinLogSlices, otherLogs, sameSteps, smallBeside, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import type { HandsNext } from "../hands-next";
 import { ownStepsSlices, type OwnSteps } from "../own-steps";
 import { resourceWaitSlices } from "../resource-waits";
@@ -20,19 +20,20 @@ import { phasesBesideSlices } from "../phase-beside";
 import { usePhases } from "../phases";
 import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, OVERVIEW_GROUPS, type GroupOverview } from "../group-overview";
-import { clockDay, type LogClock } from "../log-clock";
+import { clockDay, clockWall, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
 import { comparedRuleSlices } from "../model-rules";
 import { missingInTable, missingValueSlices, type MissingValues } from "../missing-values";
 import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { renamedMidwaySlices } from "../renamed-midway";
-import { sinceExportSlices, sinceHead, sinceRows, type SinceRow } from "../since-export";
+import { sinceExportSlices, sinceHead, sinceRows, sinceStanding, standingInSlices, type SinceRow, type SinceStanding } from "../since-export";
 import { sideCaseIds, type SideCases } from "../side-cases";
 import { known, sharedSlices, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { MineraExport, Trace } from "../types";
 import type { WorkingSchedule } from "../working-hours";
 import { slowBesideSlices } from "../slow-where";
+import { asItsFileSays, onlyOpen, openOfKept, shownStillOpen, type StillOpen } from "../still-open";
 import { useGroupings } from "./useGroupings";
 import { useSliced } from "./useSliced";
 
@@ -77,7 +78,7 @@ export interface ComparisonState {
 function* renamedIn(table: FlatCases): Slices<[string, string][]> { return (yield* renamedMidwaySlices(table)).map(({ from, to }): [string, string] => [table.names[from], table.names[to]]); }
 
 /** What happened since the export `names[0]`, which ends on `day`; `names[1]` is the later one, and `shown` when it is the log open. */
-export interface SinceState { rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; shown: boolean; table: FlatCases; }
+export interface SinceState extends SinceStanding { /** Round LM-C358: whether both exports, or the later one, hold open cases alone. */ listed: "both" | "later" | null; rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; shown: boolean; table: FlatCases; }
 
 /**
  * Round NA: what was found of a log's cases, for the next visit and for the report beside Compare: every group of a
@@ -131,7 +132,9 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     const a = logs.groups.find((group) => group.id === choice.a) ?? logs.groups[0];
     return { grouping: logs, a, b: logs.groups.find((group) => group.id === choice.b && group !== a) ?? logs.groups.find((group) => group !== a)!, every: choice.a === EVERY && manyGroups(logs) };
   }, [byFilter, byLog, logs, groupings, choice, lazy]);
-  const logOf = (group: CaseGroup) => group.id === "this" ? { table: flat!, clock } : others[Number(group.id.slice(6))];
+  const logOf = (group: CaseGroup): { table: FlatCases; clock: LogClock; stillOpen?: StillOpen | null } => { if (group.id === "this") return { table: flat!, clock, stillOpen: shownStillOpen() }; const log = others[Number(group.id.slice(6))]; return { table: log.table, clock: log.clock, stillOpen: openOfKept(log) }; };
+  // Round LM-C358: of each log by what its own file says.
+  const runningIn = ({ table, stillOpen }: ReturnType<typeof logOf>) => asItsFileSays(stillOpen, () => runningCaseSlices(table)), listedIn = ({ stillOpen }: ReturnType<typeof logOf>) => asItsFileSays(stillOpen, () => known(onlyOpen()));
   // Both logs, or the whole one beside its filtered cases, are to be small for it to be done at once.
   const soon = small && (byLog ? others.every((log) => log.table.steps.length < SLICED_EVENTS) : !byFilter || smallBeside(whole));
   const joined = useSliced(function* () { return byLog && picked && !picked.every ? yield* readOn(yield* joinLogSlices(logOf(picked.a), logOf(picked.b!), choice.same)) : null; }, [byLog, picked, choice.same], soon);
@@ -149,7 +152,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     }
     if (!byLog || !picked || !joined) return null;
     // In the joined table, which knows the second log's steps by the first one's names and its times on the first one's clock.
-    const first = logOf(picked.a).table, one = yield* runningCaseSlices(first), two = yield* runningCaseSlices(logOf(picked.b!).table), size = joined.table.ids.length;
+    const first = logOf(picked.a).table, one = yield* runningIn(logOf(picked.a)), two = yield* runningIn(logOf(picked.b!)), size = joined.table.ids.length;
     const both = new Uint8Array(size);
     both.set(one); both.set(two, one.length);
     let last = NaN;
@@ -164,11 +167,17 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     const [a, b] = picked.every ? [...logs.groups].sort((one, two) => lastTime(one) - lastTime(two)).slice(-2) : [picked.a, picked.b!];
     const both = picked.every ? yield* joinLogSlices(logOf(a), logOf(b), choice.same) : joined!, still = new Uint8Array(both.table.ids.length), first = logOf(a).table;
     if (!both.shared) return { value: null };
-    still.set(yield* runningCaseSlices(first)); still.set(yield* runningCaseSlices(logOf(b).table), first.ids.length);
-    const found = yield* sinceExportSlices(both, still, measure);
+    still.set(yield* runningIn(logOf(a))); still.set(yield* runningIn(logOf(b)), first.ids.length);
+    const found = yield* sinceExportSlices(both, still, measure, [yield* listedIn(logOf(a)), yield* listedIn(logOf(b))]);
     if (!found) return { value: null };
+    const older: { day: string; at: number[] }[] = [];
+    // Round LM-C358: and of several, one a week, how many stood at each step then.
+    if (picked.every) for (const group of [...logs.groups].sort((one, two) => lastTime(one) - lastTime(two)).slice(0, -2)) {
+      const log = logOf(group), counts = yield* standingInSlices(log.table, yield* runningIn(log));
+      older.push({ day: dayWords(clockDay(log.clock, lastTime(group))), at: found.standing.map(({ step }) => { const name = both.table.names[step]; return [name, ...sameSteps(name, choice.same ?? [])].reduce((sum, own) => sum + (counts.get(own) ?? 0), 0); }) });
+    }
     const inOrder = found.earlier === 0 ? [a, b] : [b, a], day = dayWords(clockDay(logOf(a).clock, found.at)), partOf = (group: CaseGroup) => group.id === "this" ? filtered : others[Number(group.id.slice(6))].filtered;
-    return { value: { rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
+    return { value: { ...sinceStanding(found, both.table.names, dayWords(clockDay(logOf(a).clock, Math.max(lastTime(a), lastTime(b))))), listed: found.bothListed ? "both" : found.listed ? "later" : null, wall: (time) => clockWall(logOf(a).clock, time).getTime(), ...(older.length ? { older } : {}), rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
   }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered], soon);
   const renamedBetween = useSliced(() => joined ? renamedIn(joined.table) : known(null), [joined], soon);
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
@@ -176,9 +185,11 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   // Round QC: by when they started, the cases of which the log has the last steps only stand all on one side; round QD: and those not over yet on the other.
   const byDay = !aside && picked?.every === false && picked.grouping.id === "start", begun = useSliced(function* (): Slices<HeldPair | null> {
     // Round QW: of two exports those that had the same chance.
-    if (byLog && joined && picked && !picked.every) return resultsBeside?.running && resultsBeside.logEnds ? yield* heldPairSlices({ table: joined.table, sides: joined.sides, read: joined.read, logs: [logOf(picked.a).table, logOf(picked.b!).table], names: [picked.a.name.short, picked.b!.name.short],
+    // Round LM-C358: two lists of open cases hold whoever is open that day, and are told of as they are.
+    if (byLog && joined && since?.value?.listed === "both") return { sides: joined.sides, note: null };
+    if (byLog && joined && since && picked && !picked.every) return resultsBeside?.running && resultsBeside.logEnds ? yield* heldPairSlices({ table: joined.table, sides: joined.sides, read: joined.read, logs: [logOf(picked.a).table, logOf(picked.b!).table], names: [picked.a.name.short, picked.b!.name.short],
       running: resultsBeside.running, targets: resultsBeside.targets.map(({ target }) => target), logEnds: resultsBeside.logEnds, measure, duration }) : null;
-    return byDay && flat && grouped ? running && (yield* startSidesSlices(flat, grouped.sides, [picked.a.name.words, groupNames(picked.a, picked.b)[1].words], running, end, clock)) : null; }, [byDay, flat, grouped, picked, running, end, clock, byLog, joined, resultsBeside, duration], byLog ? soon : small);
+    return byDay && flat && grouped ? running && (yield* startSidesSlices(flat, grouped.sides, [picked.a.name.words, groupNames(picked.a, picked.b)[1].words], running, end, clock)) : null; }, [byDay, flat, grouped, picked, running, end, clock, byLog, joined, resultsBeside, since, duration], byLog ? soon : small);
   const held = byDay || byLog, sides = useMemo(() => !held || !grouped ? grouped : begun && { ...grouped, sides: begun.sides }, [held, grouped, begun]);
   const overview = useSliced(function* () {
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };

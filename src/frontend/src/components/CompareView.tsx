@@ -20,6 +20,8 @@ import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-st
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import { sinceTables } from "../since-export";
+import { changeText, STANDING_PART, STANDING_ROWS, standingHeads } from "../since-standing";
+import { onlyOpen, saidStillOpen } from "../still-open";
 import { sideCaseWords, type SideCases } from "../side-cases";
 import { slowBesideIntro } from "../slow-where";
 import type { MineraExport } from "../types";
@@ -87,7 +89,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   const openOther = (files: File[]) => {
     if (!files.length || !onOpenOther) return;
     // The cases shown are what the other log is compared with; the whole of this one is kept by itself.
-    if (state.flat && wholeId) keepLog({ id: wholeId, name: shownLogName(data.dataset), table: state.flat, clock: state.clock, filtered });
+    if (state.flat && wholeId) keepLog({ id: wholeId, name: shownLogName(data.dataset), table: state.flat, clock: state.clock, filtered, stillOpen: saidStillOpen() });
     onOpenOther(files.length > 1 ? combinedStandIn(files) : files[0]);
   };
   // Round LM-C163: of two groups that are all the cases the other one is "All other cases": offered once, by its name.
@@ -147,7 +149,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
           {(result || overview) && onShowReport && <button type="button" className="btn-ghost" title="The report holds this comparison as a section, to print or open in Word" onClick={() => { setCompareChoice(now); onShowReport(); }}>Show in the report</button>}
           {(result || overview) && <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`}
             shows={result ? `${capital(result.names[0].words)} beside ${result.names[1].words}.` : `Every group side by side, told apart by “${overview!.label}”.`}
-            tables={() => [...(result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)), ...(state.since ? sinceTables(state.since.rows, state.since.table) : [])]} />}
+            tables={() => [...(result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)), ...(state.since ? sinceTables(state.since.rows, state.since.table, state.since) : [])]} />}
           {held && <button type="button" className="btn-ghost" disabled={busy} title={`Which cases of ${held.later} do what no case of ${held.earlier} does, take far longer, or go against the rules and targets set on it`} onClick={held.go}>What is unusual in {later === "open" ? "this one" : held.later}?</button>}
           {openTogether && <button type="button" className="btn-ghost" disabled={busy} title="Put these logs together in one, to see the process over all of their time. A case that is in several is read once, as the latest one has it" onClick={openTogether}>Open them as one log</button>}
           {onOpenOther && <label className={busy ? "btn-ghost compare-other disabled" : "btn-ghost compare-other"} title="Pick another log, such as last year's export of the same process. It opens in place of this one, and the two are compared here">
@@ -193,14 +195,21 @@ function ModelNote({ model: { own, out }, unknown }: { model: ComparedModel; unk
 }
 
 /** Round LM-C152: the later export holds the cases of the earlier one again: what became of them, and what is new. */
-function SincePanel({ since: { rows, head, names, day, shown, table }, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
+function SincePanel({ since: { rows, head, names, day, shown, table, at: standing, lines, later, listed, older }, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
   return (
     <section className="panel compare-since reveal" aria-label="Since the earlier export">
       <div className="panel-head"><h2>Since {day}</h2><span className="panel-meta">{head}</span></div>
-      <p className="filters-hint"><strong>{names[1]}</strong> goes on from <strong>{names[0]}</strong>, which ends on {day}. A case is open while its last step is one most cases go on from.</p>
+      <p className="filters-hint"><strong>{names[1]}</strong> goes on from <strong>{names[0]}</strong>, which ends on {day}. {listed ? `${listed === "both" ? "Both hold" : "The later one holds"} open cases only, so one that is no longer in it is closed.` : "A case is open while its last step is one most cases go on from."}</p>
       <div className="activity-table-scroll"><table className="activity-table"><thead><tr><th>What the cases did</th><th className="num">Cases</th><th className="num">Of those open then</th><th aria-label="More" /><th aria-label="Keep" /></tr></thead>
         <tbody>{rows.map(({ what, cases, of, more, keep }) => <tr key={what}><td className="compare-label">{what}</td><td className="num">{count(cases.length)}</td><td className="num">{of ? shareCell(cases.length, of) : ""}</td><td className="compare-since-more">{more}</td>
           <td className="num">{shown && keep && onFilterCases && <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(cases.length)} ${keep}, on every view`} onClick={() => onFilterCases(cases.map((index) => table.ids[index]), true, `cases ${keep}`)}>Keep</button>}</td></tr>)}</tbody></table></div>
+      {standing.length > 1 && <>
+        <h3>{STANDING_PART}</h3>
+        {lines.length > 0 && <ul className="compare-since-lines">{lines.map(({ text, still, keep }) => <li key={text}>{text}{shown && still && still.length > 0 && onFilterCases && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(still.length)} ${keep}, on every view`} onClick={() => onFilterCases(still.map((index) => table.ids[index]), true, `cases ${keep}`)}>Keep {still.length === 1 ? "it" : "these"}</button></>}</li>)}</ul>}
+        <div className="activity-table-scroll"><table className="activity-table" aria-label={STANDING_PART}><thead><tr>{standingHeads([...(older ?? []).map((other) => other.day), day, later]).map((head, at) => <th key={head} className={at ? "num" : undefined}>{head}</th>)}</tr></thead>
+          <tbody>{standing.slice(0, STANDING_ROWS).map((at, row) => <tr key={at.step}><td className="compare-label">{at.name}</td>{older?.map((other) => <td key={other.day} className="num">{count(other.at[row])}</td>)}<td className="num">{count(at.then)}</td><td className="num">{count(at.now)}</td><td className="num">{changeText(at)}</td><td className="num">{count(at.came)}</td><td className="num">{count(at.left)}</td></tr>)}</tbody></table></div>
+        {standing.length > STANDING_ROWS && <p className="filters-hint">The {STANDING_ROWS} steps most open cases stand at, of {count(standing.length)}; the download has them all.</p>}
+      </>}
     </section>
   );
 }
@@ -222,7 +231,7 @@ function JoinedNote({ names, joined, running, renamed, same, onSame }: {
       <SameSteps asked={only[0].length ? only[1].map((step) => ({ step, log: names[1], others: likeliestFirst(step, only[0]) })) : []} renamed={renamed} same={same} onSame={onSame} />
       {shared > 0 && <p className="filters-hint">{counted(shared)} {shared === 1 ? "has its id" : "have their ids"} in both logs{joined.moved ? "." : `, and ${shared === 1 ? "counts" : "count"} in each.`}{begunBefore[late] > 0 && ` ${begunBefore[late] === shared ? shared === 1 ? "It" : "They" : count(begunBefore[late])} began in ${names[1 - late]} and ${begunBefore[late] === 1 ? "is" : "are"} read on from there, with the steps ${names[late]} lacks.`}</p>}
       {startsLeftOut !== null && <p className="filters-hint">Only “{names[startsLeftOut]}” knows when steps started, so both are read by when steps ended.</p>}
-      {running && <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>}
+      {running && !onlyOpen() && <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>}
     </section>
   );
 }

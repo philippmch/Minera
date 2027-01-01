@@ -37,6 +37,8 @@ export function setEndMarks(log: string, steps: readonly string[]): void {
 export function resetEndMarks(): void { current = undefined; shown = ""; }
 /** The next export of a process, or a log set beside this one, ends at the same steps. */
 export function carryEndMarks(from: string, to: string): void { if (endMarksOf(from).length && !endMarksOf(to).length) setEndMarks(to, endMarksOf(from)); }
+/** Round LM-C358: the same for a log set beside this one: what was said of all cases of this file is not so of that one. */
+export function carryEndSteps(from: string, to: string): void { const steps = endMarkSteps(endMarksOf(from)); if (steps.length && !endMarksOf(to).length) setEndMarks(to, steps); }
 /** The marks with their steps by the names they have now (see followRules). */
 export function followEndMarks(steps: readonly string[], follow: (name: string) => readonly string[]): readonly string[] {
   const next = readEndMarks(steps.map((step) => { const names = follow(step); return names.length === 1 ? names[0] : step; }));
@@ -51,6 +53,14 @@ export const useShownEndMarks = (): readonly string[] => useSyncExternalStore(su
 export const markEnd = (step: string): void => { if (!shownEndMarks().includes(step)) setEndMarks(shown, [...shownEndMarks(), step]); };
 /** Round LM-C357: stands among the marks where somebody says that not all cases of a list are open (open-list.ts), whichever step they are over with. */
 export const SOME_OVER = "\u0000some over";
+/**
+ * Round LM-C358: and here where somebody says that all of them are open. The times of a list of open orders give it away in about half of such files; of the others the page
+ * went on telling how many "stop early" and "end with “Invoice received”", and nothing could be done about it.
+ */
+export const ALL_OPEN = "\u0000all open";
+export const markAllOpen = (): void => setEndMarks(shown, [...shownEndMarks().filter((step) => step !== SOME_OVER && step !== ALL_OPEN), ALL_OPEN]);
+/** The marks that are steps. */
+export const endMarkSteps = (marks: readonly string[]): readonly string[] => marks.filter((step) => step !== SOME_OVER && step !== ALL_OPEN);
 export const unmarkEnd = (step: string): void => setEndMarks(shown, shownEndMarks().filter((other) => other !== step));
 
 /** 1 for each step that is an end: at least half of the cases with it end there, or it was marked as one. */

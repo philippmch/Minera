@@ -87,6 +87,8 @@ export interface CutSide {
   listed?: boolean;
   /** The column that says so of every case, where one does. */
   listedBy?: string;
+  /** Round LM-C358: as somebody says. */
+  listedSaid?: true;
   /** And how long ago half of them or more had begun (seconds). */
   age?: number;
   /** The steps cases usually end (start) with: at least half of the cases with them end (start) there, most cases first. */
@@ -407,7 +409,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     }
     if (!ids.length) return null;
     const own = stepsOf(standing, waits, within).map(({ activity, name, cases }) => ({ activity, name, cases }));
-    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own, ...(shownStillOpen()?.seen ? { seen: true } : {}), ...(onlyOpen() ? { listed: true, ...(shownStillOpen()!.stated === undefined ? {} : { listedBy: shownStillOpen()!.stated }) } : {}) } : {}), ...(openRows ? { openRows } : {}), at, usual: usualSteps(counts, are) };
+    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own, ...(shownStillOpen()?.seen ? { seen: true } : {}), ...(onlyOpen() ? { listed: true, ...(shownStillOpen()!.stated === undefined ? {} : { listedBy: shownStillOpen()!.stated }), ...(shownStillOpen()!.said ? { listedSaid: true as const } : {}) } : {}) } : {}), ...(openRows ? { openRows } : {}), at, usual: usualSteps(counts, are) };
   };
   yield;
   const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];

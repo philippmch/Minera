@@ -13,6 +13,7 @@ import { shareCell } from "../report";
 import { shareChangeSentence, type ShareChange } from "../share-changes";
 import { EndBoardSections, EndShare } from "./EndBoardSections";
 import { PeriodChart } from "./PeriodChart";
+import { onlyOpen } from "../still-open";
 import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -77,7 +78,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         {board ? null : <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>}
         {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th>{overview.beside && <th className="num compare-time">{HELD_BESIDE}</th>}<th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>{board ? "Share of the cases that are over" : "What an average case's time is made up of"}</th></tr></thead>
+          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th>{overview.beside && <th className="num compare-time">{HELD_BESIDE}</th>}<th className="num">{onlyOpen() ? "Typically so far" : "Half finish within"}</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>{board ? "Share of the cases that are over" : "What an average case's time is made up of"}</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
             <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent to tell" : `${shareCell(row.running, row.cases)} still running`}</small>}</td>
             {heldCells(row).map((cases, place) => <td key={place} className="num">{count(cases)}</td>)}<td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}

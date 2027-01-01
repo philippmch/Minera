@@ -182,11 +182,12 @@ import { RulesView } from "./components/RulesView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
 import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./system-work";
 import { stillOpenIn } from "./overdue-rows";
+import { goneSince } from "./since-export";
 import { showStillOpen } from "./still-open";
 import { statedOpenInXes } from "./stated-open";
 import { openListIn } from "./open-list";
 import { watchedIn } from "./watched-until";
-import { carryEndMarks, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf } from "./end-marks";
+import { carryEndMarks, carryEndSteps, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf, useShownEndMarks } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
 import { followTables, keepLastTable, lastTable, ownTablesOf, setOwnTables } from "./own-tables";
@@ -1996,7 +1997,7 @@ export default function App() {
     restoredCompare.current = null;
     setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : saved ?? NO_CHOICE);
     // Round LM-C68: and its cases are held to the same target.
-    if (compare && comparedFrom.current) { carryCaseTargets(comparedFrom.current, shownLogName(source.file.name)); carryCaseRules(comparedFrom.current, shownLogName(source.file.name)); carrySystemMarks(comparedFrom.current, shownLogName(source.file.name)); carryEndMarks(comparedFrom.current, shownLogName(source.file.name)); }
+    if (compare && comparedFrom.current) { carryCaseTargets(comparedFrom.current, shownLogName(source.file.name)); carryCaseRules(comparedFrom.current, shownLogName(source.file.name)); carrySystemMarks(comparedFrom.current, shownLogName(source.file.name)); carryEndSteps(comparedFrom.current, shownLogName(source.file.name)); }
     compareNext.current = false;
     if (compare) selectView("compare");
   }, [source?.file]);
@@ -2206,6 +2207,9 @@ export default function App() {
   // Closing the tab or reloading drops the open data, so the browser asks first while there is some.
   // Round LM-C118: before a view works anything out from its cases.
   showEndMarksOf(data ? shownLogName(data.dataset) : "");
+  const openMarks = useShownEndMarks();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the logs held beside each other change with casesKept and earlierCases, what is said by hand of this one with openMarks
+  const carriedGone = useMemo(() => carriedFilters && carriedLater === "open" ? goneSince(otherLogs(wholeId).find((log) => log.name === carriedFilters.from && !log.filtered), wholeFlatCases(wholeId)?.ids) : null, [carriedFilters, carriedLater, wholeId, casesKept, earlierCases, openMarks]);
   useMemo(() => showTimeColumns(timeColumnsOf(data ? appliedFilters?.addedColumns : undefined)), [data, appliedFilters?.addedColumns]);
   // Round LM-C348: whether cases are left out, among which there may be earlier ones of the same customer.
   // Round LM-C350: or a file that holds the cases some filters kept (FilteredFileNotice): "13% are not the first with their Patient No" was told of 70 of 1,500.
@@ -2602,7 +2606,7 @@ export default function App() {
       {source && !mining && !filtersActive && <FilteredFileNotice key={wholeId} name={shownLogName(source.file.name)} cases={data.trace_count} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
-          held={heldBeside(data.dataset, data.trace_count)} onKeep={() => { const held = heldBeside(data.dataset, data.trace_count); if (held) filterCases([...held.ids], true, `cases unusual beside ${held.against}`); }}
+          gone={carriedGone} held={heldBeside(data.dataset, data.trace_count)} onKeep={() => { const held = heldBeside(data.dataset, data.trace_count); if (held) filterCases([...held.ids], true, `cases unusual beside ${held.against}`); }}
           onHold={holdBeside(carriedFilters.from, carriedLater)}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
           onTogether={comparesCarried(carriedFilters) && !(source && holdsTableRows(source.file)) ? openTogether([carriedFilters.from]) : undefined}

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { markEnd, SOME_OVER, unmarkEnd, useShownEndMarks } from "../end-marks";
+import { ALL_OPEN, endMarkSteps, markAllOpen, markEnd, SOME_OVER, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
 import { endsReached, howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { openWords } from "../still-open";
@@ -9,6 +9,9 @@ import { FoldingNote } from "./FoldingNote";
 import { TableExport } from "./TableExport";
 
 const SHOWN_STEPS = 3;
+
+/** Round LM-C358: only its people know whether a file holds the open orders alone, where its times do not say so. */
+const AllOpen = () => <button type="button" className="btn-ghost" onClick={markAllOpen} title="For a list of open orders or tickets, which does not hold those already finished: every case then counts as still open, and nothing is said of how cases end. You can take it back here">All of these cases are still open</button>;
 
 /** The words that name the cases the log's time frame cuts short, as the filters say them. */
 export function openCasesText(open: Pick<OpenCases, "end" | "start">): string {
@@ -96,15 +99,15 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
   );
   // Round LM-C357: of a list of open cases nothing is to be left out, and there are no others to hold them against.
   if (open.end?.listed) {
-    const all = open.end.ids.length === open.total, { unended = [], listedBy } = open.end, short = `The log ${listedBy === undefined ? "seems to hold" : "holds"} only cases that are still open`;
+    const all = open.end.ids.length === open.total, { unended = [], listedBy, listedSaid } = open.end, short = `The log ${listedBy === undefined && !listedSaid ? "seems to hold" : "holds"} only cases that are still open`;
     return (
       <FoldingNote open={unfolded} className="open-cases-note reveal" label="A list of open cases"
         short={<strong>{short}</strong>}
         actions={<>
-          <button type="button" className="btn-ghost" onClick={() => markEnd(SOME_OVER)} title="Tells the finished cases by the step they end with, as in any other log. You can take it back here">Some of them are finished</button>
+          {!listedSaid && <button type="button" className="btn-ghost" onClick={() => markEnd(SOME_OVER)} title="Tells the finished cases by the step they end with, as in any other log. You can take it back here">Some of them are finished</button>}
           <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
         </>}>
-        <strong>{short}</strong>{listedBy === undefined ? ": few of them began long ago, and those that did were worked on until lately, while the cases of their time that are over are missing." : `, as their “${listedBy}” says.`}
+        <strong>{short}</strong>{listedSaid ? ", as you said." : listedBy === undefined ? ": few of them began long ago, and those that did were worked on until lately, while the cases of their time that are over are missing." : `, as their “${listedBy}” says.`}
           So {all ? `all ${count}` : count} count as still running when the log ends ({timeText(open.end.at)}), and how long they have taken so far says how long ago they began{open.end.age ? <>: half of them <strong>{shown(open.end.age)} or more</strong> before that</> : ""}.
           {unended.length > 0 && <>{" "}Most stand at {unended.slice(0, SHOWN_STEPS).map(({ activity, name, cases }, index) => <span key={activity} title={name}>{index > 0 ? ", " : ""}“{cutName(name)}” ({numberFormat.format(cases)})</span>)}{unended.length > SHOWN_STEPS ? ` and ${unended.length - SHOWN_STEPS} more step${unended.length === SHOWN_STEPS + 1 ? "" : "s"}` : ""}; Timing says since when.</>}
           {" "}How long the whole process takes can only be told from a log that holds the finished cases too.
@@ -122,10 +125,10 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
         </button>}
         <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
       </>}
-      further={onFilter && <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(open.ids, true, text)}
+      further={<>{onFilter && <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(open.ids, true, text)}
         title={`Keep only the ${count} ${text}`}>
         Keep only {one ? "it" : "these"}
-      </button>}>
+      </button>}{open.end && <AllOpen />}</>}>
         {open.end && <Side side={open.end} end when={`${timeText(open.end.at)}`} />}
         {open.end && open.start && " "}
         {open.start && <Side side={open.start} end={false} when={`${timeText(open.start.at)}`} />}
@@ -213,12 +216,13 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
         <span className="carried-filters-actions">
           {keep}
           {end}
+          <AllOpen />
           <TableExport label="how far the cases get" file={`${fileBase} - how far the cases get`} tables={() => [howFarTable(stopped)]} />
           {notNow}
         </span>
       </div>
     ) : (
-      <FoldingNote open={unfolded} className="open-cases-note stopped-cases-note reveal" label="Cases that stop early" short={<>{briefly}{stopped.finished && usual ? "; the others leave off earlier" : ""}.</>} actions={notNow} further={<>{keep}{end}</>}>
+      <FoldingNote open={unfolded} className="open-cases-note stopped-cases-note reveal" label="Cases that stop early" short={<>{briefly}{stopped.finished && usual ? "; the others leave off earlier" : ""}.</>} actions={notNow} further={<>{keep}{end}<AllOpen /></>}>
         {reach}.{" "}{count} leave off earlier, at a step most cases go on from:{" "}
         {steps.map((step, index) => <span key={step.activity}>{index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})</span>)}
         {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.{took}
@@ -247,6 +251,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
           Keep only {one ? "it" : "these"}
         </button>}
         {!over && end}
+        <AllOpen />
       </>}>
         {early}:{" "}
         {one ? "it ends" : "they end"} at a step most cases go on from, long before the log ends:{" "}
@@ -304,7 +309,9 @@ export function CarriedCasesNote({ ids, of = 0, by, mostly, day, typical, onFilt
 
 /** Round LM-C118: the steps marked as an end of the process, each with the way back. */
 function EndMarksNote({ marked: all }: { marked: readonly string[] }) {
-  const marked = all.filter((step) => step !== SOME_OVER);
+  const marked = endMarkSteps(all);
+  // Round LM-C358
+  if (all.includes(ALL_OPEN)) return <p className="end-marks-note" role="note" aria-label="Steps marked as an end">All of these cases count as still open, as you said. <button type="button" className="link-button" title="Tell the finished cases by the step they end with again" onClick={() => unmarkEnd(ALL_OPEN)}>Take back</button></p>;
   if (!marked.length) return <p className="end-marks-note" role="note" aria-label="Steps marked as an end">Some of these cases are finished, as you said. <button type="button" className="link-button" title="Count all of them as still open again" onClick={() => unmarkEnd(SOME_OVER)}>Take back</button></p>;
   return (
     <p className="end-marks-note" role="note" aria-label="Steps marked as an end">
