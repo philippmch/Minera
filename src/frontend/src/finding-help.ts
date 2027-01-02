@@ -114,7 +114,7 @@ const HALVED = 300_000, HALVES: readonly FindingJob[] = ["columns1", "columns2"]
  * What each helper does first; one without work takes the other's. Round PC: what takes long comes before what is soon found, so that
  * all of them end together: "numbers" was begun last of all, and the page and the other helper waited up to 5 s for it. The first two are lines of "In short" on most logs.
  */
-const LONG_FIRST: readonly FindingJob[] = ["longer", "outcomes", "numbers", "combined", "queues", "own", "week", "steps", "said", "late", "people", "hands", "growing", "through", "skipped"];
+const LONG_FIRST: readonly FindingJob[] = ["longer", "outcomes", "numbers", "combined", "week", "queues", "hands", "own", "steps", "said", "late", "people", "growing", "through", "skipped"];
 const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "ends", "cases", ...BY_CASES, "columns", "columns1", ...LONG_FIRST], ["columns", "columns1", "columns2", "ends", "changes", "combined", "waits", ...LONG_FIRST, ...BY_CASES], ["ends", "changes", "week", ...LONG_FIRST, ...BY_CASES]];
 /**
  * Round OB: what is found whatever is said of the log: with a step marked as an end or other working hours all

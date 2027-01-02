@@ -67,7 +67,7 @@ describe("round SY: what is said of building permits", () => {
   beforeAll(() => { found = findings(permits(9_000)); first = firstPage(found); all = lines(found); }, 180_000);
   const notes = (part: string) => all.filter((line) => line.includes(part));
   it("says that they wait for the neighbours' three weeks and for nothing else", () => {
-    expect(first.filter((line) => line.startsWith("“Decision drafted” comes"))).toEqual([expect.stringMatching(/^“Decision drafted” comes 21 days after “Neighbours told” at the earliest\. In 9\d% of the cases all else was done by then, typically 1\d(?:\.\d)? days before: they waited for nothing but these days\.$/)]);
+    expect(first.filter((line) => line.startsWith("“Decision drafted” comes"))).toEqual([expect.stringMatching(/^“Decision drafted” comes 21 days after “Neighbours told” at the earliest\. In 9\d% of the cases all else was done by then, typically 1\d(?:\.\d)? days before: they waited for nothing but these days\. Without waiting for them cases would take 2\d(?:\.\d)? days on average instead of 3\d(?:\.\d)? days\.$/)]);
   });
   it("and not that they come 22 days after the start, nor that a surveyor's three days are a set time", () => {
     expect([...new Set(notes("at the earliest"))]).toHaveLength(1);

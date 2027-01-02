@@ -35,6 +35,8 @@ const MORE = 0.1, TIMES = 2;
 /** Of the cases that went on without the step, how many may do it later all the same. */
 const STILL_COMES = 0.5;
 const MOST_STEPS = 100, MOST_PEOPLE = 400, TOLD = 2;
+/** Round TE: the part of the cases without the step that do another one, and that the others at least go without, for it to come in its place. */
+const IN_ITS_PLACE = 0.9;
 /** Round SS: the part of a step's cases that come to it from one other step, for that to be where it is decided. */
 const COMES_FROM = 0.6;
 /** Round SS: how much surer a kind of case must be than the person who leaves it out most, for it to be told instead. */
@@ -191,6 +193,19 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
     if (!person && !kind) return null;
     const { told, label: _, sure: __, ...first } = { label: undefined, sure: 0, ...(ofKind ? kind! : person!) }, did = Uint8Array.from(without), [{ times, of }] = first.people;
     for (const { label, count, of: kindOf } of yield* caseKindSlices(table, null)) { yield; if (ofKind && label === kind!.label) continue; if (leftOnKinds(told, did, times / of - first.others.times / first.others.of, { count, of: (at) => kindOf(cases[at]) }) === false) return null; }
-    return { ...first, ids: Int32Array.from(cases.filter((_, place) => told[place] && did[place])).sort() };
+    const instead = inItsPlace(step, cases, did);
+    return { ...first, ...(instead === undefined ? {} : { instead }), ids: Int32Array.from(cases.filter((_, place) => told[place] && did[place])).sort() };
+  }
+
+  /**
+   * Round TE: "“Credit check passed” usually comes before “Contract signed”: with Region “Nordics” it is left out in 23% of the cases" was of checks that failed: nobody had left them out. The step (nearly)
+   * all cases without it do, and hardly any of the others.
+   */
+  function inItsPlace(step: number, cases: readonly number[], lacking: Uint8Array): number | undefined {
+    const counts = [new Int32Array(width), new Int32Array(width)], all = [0, 0], last = new Int32Array(width).fill(-1);
+    cases.forEach((index, place) => { all[lacking[place]]++; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (last[steps[at]] !== place) { last[steps[at]] = place; counts[lacking[place]][steps[at]]++; } });
+    let found: number | undefined;
+    for (let other = 0; other < width; other++) if (other !== step && counts[1][other] >= IN_ITS_PLACE * all[1] && counts[0][other] <= (1 - IN_ITS_PLACE) * all[0] && (found === undefined || counts[1][other] - counts[0][other] > counts[1][found] - counts[0][found])) found = other;
+    return found;
   }
 }

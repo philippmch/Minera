@@ -118,6 +118,8 @@ const LESS = 0.5, ALONE = 0.25;
 const HARDLY_ANY = 0.05;
 /** Round SR: how much smaller the part somebody does of what came at some hours must be than of the rest for it to be what the others left. */
 const LEFT_OVER = 0.7;
+/** Round TE: how many standard errors more of somebody's times at some hours must be long than of the others' at the same. */
+const BEYOND_LUCK = 3;
 /** Round LM-C214: the times one of the others needs on either side to be held against their own. */
 const OF_ANOTHER = 8;
 /** Six hours, or two days, with less than this share of what is done are a pause. */
@@ -556,11 +558,22 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       continue;
     }
     if (!(rest[0] - rest[1] <= (item.night || what.who >= staff ? ALONE : LESS) * (longer[0] - longer[1])) || item.night && sides.some((side) => side.length < FEWEST)) continue;
+    if (byTheHalf(ours, sides, (longer[0] + longer[1]) / 2)) continue;
     if (what.kind === "wait" && what.who < staff && window.unit === "hour" && leftOver(ours, sides)) continue;
     if (what.who < staff && !(alikeOthers(what.who, all, places, window, lasted) <= LESS * (longer[0] - longer[1]))) continue;
     others.set(item, rest);
     if (rest[0] - rest[1] <= ALONE * (longer[0] - longer[1])) alone.add(sameTimes(from, step, window.unit));
     yield;
+  }
+  /**
+   * Round TE: "From “Diagnosed” to “Part ordered” it typically takes 16 hours with Fault “Pump” where “Diagnosed” is between 15:00 and 17:00, 1 hour at other times; with the others 1 hour
+   * either way": of what is diagnosed then about half is ordered the same day, with any fault, 56% of the pumps are not and 48% of the others. Where times lie in two heaps of one size the
+   * typical one is in the other heap by luck. Of theirs so many more must take as long as half the way to it at these hours than at others, beside what that is for the others.
+   */
+  function byTheHalf(ours: readonly Numbers[], theirs: readonly Numbers[], half: number): boolean {
+    const longer = (times: Numbers) => { let long = 0; for (const time of times.all()) if (time > half) long++; return long / Math.max(1, times.length); }, shares = [...ours, ...theirs].map(longer);
+    const spread = [...ours, ...theirs].reduce((sum, { length }, at) => sum + shares[at] * (1 - shares[at]) / Math.max(1, length), 0);
+    return shares[0] - shares[1] - (theirs[0].length ? shares[2] - shares[3] : 0) < BEYOND_LUCK * Math.sqrt(spread);
   }
   /**
    * Round SR: "From “Final inspection” to “Packing” it typically takes 7.4 hours with Op 01 where “Final inspection” is between 16:00 and 4:00, 1.5 hours at other times;

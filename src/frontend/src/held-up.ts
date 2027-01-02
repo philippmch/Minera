@@ -204,10 +204,12 @@ export const withoutHeldOutcomes = (outcomes: readonly OutcomeStandOut[], found:
   return over > 0 && othersHeld / others - held / over >= 0.5 * (othersHeld / others - held / cases);
 });
 
+/** Round TE: 314 quotes in Iberia wait for an answer, and 1,200 fewer got a reminder since September, as none are sent there any more: those that wait must be this part of what is missing. */
+const MUCH_OF_IT = 0.5;
 /** Without the changes that only say that fewer of them have gone on by now. */
 export function withoutHeldUp<C extends LogChanges | null>(changes: C, found: readonly HeldUp[]): C {
   if (!changes || !found.length) return changes;
-  const theirs = ({ deed, group, held, cases }: ShareChange) => held[1] * cases[0] < held[0] * cases[1] && found.some(({ step, value }) => deed.kind === "next" && deed.after === step || deed.kind === "through" && group?.name.words.includes(`“${value}”`));
+  const theirs = ({ deed, group, held, cases }: ShareChange) => held[1] * cases[0] < held[0] * cases[1] && found.some(({ step, value, ids }) => deed.kind === "next" && deed.after === step || deed.kind === "through" && group?.name.words.includes(`“${value}”`) && ids.length >= MUCH_OF_IT * (held[0] * cases[1] / cases[0] - held[1]));
   // Round LM-C297: nor are the cases quicker that have come no further: "cases with Site “B” take 36 days less" was said of those held up there.
   const cutShort = ({ group, mean, origins }: PartChange) => mean[1] < mean[0] && found.some(({ step, label, value }) => group.name.words.includes(`${label} “${value}”`) && origins?.some(({ deed, more }) => more && deed.kind === "ends" && deed.step === step));
   const stays = ({ deed, group, held, cases }: ShareChange) => deed.kind === "ends" && held[1] * cases[0] > held[0] * cases[1] && found.some(({ step, value }) => deed.step === step && (!group || group.name.words.includes(`“${value}”`)));

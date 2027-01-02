@@ -18,7 +18,40 @@ export function givenAfter(traces: readonly Trace[], { level, key }: Pick<Attrib
 }
 
 /** Round LM-C199: whether the values of a column came with the step the cases with one end with: "Closed Lost Reason" is no reason for how long a deal took. */
-export const givenAtTheEnd = (traces: readonly Trace[], { level, key }: Pick<AttributeBreakdown, "level" | "key">): boolean => comesWith(traces, level, key)?.last ?? false;
+export const givenAtTheEnd = (traces: readonly Trace[], { level, key }: Pick<AttributeBreakdown, "level" | "key">): boolean => (comesWith(traces, level, key)?.last ?? false) || asItEnds(traces, level, key);
+
+const ending = new WeakMap<readonly Trace[], Map<string, boolean>>();
+/** Ends a reason may be given with, and the part of the cases with one that must end there for it to be one of them. */
+const MOST_ENDS = 6, AN_END = 0.02;
+/**
+ * Round TE: a quote's "Close Reason" is given as it is lost, as it expires and as a lead is disqualified: three ends, and "100% of the cases with Close Reason “Lost on price” end with “Lost”, none of the
+ * others; also with “Kept old machine” (100%) …" was the second line of 135,000 of them. Whether (nearly) all cases with a value get it in their last row, or end with one of a few steps that (nearly) none
+ * without a value come to.
+ */
+function asItEnds(traces: readonly Trace[], level: AttributeBreakdown["level"], key: string): boolean {
+  let columns = ending.get(traces);
+  if (!columns) ending.set(traces, columns = new Map());
+  const id = `${level}:${key}`, known = columns.get(id);
+  if (known !== undefined) return known;
+  const every = Math.max(1, Math.ceil(traces.length / SAMPLED)), lasts = new Map<number, number>(), without: Trace[] = [];
+  let given = 0, inLast = 0, atOnce = 0;
+  for (let index = 0; index < traces.length; index += every) {
+    const trace = traces[index], { events } = trace, at = level === "case" ? trace.attributes?.[key] ? 0 : -1 : events.findIndex(({ attributes }) => Boolean(attributes?.[key]));
+    if (at < 0) { without.push(trace); continue; }
+    if (!events.length) continue;
+    given++;
+    if (level === "event" && at > 0 && at === events.length - 1) inLast++;
+    // A ward is known as the patient comes, and nobody without one comes to a bed: nor is it known of a case's own column when it was given.
+    if (level === "case" || at === 0) atOnce++;
+    const last = events[events.length - 1].activity;
+    lasts.set(last, (lasts.get(last) ?? 0) + 1);
+  }
+  const ends = new Set([...lasts].filter(([, count]) => count >= AN_END * given).map(([step]) => step)), there = [...ends].reduce((sum, step) => sum + lasts.get(step)!, 0);
+  const apart = () => atOnce <= (1 - NEARLY) * given && without.length >= Math.max(FEWEST, (1 - NEARLY) * (given + without.length)) && ends.size <= MOST_ENDS && there >= NEARLY * given && without.filter(({ events }) => events.some(({ activity }) => ends.has(activity))).length <= (1 - NEARLY) * without.length;
+  const found = given >= Math.max(FEWEST, (1 - NEARLY) * (given + without.length)) && (inLast >= NEARLY * given || apart());
+  columns.set(id, found);
+  return found;
+}
 
 /**
  * Round LM-C286: whether the values of a column came with a step on the way that not all cases come to: a loan has a courier once it is shipped, a

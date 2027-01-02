@@ -17,7 +17,7 @@
 // of the yearly plans whose payment failed 60% are cancelled, 15% of the monthly ones. "13% of the yearly plans are
 // cancelled, 4% of the others" hid at which step they part, and where few cases come to that step nothing was said at all.
 import { bandWords } from "./number-bands";
-import { givenAfter } from "./given-late";
+import { givenAfter, givenAtTheEnd } from "./given-late";
 import { SOME_TAKE, comesAfterSlices } from "./comes-after";
 import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
@@ -243,7 +243,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   let looked = 0, alsoLooked = 0;
   for (const entry of columns) {
     const grouping = columnGrouping(traces, entry), rows = entry.values.filter((row) => row.cases < size);
-    if (!grouping?.placesOf || !rows.length) { yield; continue; }
+    // Round TE: what is given as a case ends says how it ended, and is none of its kinds.
+    if (!grouping?.placesOf || !rows.length || givenAtTheEnd(traces, entry)) { yield; continue; }
     if (entry.limits) limited.push(...yield* limitsOf(entry, entry.limits));
     const of = new Int16Array(size).fill(-1), cases = new Float64Array(rows.length), open = new Float64Array(rows.length), held = new Float64Array(rows.length * asked.length), allHeld = new Float64Array(asked.length), then = new Float64Array(rows.length * ways.length), allThen = new Float64Array(ways.length), told = rows.map((row) => !saysNothing(row.value));
     const openHeld = new Float64Array(rows.length * asked.length), allOpenHeld = new Float64Array(asked.length), openAt = new Float64Array(rows.length * standing.length), allOpenAt = new Float64Array(standing.length), mayGoOn = new Float64Array(rows.length);
