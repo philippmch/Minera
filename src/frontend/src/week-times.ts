@@ -30,6 +30,7 @@
 // step, the ramp, loads them all.
 //
 // Round LM-C181: and by what the step was done with or where, where the log has that in another column than the one of the people.
+import { clockStepsSlices } from "./clock-steps";
 import { helped, type HelpWanted } from "./finding-help";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { earlyRestSlices } from "./early-rest";
@@ -407,8 +408,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   yield;
   const enough = [...spent.values()].filter(({ count }) => count >= 4 * FEWEST).sort((a, b) => b.all - a.all), known = new Set(pairs.map(({ from, to }) => from * width + to));
   // Round SY: nobody waits from one step to another that goes on beside it (side-by-side.ts).
-  const turns = yield* stepsInTurn(table, enough.flatMap(({ from, step, who }) => who < 0 && from >= 0 && !known.has(from * width + step) ? [{ from, to: step }] : []));
-  const often = enough.filter(({ from, step }) => !turns.beside(from, step));
+  const byTheClock = yield* clockStepsSlices(table), turns = yield* stepsInTurn(table, enough.flatMap(({ from, step, who }) => who < 0 && from >= 0 && !known.has(from * width + step) ? [{ from, to: step }] : []));
+  const often = enough.filter(({ from, step }) => !turns.beside(from, step) && !turns.reversed(from, step) && !byTheClock.has(step));
   // The longest of each: waits and work, with everybody, with one and with one value of a column.
   const longest = [false, true].flatMap((work) => [false, true].flatMap((one) => often.filter(({ from, who }) => from < 0 === work && who >= 0 === one).slice(0, MOST_WAITS)));
   const ofAll = longest.filter(({ who }) => who < 0);

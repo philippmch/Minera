@@ -15,6 +15,7 @@ import type { SpanMeasure } from "./attribute-breakdown";
 import type { ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
+import { clockStepsSlices } from "./clock-steps";
 import { errorsAmong } from "./chance";
 import type { LogClock } from "./log-clock";
 import { amountText } from "./amount-text";
@@ -27,6 +28,7 @@ import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
 import { onlyPartedSlices } from "./step-between";
+import { stepsInTurn } from "./side-by-side";
 import { caseTimesWalk } from "./step-spans";
 import { originShares, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
@@ -99,6 +101,9 @@ export const farOver = ([before, since]: readonly [number, number]) => {
  * as before, and nothing was told. So it is asked of the time four in five are done by as well, and told where it is a matter of some hours or days.
  */
 const FOUR_IN_FIVE = 0.8;
+/** Round SZ: or the time nine in ten are done by: since July lorries wait two and a half hours to be loaded, 40 minutes before, but only between two and six, when one in three comes. */
+const NINE_IN_TEN = 0.9, HALF_AGAIN = 1.5;
+const slower = ([before, since]: readonly [number, number]) => since >= HALF_AGAIN * before && since - before >= AN_HOUR / 2;
 /** Places in the process looked at: those the cases spend most time at. */
 const PLACES = 60;
 /** Round LM-C275: how many times as many cases must have a wait for the same step for it to be told instead of the one that changed most clearly. */
@@ -175,7 +180,11 @@ export function* timeNumbers({ table, running, later }: Pick<LogCases, "table" |
     place.sum += own;
     if (place.last !== index) { place.last = index; place.cases++; }
   }); });
-  const kept = [...spent.met].filter(([, place]) => place.cases >= Math.max(SMALLEST, A_PART * size) && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
+  const enough = [...spent.met].filter(([, place]) => place.cases >= Math.max(SMALLEST, A_PART * size) && place.sum > 0), wayOf = (key: number) => ({ from: Math.floor(key / (count + 1)), to: key % (count + 1) });
+  // Round SZ: nobody waits for what is mostly done by then, nor for what a clock does.
+  const turns = yield* stepsInTurn(table, enough.map(([key]) => wayOf(key)).filter(({ from }) => from < count));
+  const byTheClock = yield* clockStepsSlices(table);
+  const kept = enough.filter(([key]) => { const { from, to } = wayOf(key); return !turns.reversed(from, to) && !byTheClock.has(to) && !byTheClock.has(from); }).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
   kept.forEach(([, place], at) => { place.one = at; });
   const values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
   const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total), comings = new Uint32Array(total);
@@ -306,7 +315,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
       const middle = middles(one, part?.cases ?? null, null, [before, since]), told = tells(values[one], middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle));
-      const some = !told && atHours !== undefined && gap > 0 && farOver(middles(one, part?.cases ?? null, null, [before, since], FOUR_IN_FIVE));
+      const some = !told && atHours !== undefined && gap > 0 && (farOver(middles(one, part?.cases ?? null, null, [before, since], FOUR_IN_FIVE)) || slower(middles(one, part?.cases ?? null, null, [before, since], NINE_IN_TEN)));
       if ((told || some) && enoughFor(point.cases, middle)) all.push({ ...(some ? { some } : {}), one, part, before, since, gap, weight, usable, odd, settled: over, rest, times: point.cases[0] + point.cases[1], ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
     }
     yield;
@@ -405,7 +414,7 @@ export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & P
     if (from !== null && (yield* onlyPartedSlices(cases.table, from, to, sideOf, gap, measure))) return false;
     return gap >= 0 || (yield* timeHoldsSlices(gap, cases.table, sideOf, cases.end, measure, from, to));
   }
-  return yield* valueChangesOf(numbers, cases.running, withRuns(parts), when, TIMES, 1, follows, leastTime(when), holds, clock && (function* (change) { return (yield* hoursOfChange(change, cases.table, when.of, clock, measure)) !== null; }));
+  return yield* valueChangesOf(numbers, cases.running, withRuns(parts), when, TIMES, 1, follows, leastTime(when), holds, clock && (function* (change) { const hours = yield* hoursOfChange(change, cases.table, when.of, clock, measure); return hours !== null && farOver(hours.inside); }));
 }
 
 /** From this rank correlation on two amounts of a case are one finding ("Order value" and "Invoiced amount"). */

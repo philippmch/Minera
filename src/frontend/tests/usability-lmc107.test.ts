@@ -116,7 +116,8 @@ describe("steps side by side", () => {
   it("are timed from the step they wait for", () => {
     const { table } = wholly(logCasesSlices(traces, names)), spans = wholly(stepSpansSlices(table, (from, to) => (to - from) / 1000));
     expect(spans.map(({ from, to, cases }) => [names[from], names[to], cases])).toContainEqual(["CT ordered", "CT started", 240]);
-    expect(spans.every(({ to }) => names[to] !== "Left")).toBe(true);
+    // Round SZ: they leave as long after the CT as ever, whenever the blood and the other findings came in between.
+    expect(spans.filter(({ to }) => names[to] === "Left").map(({ from }) => names[from])).toEqual(["CT started"]);
   });
   it("say since when they wait longer", () => {
     const cases = wholly(logCasesSlices(traces, names)), measure = (from: number, to: number) => (to - from) / 1000;

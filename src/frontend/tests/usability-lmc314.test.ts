@@ -55,9 +55,9 @@ describe("round LM-C314: from a line of an object-centric log to its cases", () 
   });
 });
 
-/** Orders of ten items each. The items of three of customer c-1's four orders are asked back about, and of few others. */
+/** Orders of ten items each, or as many that come one by one (round SZ: what came at the same minute for the same customer counts as one, too). The items of three of customer c-1's four orders are asked back about, and of few others. */
 const itemsOf = (together: boolean) => readFlatLog("items", xes(Array.from({ length: 40 }, (_, order) => Array.from({ length: 10 }, (__, item) => ({ id: `i${order}-${item}`, attributes: { customer: `c-${order % 10}` }, steps: [
-  { id: together ? `p${order}` : `p${order}-${item}`, step: "place order", hours: order * 7 },
+  { id: together ? `p${order}` : `p${order}-${item}`, step: "place order", hours: order * 7 + (together ? 0 : item / 20) },
   ...([1, 11, 21, 34].includes(order) ? [{ id: `a${order}-${item}`, step: "ask back", hours: order * 7 + 3 }] : []),
   { id: `s${order}-${item}`, step: "send", hours: order * 7 + 9 + item % 3 }] }))).flat()));
 

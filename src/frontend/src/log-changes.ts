@@ -1,9 +1,11 @@
 // Round LM-C103: everything that changed since some day in a log, for Timing and the report: the cases as a whole take
 // longer (over-time.ts), a part of them does (part-changes.ts), they do a step or keep a target more or less often
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
+import { clockStepsSlices } from "./clock-steps";
 import { doerCasesWords } from "./change-doers";
 import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { bunchSlices } from "./bunches";
 import { withDoersSlices } from "./change-doers";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withHoursSlices } from "./change-hours";
@@ -40,6 +42,7 @@ import { notCutAtEndSlices } from "./cut-at-end";
 import { onlyAsTheyLastSlices } from "./passing-values";
 import { cameBack } from "./came-back";
 import { AS_GOOD_AS_NONE, bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, kindWithEffectTold, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { withSetDelaysSlices } from "./set-delays";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { successionCases, successionTold, valueSuccessionSlices, type ValueSuccession } from "./value-succession";
@@ -109,12 +112,12 @@ function* sinceTheyCame(found: LogChanges, given: LogCases, clock: LogClock, mea
 }
 /** Round RZ: without what lies in whose cases they are, where a patient has a hundred of them (same-owners.ts). */
 function* ofManyOwners(found: LogChanges, traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, periods: GroupOverview | null): Slices<LogChanges> {
-  const owners = yield* ownersSlices(traces, breakdowns), when = owners && (yield* casePeriodSlices(cases.table, clock, measure, cases.later));
+  const own = yield* ownersSlices(traces, breakdowns), owners = own ?? (yield* bunchSlices(cases.table)), when = owners && (yield* casePeriodSlices(cases.table, clock, measure, cases.later));
   if (!when) return found;
   const { only, ...held }: LogChanges = yield* beyondOwnersSlices(found, owners!, cases, when, when.seconds, measure, breakdowns.reduce((sum, { values }) => sum + values.length, 0) * cases.table.names.length);
   // Round SB: and that all cases take longer since then: of customers who order in bursts, each quick or slow to pay, five logs in twelve without any difference said so.
   if (only && held.parts.includes(only)) return { ...held, only };
-  return periods?.change && (yield* onlyWhoCameSlices(owners!, when, periods)) ? { ...held, whoCame: owners!.label } : held;
+  return own && periods?.change && (yield* onlyWhoCameSlices(owners!, when, periods)) ? { ...held, whoCame: owners!.label } : held;
 }
 const changesOf = sharedSlices<LogChanges>(), withTargetsOf = sharedSlices<LogChanges>();
 const sameAmount = (one: ChosenAmount | null, other: ChosenAmount | null) => { const key = amountKey(other); return amountKey(one).every((part, at) => part === key[at]); };
@@ -215,7 +218,9 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
   // Round LM-C279: but where that only follows from a longer wait, the wait is told.
   const order: ShareChange[] = [], turned: ShareChange[] = [];
-  for (const change of yield* orderChangeSlices(cases, when, columns)) ((yield* laterAnyway(change, cases.table, when)) ? turned : order).push(change);
+  // Round SZ: a bill sent after three days instead of five comes before other steps more often: that it comes sooner is said of it.
+  const byTheClock = yield* clockStepsSlices(cases.table);
+  for (const change of (yield* orderChangeSlices(cases, when, columns)).filter(({ deed }) => deed.kind !== "order" || !byTheClock.has(deed.step) && !byTheClock.has(deed.then))) ((yield* laterAnyway(change, cases.table, when)) ? turned : order).push(change);
   // Round SC: nor that "New price" comes 52 days after the start, 172 before, where the step is new since July: who came in January could only wait for there to be one.
   const newSince = yield* newSinceSlices(cases.table);
   const follows = ({ from, to }: CaseTime, since: number, part: boolean) => !Number.isNaN(newSince[to]) || order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
@@ -299,6 +304,8 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
     if (waitsAsBefore) besides.waitsAsBefore = waitsAsBefore;
     if (besides.beyond || besides.spared || waitsAsBefore) found.besides = besides;
   }
+  // Round SZ: and that a step comes after fewer days now says why more cases come to it.
+  if (found.steps.length) found.steps = yield* withSetDelaysSlices(found.steps, cases.table, when, clock);
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
 }

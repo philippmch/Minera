@@ -5,7 +5,9 @@
 // size nor team made any difference had ten lines like "26% of the cases with region “South” and account team “Team 1” go through “Returned”, 6% of the
 // others". What is told of a customer by name stays: that is what stands behind it.
 import { caseSpan, caseValues, logStartSource, rowTest, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type SpanMeasure, type WaitStandOut } from "./attribute-breakdown";
+import { bunchSlices } from "./bunches";
 import type { CombinedCause } from "./combined-causes";
+import { casesOfLogSlices } from "./flat-cases";
 import type { OutcomeStandOut } from "./outcomes";
 import type { LogCases } from "./over-time";
 import { beyondOwners, ownersSlices, type Owners } from "./same-owners";
@@ -14,7 +16,9 @@ import { inChunks, type Slices } from "./slices";
 import { caseTimesWalk } from "./step-spans";
 import type { Trace } from "./types";
 
-interface Log { traces: readonly Trace[]; breakdowns: readonly AttributeBreakdown[] }
+interface Log { traces: readonly Trace[]; breakdowns: readonly AttributeBreakdown[]; activities?: readonly string[] }
+/** Whose cases they are; round SZ: or which came together (bunches.ts). */
+function* ownersOfLog({ traces, breakdowns, activities }: Log): Slices<Owners | null> { return (yield* ownersSlices(traces, breakdowns)) ?? (activities ? yield* bunchSlices(yield* casesOfLogSlices(traces, activities)) : null); }
 /** What a finding counts of each case: NaN for one that does not count. */
 type Valued = Float64Array;
 
@@ -92,7 +96,7 @@ export function* foundBeyondOwners<T extends { key: string; level: string; row: 
 
 /** The outcomes that go with a value whoever's cases they are. */
 export function* outcomesBeyondOwners(found: OutcomeStandOut[], log: Log, counted: LogCases): Slices<OutcomeStandOut[]> {
-  const asked = found.filter(({ limit }) => !limit), owners = asked.length ? yield* ownersSlices(log.traces, log.breakdowns) : null;
+  const asked = found.filter(({ limit }) => !limit), owners = asked.length ? yield* ownersOfLog(log) : null;
   if (!owners) return found;
   const out: OutcomeStandOut[] = [];
   for (const item of found) {
@@ -108,7 +112,7 @@ export function* outcomesBeyondOwners(found: OutcomeStandOut[], log: Log, counte
 
 /** The values whose cases take longer whoever's they are. */
 export function* longerBeyondOwners(found: DurationStandOut[], log: Log, measure: SpanMeasure): Slices<DurationStandOut[]> {
-  const owners = found.length ? yield* ownersSlices(log.traces, log.breakdowns) : null;
+  const owners = found.length ? yield* ownersOfLog(log) : null;
   if (!owners || found.every(({ key, step }) => step !== null || owners.names.has(key))) return found;
   const value = yield* spanValued(log.traces, measure), out: DurationStandOut[] = [];
   for (const item of found) {
@@ -122,7 +126,7 @@ export function* longerBeyondOwners(found: DurationStandOut[], log: Log, measure
 
 /** The values whose cases wait longer whoever's they are. */
 export function* waitsBeyondOwners(found: WaitStandOut[], log: Log, table: LogCases["table"], measure: SpanMeasure): Slices<WaitStandOut[]> {
-  const owners = found.length ? yield* ownersSlices(log.traces, log.breakdowns) : null;
+  const owners = found.length ? yield* ownersOfLog(log) : null;
   if (!owners || found.every(({ key, onStep }) => onStep || owners.names.has(key))) return found;
   const out: WaitStandOut[] = [];
   for (const item of found) {
@@ -137,7 +141,7 @@ export function* waitsBeyondOwners(found: WaitStandOut[], log: Log, table: LogCa
 
 /** What goes with two things together whoever's cases they are. */
 export function* combinedBeyondOwners(found: CombinedCause[], log: Log, counted: LogCases, measure: SpanMeasure): Slices<CombinedCause[]> {
-  const owners = found.length ? yield* ownersSlices(log.traces, log.breakdowns) : null;
+  const owners = found.length ? yield* ownersOfLog(log) : null;
   if (!owners) return found;
   const values = valuesOf(log, owners), out: CombinedCause[] = [];
   let spans: Valued | null = null;

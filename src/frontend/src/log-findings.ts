@@ -3,6 +3,7 @@
 // comes of them), and each took half a minute's work on 860,000 events: a report opened from the Event log began it all
 // again.
 
+import { kindStepsSlices } from "./steps-of-a-kind";
 import { areUsualColumns, caseSpan, durationStandOutSlices, logStartSource, monthsOfStart, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { itsDaySlices } from "./before-date";
 import { clockColumnSlices } from "./clock-columns";
@@ -120,8 +121,9 @@ export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]
 export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> => comes(asked.traces, keyOf({ ...asked, measure: undefined }),
   function* () { return yield* besideFew(asked, yield* byHelper("outcomes", asked, function* () {
     const cases = yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), orders = yield* turnedOrderSlices(asked.traces, cases, asked.breakdowns), valuesOf = new Map(asked.breakdowns.map((entry) => [entry.key, entry.values.map(({ value }) => value)])),
+      ofOneKind = yield* kindStepsSlices(cases),
       // Round LM-C316: that bills from the House are received in the Senate, and none of the others.
-      all = (yield* withoutDoneBefore(asked.traces, cases, asked.breakdowns, yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => outcomeStandOutSlices(asked.traces, cases, breakdowns), function* (told) { return yield* outcomesBeyondKind(yield* outcomesBeyondOwners(told, asked, cases), asked, cases); }))).filter((item) => item.limit || !laidOutByName(asked.activities[item.step], valuesOf.get(item.key) ?? [], item.held / item.cases, item.othersHeld / item.others)),
+      all = (yield* withoutDoneBefore(asked.traces, cases, asked.breakdowns, yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => outcomeStandOutSlices(asked.traces, cases, breakdowns), function* (told) { return yield* outcomesBeyondKind(yield* outcomesBeyondOwners(told, asked, cases), asked, cases); }))).filter((item) => item.limit || !laidOutByName(asked.activities[item.step], valuesOf.get(item.key) ?? [], item.held / item.cases, item.othersHeld / item.others)).filter((item) => !ofOneKind.has(item.step) || ofOneKind.get(item.step)!.has(item.key)),
       { turned, found } = orders.length ? yield* withWhatFollows(asked.traces, cases, orders, all) : { turned: orders, found: all };
     // The limits first, then whose cases take steps the other way round, then what else they come to.
     return turned.length ? [...found.filter(({ limit }) => limit), ...turned, ...found.filter(({ limit }) => !limit)] : found;

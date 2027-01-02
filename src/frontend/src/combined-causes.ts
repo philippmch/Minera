@@ -41,6 +41,7 @@ import { fewerGiven, missingValueSlices, type MissingValues } from "./missing-va
 import { againCauseSlices } from "./done-again";
 import { isYear, bandWords, belowWords, fromWords, roundest } from "./number-bands";
 import { numbersOf } from "./number-list";
+import { kindStepsSlices } from "./steps-of-a-kind";
 import type { LogCases } from "./over-time";
 import type { OutcomeStandOut } from "./outcomes";
 import { onlyOtherMonths, sharesOfSameMonths, startPeriods } from "./same-months";
@@ -729,6 +730,8 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     const busy = [...counts].filter(([, cases]) => cases >= FEWEST).sort(([, a], [, b]) => b - a).slice(0, 20).map(([person]) => person);
     if (busy.length < 2) continue;
     const bin = binsOf(people.names.length, busy), of = numbersOf(Int16Array, who, (person) => person < 0 ? -1 : bin[person]);
+    // Round SZ: a port's boxes are declared by their agent and fetched by their haulier, and each of these has a column: whoever that names took three of the five places, and that one crane breaks the small boxes was not asked. Where there are places for all, who does it is asked as well.
+    if (telling.length && facets.some((column) => !column.numbers && !column.number && saysWho(column, of, busy.length + 1))) continue;
     const facet: Facet = { of, bins: busy.length + 1, at: where, step, among: Math.max(1, latest.length / MOST_HANDS), picks: busy.map((person, at) => ({ from: at, to: at, cause: { kind: "who", name: (people.spelled ?? people.names)[person], step } })) };
     const same = hands.find((other) => { let alike = 0, both = 0; for (let index = 0; index < size; index++) if (who[index] >= 0 && other.of[index] >= 0) { both++; const own = facet.picks[of[index]]?.cause, their = other.picks[other.of[index]]?.cause; if (own?.kind === "who" && their?.kind === "who" && own.name === their.name) alike++; } return both >= 0.9 * does[step] && does[step] - both < FEWEST / 2 && alike >= 0.95 * both; });
     if (!same) { hands.push(facet); continue; }
@@ -738,6 +741,19 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     hands[hands.indexOf(same)] = { ...facet, too: [...same.too ?? [], same.step!] };
   }
   return [...facets, ...hands];
+}
+
+/** Round SZ: the part of a step's cases in which whoever did it is the one a column's value always means, from which on the column says it. */
+const SAID_BY_COLUMN = 0.97;
+function saysWho({ of: value, bins }: Pick<Facet, "of" | "bins">, who: Int16Array, people: number): boolean {
+  const count = new Int32Array(bins * people);
+  let all = 0, said = 0;
+  for (let index = 0; index < who.length; index++) if (who[index] >= 0 && value[index] >= 0) { count[value[index] * people + who[index]]++; all++; }
+  for (let bin = 0; bin < bins; bin++) { let most = 0; for (let person = 0; person < people; person++) most = Math.max(most, count[bin * people + person]); said += most; }
+  // One who does nearly all of it is no column's doing.
+  const each = new Int32Array(people);
+  count.forEach((cases, cell) => { each[cell % people] += cases; });
+  return said >= SAID_BY_COLUMN * all && Math.max(...each) < SAID_BY_COLUMN * all;
 }
 
 /** Round RY: who does a step first, and where, in the cases searched. */
@@ -1343,6 +1359,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   };
   // Round LM-C185: the step each comes only after, by their places: the one the fewest cases take.
   const gateOf = steps.length ? (yield* comesAfterSlices(start, did, Int32Array.from(over.keys()).filter((index) => over[index] === 1), steps.length)).map(([gate], step) => again[step] || gate === undefined || again[gate] ? undefined : gate) : [];
+  const ofOneKind = yield* kindStepsSlices({ table, running: over.map((one) => 1 - one) }), oneValues = steps.map((step) => ofOneKind.has(step));
   // First what might be: figures of every two bins, added up for ranges of numbers. How sure it must be is known only once all are read.
   for (let first = 0; first < facets.length; first++) for (let second = first + 1; second < facets.length; second++) {
     const a = facets[first], b = facets[second];
@@ -1375,6 +1392,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     for (const own of a.picks) { yield; for (const other of b.picks) {
       const of = four(casesTo, 1, 0, own, other), inKind = own.within || other.within;
       if (!inKind && Math.min(...of) * every >= FEWEST_BOTH) for (let step = 0; step < steps.length; step++) {
+        if (oneValues[step]) continue;
         if (after ? !after[step] : again[step] === 1) continue;
         if (doer?.moment) timed++; else looked += doer?.among ?? 1;
         const [both, one, two, none] = four(heldTo, steps.length, step, own, other).map((count, side) => count / of[side]);
@@ -1384,7 +1402,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       }
       if (!doer && !inKind) for (let step = 0; step < steps.length; step++) {
         const gate = gateOf[step];
-        if (gate === undefined) continue;
+        if (gate === undefined || oneValues[step]) continue;
         const came = four(heldTo, steps.length, gate, own, other);
         if (Math.min(...came) * every < FEWEST_BOTH) continue;
         looked++;

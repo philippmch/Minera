@@ -4562,7 +4562,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   // Round SY: nor from one step to another that goes on beside it, or that hardly a case goes to from there (side-by-side.ts).
   const wayOfWait = ({ step, direction, neighbour }: WaitStandOut) => neighbour === null ? [] : direction === "before" ? [{ from: neighbour, to: step }] : [{ from: step, to: neighbour }];
   const turns = yield* stepsInTurn(flat, found.flatMap(wayOfWait));
-  if (found.some((item) => wayOfWait(item).some(({ from, to }) => turns.beside(from, to) || turns.hardly(from, to)))) found.splice(0, found.length, ...found.filter((item) => !wayOfWait(item).some(({ from, to }) => turns.beside(from, to) || turns.hardly(from, to))));
+  if (found.some((item) => wayOfWait(item).some(({ from, to }) => turns.beside(from, to) || turns.hardly(from, to) || turns.reversed(from, to)))) found.splice(0, found.length, ...found.filter((item) => !wayOfWait(item).some(({ from, to }) => turns.beside(from, to) || turns.hardly(from, to) || turns.reversed(from, to))));
   // Two values that split the cases waiting there (Partner and Web) say one thing: the one with fewer cases is named (`namesBoth`).
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.direction === item.direction && other.neighbour === item.neighbour && other.cases === item.others && other.others === item.cases && namesBoth(other, item));
@@ -4806,8 +4806,9 @@ function oneLineAValue(sorted: readonly WaitStandOut[], limit: number): WaitStan
     const id = item.onStep ? item.label + item.direction : JSON.stringify([item.level, item.key, item.value, item.median > item.othersMedian]), line = lines.get(id);
     if (line) line.push(item); else if (lines.size < limit) lines.set(id, [item]);
   }
-  return [...lines.values()].map((line) => {
-    const lead = weightiest(line), others = line.filter((item) => item !== lead);
+  // Round SZ: "typically 1.2 days, the others 1.1" is no line while the same cases wait ten days instead of one elsewhere.
+  return [...lines.values()].map((all) => {
+    const far = all.filter((item) => Math.abs(item.median - item.othersMedian) >= WAITS_APART * Math.max(item.median, item.othersMedian)), line = far.length ? far : all, lead = weightiest(line), others = line.filter((item) => item !== lead);
     return others.length ? { ...lead, further: others.slice(0, FURTHER_WAITS) } : lead;
   });
 }

@@ -16,6 +16,7 @@ import { deedSlices } from "./share-changes";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { caseTimesWalk } from "./step-spans";
 import type { Trace } from "./types";
+import type { CaseTime } from "./value-changes";
 
 /** Each case's owner, from 0 on, -1 where none is named; and how many there are. */
 export interface Owners { label: string; of: Int32Array; count: number; /** Columns that name the owner, or one of what the owner has ("Customer", "Contract"): what is told of one of their values is told of the owner. */ names: ReadonlySet<string> }
@@ -85,11 +86,14 @@ function* findOwners(traces: readonly Trace[], breakdowns: readonly AttributeBre
  * would be (`free`): of nine customers of whom one has half the cases some three. Null where either side has no case.
  */
 export function apartByOwner({ of, count }: Pick<Owners, "of" | "count">, side: ArrayLike<number>, value: ArrayLike<number>): { errors: number; gap: number; owners: number; free: number } | null {
-  const cases = [0, 0], sums = [0, 0], each = [new Float64Array(count), new Float64Array(count)], off = new Float64Array(count);
-  for (let index = 0; index < of.length; index++) if (side[index] >= 0 && of[index] >= 0 && !Number.isNaN(value[index])) { cases[side[index]]++; sums[side[index]] += value[index]; each[side[index]][of[index]]++; }
+  const cases = [0, 0], sums = [0, 0], each = [new Float64Array(count), new Float64Array(count)], off = new Float64Array(count), least = [Infinity, Infinity], most = [-Infinity, -Infinity];
+  for (let index = 0; index < of.length; index++) if (side[index] >= 0 && of[index] >= 0 && !Number.isNaN(value[index])) { const at = side[index]; cases[at]++; sums[at] += value[index]; each[at][of[index]]++; least[at] = Math.min(least[at], value[index]); most[at] = Math.max(most[at], value[index]); }
   if (!cases[0] || !cases[1]) return null;
   const means = sums.map((sum, at) => sum / cases[at]), gap = means[1] - means[0];
-  for (let index = 0; index < of.length; index++) if (side[index] >= 0 && of[index] >= 0 && !Number.isNaN(value[index])) off[of[index]] += (side[index] ? 1 : -1) * (value[index] - means[side[index]]) / cases[side[index]];
+  // Round SZ: none of an airline's planes that landed since July came from where the vet looks at what they bring, 18% of its freight before. A side on which all are alike does not say how far its owners differ: both
+  // are held against the average of all then, as if nothing had changed.
+  const alike = [0, 1].some((at) => least[at] === most[at]), all = (sums[0] + sums[1]) / (cases[0] + cases[1]);
+  for (let index = 0; index < of.length; index++) if (side[index] >= 0 && of[index] >= 0 && !Number.isNaN(value[index])) off[of[index]] += (side[index] ? 1 : -1) * (value[index] - (alike ? all : means[side[index]])) / cases[side[index]];
   const free = Math.min(...each.map((own, at) => cases[at] ** 2 / own.reduce((sum, one) => sum + one * one, 0))) - 1, squares = off.reduce((sum, one) => sum + one * one, 0) * (free > 0 ? (free + 1) / free : 1);
   return { gap, errors: squares ? Math.abs(gap) / Math.sqrt(squares) : gap ? Infinity : 0, owners: each[0].reduce((sum, one, at) => sum + Number(one + each[1][at] > 0), 0), free };
 }
@@ -158,19 +162,22 @@ export function* beyondOwnersSlices(found: LogChanges, { of: ownerOf, ...owners 
   // Durations by their size: a few that take far longer make an average of their own.
   const sized = (values: Float64Array) => values.map((value) => Math.log1p(Math.max(0, value)));
   if (found.parts.length) { const long = sized(seconds); for (const change of found.parts) { if (stands(yield* sides(change.group, change.at, change.periods), long)) parts.push(change); yield; } }
-  if (found.times.length) {
-    const walk = yield* caseTimesWalk(table, measure);
-    for (const change of found.times) {
-      const { value } = change, spent = new Float64Array(size).fill(NaN);
-      if (value.kind === "time") yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
-        let sum = 0, comings = 0;
-        walk(index, (begin, end, own) => { if (begin === value.from && end === value.to) { sum += own; comings++; } });
-        if (comings) spent[index] = sum / comings;
-      } });
-      if (value.kind !== "time" || stands(yield* sides(change.group, change.started?.at ?? change.at, change.periods), sized(spent))) times.push(change);
-    }
+  const walk = found.times.length || found.spells?.some(({ wait }) => wait) ? yield* caseTimesWalk(table, measure) : null;
+  const spentAt = function* (value: CaseTime): Slices<Float64Array> {
+    const spent = new Float64Array(size).fill(NaN);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      let sum = 0, comings = 0;
+      walk!(index, (begin, end, own) => { if (begin === value.from && end === value.to) { sum += own; comings++; } });
+      if (comings) spent[index] = sum / comings;
+    } });
+    return sized(spent);
+  };
+  for (const change of found.times) {
+    const { value } = change;
+    if (value.kind !== "time" || stands(yield* sides(change.group, change.started?.at ?? change.at, change.periods), yield* spentAt(value))) times.push(change);
   }
-  const spells = found.spells?.length ? yield* passing(found.spells, function* () { return sized(seconds); }) : null, passed = found.passed?.length ? yield* passing(found.passed, ({ deed }) => deedSlices(deed, table)) : null;
+  // Round SZ: of a wait that was longer for some months the wait, not how long the cases took in all: three weeks in which ships lay off the port are lost in what the trucks take.
+  const spells = found.spells?.length ? yield* passing(found.spells, function* ({ wait }) { return wait ? yield* spentAt(wait) : sized(seconds); }) : null, passed = found.passed?.length ? yield* passing(found.passed, ({ deed }) => deedSlices(deed, table)) : null;
   return { ...found, ...(spells ? { spells } : {}), ...(passed ? { passed } : {}), parts, times, kinds: yield* shares(found.kinds), steps: yield* shares(found.steps), ...(found.ends ? { ends: yield* shares(found.ends) } : {}), ...(found.onward ? { onward: yield* shares(found.onward) } : {}) };
 }
 

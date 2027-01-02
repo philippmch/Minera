@@ -8,6 +8,7 @@ import { saysNothing, tellingColumns, type AttributeBreakdown } from "./attribut
 import { saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { columnGrouping } from "./case-groups";
+import { clockStepsSlices } from "./clock-steps";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart } from "./compare";
@@ -34,7 +35,8 @@ const SAME = 0.05;
 export function* turnedOrderSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[]): Slices<OutcomeStandOut[]> {
   const { names, offsets, steps, ends } = table, size = traces.length, events = new Int32Array(names.length);
   for (const step of steps) events[step]++;
-  const asked = names.map((_, step) => step).filter((step) => events[step] >= FEWEST).sort((a, b) => events[b] - events[a]).slice(0, MOST_STEPS), width = asked.length, place = new Int32Array(names.length).fill(-1);
+  // Round SZ: what a clock does comes before or after the other steps as these are late or not.
+  const byTheClock = yield* clockStepsSlices(table), asked = names.map((_, step) => step).filter((step) => events[step] >= FEWEST && !byTheClock.has(step)).sort((a, b) => events[b] - events[a]).slice(0, MOST_STEPS), width = asked.length, place = new Int32Array(names.length).fill(-1);
   const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key) && !paidForSteps(traces, entry)).slice(0, MOST_COLUMNS);
   if (width < 2 || !columns.length) return [];
   asked.forEach((step, at) => { place[step] = at; });

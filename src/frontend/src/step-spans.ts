@@ -5,6 +5,7 @@
 // "how long do they wait for the scan" was in none of the tables: each wait was cut in pieces by whatever came between.
 // Each step is looked at here together with the one that always comes before it, whatever is done in the meantime.
 import type { SpanMeasure } from "./attribute-breakdown";
+import { clockStepsSlices } from "./clock-steps";
 import { walkCaseTimes } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
@@ -74,6 +75,7 @@ function* besideSlices(table: FlatCases): Slices<{ pairs: StepPair[]; joins: Ste
 function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJoin[] }> {
   const count = table.names.length, size = table.ids.length, { steps } = table;
   if (count > MOST_STEPS || count < 3 || size < FEWEST) return { pairs: [], joins: [] };
+  const byTheClock = yield* clockStepsSlices(table);
   const holds = new Int32Array(count), before = new Int32Array(count * count), away = new Float64Array(count * count), right = new Int32Array(count * count), back = new Int32Array(count), seen = new Int32Array(count).fill(-1), own: number[] = [];
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     firstOnes(table, index, seen, own);
@@ -96,24 +98,26 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
   for (let to = 0; to < count; to++) {
     if (holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
     const always = (from: number) => before[from * count + to] >= ALWAYS * (before[from * count + to] + before[to * count + from]), first = (one: number, other: number) => other !== one && before[one * count + other] > 0 && before[other * count + one] < EITHER_WAY * (before[one * count + other] + before[other * count + one]);
-    const needed = table.names.map((_, from) => from).filter((from) => from !== to && before[from * count + to] >= Math.max(FEWEST, WAITS_FOR * holds[to]) && always(from));
+    const needed = table.names.map((_, from) => from).filter((from) => from !== to && !byTheClock.has(from) && before[from * count + to] >= Math.max(FEWEST, WAITS_FOR * holds[to]) && always(from));
     const from = needed.filter((one) => !needed.some((other) => first(one, other)));
     // Round SW: and what only some of its cases have, beside one of these and the last of its own: the consent of a block's owner, which no single house needs.
-    const some = from.length ? table.names.map((_, step) => step).filter((step) => step !== to && !needed.includes(step) && before[step * count + to] >= Math.max(FEWEST, SOME_WAIT * holds[to]) && always(step)) : [];
+    const some = from.length ? table.names.map((_, step) => step).filter((step) => step !== to && !needed.includes(step) && !byTheClock.has(step) && before[step * count + to] >= Math.max(FEWEST, SOME_WAIT * holds[to]) && always(step)) : [];
     const beside = some.filter((one) => ![...some, ...needed].some((other) => first(one, other)) && from.some((other) => before[one * count + other] > 0 && !first(other, one)));
     if (from.length + beside.length > 1 && [...from, ...beside].reduce((sum, one) => sum + right[one * count + to], 0) >= STRAIGHT_AFTER * holds[to]) joins.push({ to, from: [...from, ...beside], ...(beside.length ? { some: beside } : {}) });
   }
   if (joins.length) joins.splice(0, joins.length, ...yield* ofTheLast(table, joins));
   const waiting = new Set(joins.map(({ to }) => to));
   for (let to = 0; to < count; to++) {
-    if (waiting.has(to) || holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
+    if (waiting.has(to) || byTheClock.has(to) || holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
     let best = -1, own = -1, follows = false;
     const nearer = (from: number, than: number) => than < 0 || away[from * count + to] / before[from * count + to] < away[than * count + to] / before[than * count + to];
     for (let from = 0; from < count; from++) {
       const cell = from * count + to;
-      if (from === to || before[cell] < ALWAYS * holds[to]) continue;
-      if (right[cell] >= RIGHT_AFTER * holds[to]) follows = true;
-      if (nearer(from, best)) best = from;
+      if (from === to || byTheClock.has(from) || before[cell] < ALWAYS * holds[to]) continue;
+      // Round SZ: a laboratory's result is nearest to the line's release of the box, or comes right after it, and every box has that: of the steps before it only those that lead to it are asked.
+      const leads = before[cell] >= LEADS_TO * holds[from];
+      if (leads && right[cell] >= RIGHT_AFTER * holds[to]) follows = true;
+      if (leads && nearer(from, best)) best = from;
       if (kin[cell] > 0 && (own < 0 || kin[cell] > kin[own * count + to] || kin[cell] === kin[own * count + to] && nearer(from, own))) own = from;
     }
     // Round SY: nor by their names alone: “Application received” and “Objection received” share a word, and one application in ten comes to the second one.
@@ -121,7 +125,7 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
     // Round LM-C214: a proof goes to the customer and comes back with comments until it is approved, right after a proof: the last one, though the
     // first comments came later than the first proof. "8 days from “Comments sent” to “Approved”" was how long all the rounds took.
     // Round SV: nor is what few come to after it waited for: “Customer asked” comes days after “Parcel handed in”, of one parcel in fifty.
-    if (best >= 0 && !follows && before[best * count + to] >= LEADS_TO * holds[best]) found.push({ from: best, to });
+    if (best >= 0 && !follows) found.push({ from: best, to });
   }
   if (!found.length) return { pairs: found, joins };
   // What comes in between must go on beside them: done before already, or as well after the second one. A step now and
@@ -132,8 +136,9 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
   // Round SX: and most cases come to that end: “Left at parcel shop” of one parcel in thirty is not what “Left hub” waits for, and “Left hub” was on the way from “Arrived at hub” to “Arrived at depot”.
   const goesOn = (step: number, to: number) => mates[step].some((mate) => mate !== to && before[step * count + mate] >= ENDS_THERE * holds[step] && before[to * count + mate] >= EITHER_WAY * (before[to * count + mate] + before[mate * count + to]) && before[to * count + mate] > 0);
   const eitherWay = (step: number, to: number) => { const [first, last] = [before[step * count + to], before[to * count + step]]; return Math.min(first, last) >= EITHER_WAY * (first + last) && last > 0; };
-  const aside = new Map(found.map(({ to }) => [to, table.names.map((_, step) => eitherWay(step, to) || goesOn(step, to))]));
-  const ties = found.map((one) => one.kin ? new Ties(count) : null);
+  const aside = new Map(found.map(({ to }) => [to, table.names.map((_, step) => byTheClock.has(step) || eitherWay(step, to) || goesOn(step, to))]));
+  // Round SZ: of every two steps, not only of those named alike: what goes on meanwhile is not on the way to a result either.
+  const ties = found.map(() => new Ties(count));
   seen.fill(-1);
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     firstOnes(table, index, seen, own);
@@ -144,11 +149,11 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
         const step = steps[at];
         between[pair]++;
         if (seen[step] === index && place[step] < place[from] || aside.get(to)![step]) beside[pair]++;
-        else if (place[step] === at) ties[pair]?.add(step, table.ends[at] - table.ends[place[from]], table.ends[place[to]] - table.ends[place[from]]);
+        else if (place[step] === at) ties[pair].add(step, table.ends[at] - table.ends[place[from]], table.ends[place[to]] - table.ends[place[from]]);
       }
     });
   } });
-  found.forEach((_, pair) => { beside[pair] += ties[pair]?.loose() ?? 0; });
+  found.forEach((_, pair) => { beside[pair] += ties[pair].loose(); });
   const held = found.filter((_, pair) => beside[pair] > 0.5 * between[pair]);
   return { joins, pairs: held.filter((one) => one.kin || !held.some((other) => other.kin && other.to === one.to)).map(({ from, to }) => ({ from, to })) };
 }

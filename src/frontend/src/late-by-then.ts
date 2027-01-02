@@ -2,6 +2,7 @@
 //
 // A case that takes long is reminded of, asked after, prolonged. Those with such a step take longer than the others, and where more cases are late there is more of it: it read
 // as if the step were what makes them late. Whether it is shows in when it comes: the cases it comes to were behind already.
+import { clockStepsSlices } from "./clock-steps";
 import type { FlatCases } from "./flat-cases";
 import { numberList } from "./number-list";
 import { endElsewhereSlices } from "./share-changes";
@@ -19,6 +20,7 @@ const AS_LONG = 0.1;
  * twice as long. Each case with the step is held, where it comes, against those without it that did the step before: how much sooner they were as far, and how much sooner they are over.
  */
 export function* lateByThen({ offsets, steps, ends }: Pick<FlatCases, "offsets" | "steps" | "ends">, width: number, step: number, sides: Int8Array): Slices<boolean> {
+  if ((yield* clockStepsSlices({ offsets, steps, ends, names: { length: width } })).has(step)) return true;
   // By step, of the cases that do it but not the one asked about: how many, when they first do it and how long they take; and the same of those that come from there to it.
   const others = [new Float64Array(width), new Float64Array(width), new Float64Array(width)], own = [new Float64Array(width), new Float64Array(width), new Float64Array(width)], seen = new Int32Array(width).fill(-1);
   const lasted = numberList(), came = numberList(), after = numberList(), whole = numberList();
@@ -93,7 +95,7 @@ const comesLate = new WeakMap<Int32Array, Map<number, boolean>>();
 export function* onlyWhenLate(table: Pick<FlatCases, "offsets" | "steps" | "ends" | "names">, step: number): Slices<boolean> {
   const known = comesLate.get(table.steps) ?? comesLate.set(table.steps, new Map()).get(table.steps)!;
   let found = known.get(step);
-  if (found === undefined) known.set(step, found = (yield* fewDo(table, step)) && (yield* lateByThen(table, table.names.length, step, new Int8Array(table.offsets.length - 1).fill(1))));
+  if (found === undefined) known.set(step, found = (yield* clockStepsSlices(table)).has(step) || (yield* fewDo(table, step)) && (yield* lateByThen(table, table.names.length, step, new Int8Array(table.offsets.length - 1).fill(1))));
   return found;
 }
 

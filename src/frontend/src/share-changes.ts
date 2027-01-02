@@ -7,6 +7,7 @@
 //
 // A case that still runs may yet get to a step, and one the log's time frame cuts at its start had done some before: the
 // first count against what is told (a step is taken less often only if they all get to it yet), the second are left out.
+import type { SetDelay } from "./set-delays";
 import { moreAfterText, type MoreAfter } from "./change-hands";
 import { asSoonSlices, BEFORE, shareHoldsSlices, SINCE, statusAsSoonSlices, type AsSoon, type Doing, type SideOf } from "./as-soon";
 import { kindColumns, saysOutcome } from "./case-columns";
@@ -83,6 +84,8 @@ export interface ShareChange {
   reach?: { step: number; shares: readonly [number, number] };
   /** Round SF: of a change dated by when the cases came to `reached` (since-they-did.ts): the period it is since among those they started in, and these. */
   began?: { at: number; names: readonly string[] };
+  /** Round SZ: the step comes another set number of days after this one since then (set-delays.ts). */
+  delay?: SetDelay;
   /** Round LM-C190: the periods are those the cases came to this step in, not those they started in. */
   reached?: number;
   /** Round LM-C261: after whose work it comes more often since then, where that is nearly all of it (change-hands.ts). */
@@ -1039,7 +1042,7 @@ const doesWords = ({ deed, limit, replaces, instead, began }: ShareChange, names
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
 const orderDone = ({ step, then }: { step: number; then: number }, names: readonly string[]): string => `do ${quoted(step, names)} before ${quoted(then, names)}`;
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, above, reach, stops, lastDone, after, atLeast, began, reached, periods }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, above, reach, stops, lastDone, after, atLeast, began, reached, periods, delay }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${limit.twin === undefined ? `${quoted(deed.step, names)} is` : `${quoted(deed.step, names)} and ${quoted(limit.twin, names)} are`} for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through ${limit.twin === undefined ? "it" : "them"} before.` : `. Before, ${limit.twin === undefined ? "it was" : "they were"} for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through ${limit.twin === undefined ? "it" : "them"} since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
@@ -1082,6 +1085,8 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   if (lastDone && deed.kind === "through") far.unshift(` ${quoted(deed.step, names)} was last done on ${lastDone.when}${duration ? `, ${duration(lastDone.before)} before the log ends` : ""}.`);
   // Round LM-C266: "Since then 19% go through “Missed appointment”, 7% before."
   if (along && (along.deed.kind === "through" || along.deed.kind === "again")) far.push(" Since then ", { b: `${shareText(along.shares[1], 1)} ${along.deed.kind === "through" ? `go through ${quoted(along.deed.step, names)}` : `do ${quoted(along.deed.step, names)} ${againWords(along.deed)}`}` }, `, ${shareText(along.shares[0], 1)} before.`);
+  // Round SZ: "“Storage fee charged” comes 5 days after “Stacked in yard” since then, 7 before."
+  if (delay) { const [then, now] = delay.days; far.unshift(" It comes ", { b: now ? `${now} ${now === 1 ? "day" : "days"} after ${quoted(delay.from, names)}` : `on the day of ${quoted(delay.from, names)}` }, ` since then, ${then || "on the same day"} before.`); }
   rest.push(...far, ...where, ...take, ...from);
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); rest.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
   const odd = oddText(periods);
