@@ -4123,3 +4123,21 @@ a.btn-ghost { text-decoration: none; }
 .analysis-notice strong { margin-right: 0; }
 .confirm-dialog.save-analysis { width: min(560px, 100%); }
 .save-analysis input, .save-analysis textarea { width: 100%; max-width: none; box-sizing: border-box; resize: vertical; }
+
+/* Round LM-C376: what would help. */
+.remedies-told { margin: 0 0 .5rem; max-width: 72ch; line-height: 1.55; }
+.remedies .cross-bars { margin: .8rem 0 .4rem; }
+.remedy-name { display: flex; gap: .6rem; align-items: baseline; line-height: 1.9; }
+.remedy-name > span { min-width: 0; overflow-wrap: anywhere; }
+.remedy-note { display: block; line-height: 1.4; color: var(--ink-70); }
+.remedies-table td small { color: var(--ink-70); white-space: nowrap; }
+.remedies-table td .remedy-note { white-space: normal; }
+.remedy-limit { display: inline-flex; gap: .3rem; align-items: center; }
+.remedies-table .remedy-limit input.target-amount { width: 4rem; min-width: 0; padding: .15rem .4rem; }
+.remedies-table .remedy-limit select { padding: .15rem .3rem; }
+.remedy-own .remedy-limit { width: 100%; }
+.remedy-own .remedy-limit > * { flex: 1 1 0; }
+.remedy-own h3 { margin-top: 1.4rem; }
+.remedies-table th, .remedies-table td { white-space: normal; }
+.remedies-table td:last-child { white-space: nowrap; }
+.remedies-worked td:not(:first-child) small { display: block; }

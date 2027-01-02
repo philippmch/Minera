@@ -8,7 +8,7 @@ import { useFirstTap } from "../first-tap";
 const STEP = 24, GAP = 26;
 
 /** Round LM-C231: a table of one's own whose rows are no periods: a bar (or the dots of its columns) a row, a field a figure. */
-export function CrossBars({ chart, title, duration, onPick }: { chart: Bars; title: string; duration: (seconds: number) => string; /** A row and a column of the table. */ onPick: (row: number, column: number) => void }) {
+export function CrossBars({ chart, title, duration, onPick }: { chart: Bars; title: string; duration: (seconds: number) => string; /** A row and a column of the table; none where there is nothing to open. */ onPick?: (row: number, column: number) => void }) {
   const [hover, setHover] = useState<number | null>(null), [phone] = useState(onPhone), tap = useFirstTap(hover);
   const { rows, fields, series, left } = chart, several = fields.length > 1, slim = phone && fields.length < 3, WIDTH = slim ? 360 : 1000, NAMES = slim ? 120 : 210, head = several ? 24 : 6, floor = head + rows.length * STEP, wide = (WIDTH - NAMES - GAP * (fields.length - 1)) / fields.length;
   const readout = hover === null ? null : `${rows[hover].name}: ${fields.flatMap(({ figure, marks, words }) => { const own = marks.filter(({ row }) => row === hover); return series.length ? own.map(({ column, color, cell }) => `${series.find((item) => item.color === color && (column >= 0 || item.name.startsWith("The other")))?.name ?? ""} ${cellText(figure, cell, duration)}`) : [`${several ? `${figure.label} ` : ""}${words[hover] ?? "–"}`]; }).join(", ")}`;
@@ -29,9 +29,9 @@ export function CrossBars({ chart, title, duration, onPick }: { chart: Bars; tit
             <line x1={zero} x2={zero} y1={head} y2={floor} className="cross-floor" />
           </g>;
         })}
-        {rows.map(({ name, line }, row) => <rect key={line} x={0} y={head + row * STEP} width={WIDTH} height={STEP} className="work-hit" onMouseEnter={() => setHover(row)} onClick={() => { if (tap.acts(row)) onPick(line, -1); }}><title>{name}</title></rect>)}
+        {rows.map(({ name, line }, row) => <rect key={line} x={0} y={head + row * STEP} width={WIDTH} height={STEP} className="work-hit" onMouseEnter={() => setHover(row)} onClick={() => { if (tap.acts(row)) onPick?.(line, -1); }}><title>{name}</title></rect>)}
       </svg>
-      <p className="work-readout" role="status">{readout ?? (left ? `The ${rows.length} rows with the most; the ${left === 1 ? "other is" : `other ${left.toLocaleString("en-US")} are`} in the table.` : <><span className="with-mouse">Point at a row to read its figures.</span><span className="with-finger">Tap a row to read its figures, again to open its cases.</span></>)}</p>
+      <p className="work-readout" role="status">{readout ?? (left ? `The ${rows.length} rows with the most; the ${left === 1 ? "other is" : `other ${left.toLocaleString("en-US")} are`} in the table.` : <><span className="with-mouse">Point at a row to read its figures.</span><span className="with-finger">Tap a row to read its figures{onPick ? ", again to open its cases" : ""}.</span></>)}</p>
     </div>
   );
 }

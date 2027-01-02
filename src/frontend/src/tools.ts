@@ -214,6 +214,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "rules", group: "check", title: "Rules", summary: "What every case should keep to, and the cases that do not: paid before approved, entered and approved by one person, the same invoice twice." },
   { id: "compare", group: "analyze", title: "Compare", summary: "Groups of cases, or two logs, side by side: how long they take, where the difference comes from, what each does." },
   { id: "tables", group: "analyze", title: "Tables", summary: "Your own tables: cases, or their steps, by any two things at once, such as month and region, with their number, times, amounts or shares." },
+  { id: "improve", group: "analyze", title: "What would help", summary: "What it would bring if a wait were shorter, or a step not done over again: how much sooner cases would be over, and how many more in time." },
   { id: "resources", group: "analyze", title: "Resources", summary: "Who does which steps, how fast, and who hands work to whom: people, roles and social networks." },
   { id: "clustering", group: "analyze", title: "Clustering", summary: "Groups of similar cases, and what sets each group apart." },
   { id: "embeddings", group: "analyze", title: "Similar cases", summary: "The cases most like one you pick: how long they took, how they ended, what came next. And a search by words." },

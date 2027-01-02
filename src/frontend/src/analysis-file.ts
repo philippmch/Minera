@@ -13,6 +13,7 @@ import { readPhases, type Phase } from "./phases";
 import { readTargets, type TargetSetting } from "./case-target";
 import type { TableSpec } from "./cross-table";
 import { readTables } from "./own-tables";
+import { readRemedies, type Remedy } from "./remedies";
 import { readChosen, type ChosenColumns } from "./log-setups";
 import { restorableRoute, storableOptions, type LastLog } from "./last-log";
 import { readKeptZones } from "./csv-row-zones";
@@ -48,6 +49,8 @@ export interface AnalysisSetup {
   rules?: readonly CaseRule[];
   /** Round LM-C230: the tables of one's own in the report. */
   tables?: readonly TableSpec[];
+  /** Round LM-C376: what the reader would change about the process. */
+  remedies?: readonly Remedy[];
   /** Round LM-C236: the phases its steps were put into. */
   phases?: readonly Phase[];
   /** Round LM-C112: which resources were marked as systems, or as none. */
@@ -151,7 +154,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
-    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), phases: readPhases(value.phases), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), notes: readCaseNotes(value.notes), noteMarks: readNoteMarks(value.notes), workingHours: hours, compare: readCompare(value.compare), report: words, unusual: readHeld(value.unusual),
+    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), remedies: readRemedies(value.remedies), phases: readPhases(value.phases), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), notes: readCaseNotes(value.notes), noteMarks: readNoteMarks(value.notes), workingHours: hours, compare: readCompare(value.compare), report: words, unusual: readHeld(value.unusual),
   };
 }
 

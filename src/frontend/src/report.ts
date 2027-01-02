@@ -130,7 +130,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "unusual" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "notes" | "tables" | "steps" | "resources";
+export type ReportSectionId = "summary" | "unusual" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "notes" | "tables" | "remedies" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; /** Round LM-C353: the title is a whole sentence, for a slide (short-slides.ts). */ headline?: true; }
 
@@ -155,6 +155,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "differences", title: "What cases differ by" },
   { id: "groups", title: "Groups of similar cases" },
   { id: "comparison", title: "Groups of cases compared" },
+  { id: "remedies", title: "What would help" },
   { id: "notes", title: "Your notes on cases" },
   { id: "tables", title: "Your own tables" },
   { id: "work", title: "Work over time" },

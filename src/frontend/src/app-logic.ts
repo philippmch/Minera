@@ -13,7 +13,7 @@ import {
 
 export { compareCaseIds };
 
-export type Tab = "log" | "dotted" | "report" | "timing" | "behavior" | "dfg" | "model" | "conformance" | "rules" | "resources" | "compare" | "tables" | "embeddings" | "llm" | "query" | "anonymization" | "clustering" | "transformation";
+export type Tab = "log" | "dotted" | "report" | "timing" | "behavior" | "dfg" | "model" | "conformance" | "rules" | "resources" | "compare" | "tables" | "improve" | "embeddings" | "llm" | "query" | "anonymization" | "clustering" | "transformation";
 
 /**
  * Opening tab for a freshly loaded analysis: inspect the raw event log first

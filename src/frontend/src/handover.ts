@@ -90,11 +90,11 @@ export function withHandedNotes(here: MarkedNotes, file: MarkedNotes, { own, unt
 }
 
 /** What was set up here on the log and gave way to a file's, to go back to. */
-export type GaveWay = Partial<Pick<AnalysisSetup, "targets" | "rules" | "tables" | "phases" | "ends" | "systems">> & { report?: ReportWords };
+export type GaveWay = Partial<Pick<AnalysisSetup, "targets" | "rules" | "tables" | "remedies" | "phases" | "ends" | "systems">> & { report?: ReportWords };
 const setting = (value: unknown): boolean => Array.isArray(value) ? value.length > 0 : typeof value === "object" && value !== null && Object.keys(value).length > 0;
-const PARTS = ["targets", "rules", "tables", "phases", "ends", "systems"] as const;
+const PARTS = ["targets", "rules", "tables", "remedies", "phases", "ends", "systems"] as const;
 /** Only what the file has something else for: what it says nothing of stays as it is here. */
-export function gaveWay(here: GaveWay, file: Pick<AnalysisSetup, "targets" | "rules" | "tables" | "phases" | "ends" | "systems" | "report">): GaveWay | null {
+export function gaveWay(here: GaveWay, file: Pick<AnalysisSetup, "targets" | "rules" | "tables" | "remedies" | "phases" | "ends" | "systems" | "report">): GaveWay | null {
   const lost: GaveWay = {};
   for (const part of PARTS) if (setting(here[part]) && setting(file[part]) && JSON.stringify(here[part]) !== JSON.stringify(file[part])) Object.assign(lost, { [part]: here[part] });
   const own = here.report;
@@ -103,11 +103,12 @@ export function gaveWay(here: GaveWay, file: Pick<AnalysisSetup, "targets" | "ru
 }
 const targetsInLine = (targets: readonly TargetSetting[]) => targets.map((target) => caseTarget(target, null)).filter((target) => target !== null).map(targetInLine);
 /** In words, after "your": "target “within 5 days”, 3 rules and the words of the report". */
-export function gaveWayWords({ targets, rules, tables, phases, ends, systems, report }: GaveWay): string {
+export function gaveWayWords({ targets, rules, tables, remedies, phases, ends, systems, report }: GaveWay): string {
   const held = targets ? targetsInLine(targets) : [], words: string[] = [];
   if (targets) words.push(held.length ? `${held.length === 1 ? "target" : "targets"} (${held.join(", ")})` : "targets");
   if (rules) words.push(rules.length === 1 ? `rule (${ruleWords(rules[0])})` : `${rules.length} rules`);
   if (tables) words.push(tables.length === 1 ? "table in the report" : `${tables.length} tables in the report`);
+  if (remedies) words.push(remedies.length === 1 ? "change under “What would help”" : `${remedies.length} changes under “What would help”`);
   if (phases) words.push("phases");
   if (ends) words.push("marks of which steps end a case");
   if (systems) words.push("marks of who is a system");

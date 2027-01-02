@@ -97,6 +97,8 @@ export function shortReport(report: Report, { items, sections, total, title, day
       ...each.map((item) => findingSlide(item, sections, total, dayHours)),
       ...(others.length ? [{ id: "summary" as const, title: "Also found", blocks: [{ kind: "list" as const, items: others.map(({ text }) => text) }] }] : []),
       ...own("tables"),
+      // Round LM-C376: last what could be done about it.
+      ...own("remedies"),
     ],
   };
 }

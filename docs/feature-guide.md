@@ -923,6 +923,14 @@ cases meet each of these rows by itself:
 `"step_conditions"` is how many events stay by each row on the steps alone. It answers `"counted":false` where the count would need a copy of a log of more
 than 600,000 events (for example `max_cases` there).
 
+**What would help** (under Analyze) says what it would bring to change something:
+a wait that is no longer than so, a step not done over again, left out or done in
+less time. It proposes what would save the most, counts all that is ticked
+together from the log's own finished cases, and says how many more would keep the
+targets. The report, its presentations and workbook, a saved analysis and the next
+export of the process take it along; "If shorter?" on Timing opens it with that
+wait.
+
 A column of one's own can be added to the open log (**Add a column…** on the
 Event log, in Cases by attribute and in Tables): late or not, a margin, the
 group a region belongs to, how long the approval took, who approved. Every case

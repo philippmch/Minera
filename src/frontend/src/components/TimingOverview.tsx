@@ -89,7 +89,7 @@ const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep
 /** Case durations and the steps where cases wait longest, shown on open. */
 const percentOf = (part: number, whole: number) => part / whole < 0.01 ? "<1%" : `${Math.round(part / whole * 100)}%`;
 
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, filters, wholeId, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onAgeTable, onPhases, onCondition }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, filters, wholeId, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onAgeTable, onPhases, onCondition, onShorter }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
@@ -118,6 +118,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   onTable?: (figure: string) => void;
   /** Round LM-C359: shows the open cases on Tables, by these rows and columns. */
   onAgeTable?: (rows: string, columns: string, show?: "cases" | "total") => void;
+  /** Round LM-C376: shows what it would bring if a wait were shorter. */
+  onShorter?: (from: string, to: string) => void;
   /** Round LM-C237: the phases were set or changed; they are kept here without it. And keeps the cases a condition is true of. */
   onPhases?: (phases: readonly Phase[], renamed: ReadonlyMap<string, string>) => void;
   onCondition?: (condition: CaseCondition) => void;
@@ -405,7 +407,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       <CardRows lead={2}><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th>{tiedHead}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
         <tbody>{waits.map(w => { const key = `${w.from}\u0000${w.to}`; return <Fragment key={key}>
           <tr><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td>{tiedHead && <td>{amountText(roughly(tied!.waits.get(key) ?? 0))}</td>}
-            {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button>{casesButton(key, `${w.from} → ${w.to}`)}</td>}</tr>
+            {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button>{casesButton(key, `${w.from} → ${w.to}`)}{onShorter && w.from !== w.to && <button type="button" className="btn-ghost timing-why-toggle" title={`What it would bring if nobody waited so long from “${w.from}” to “${w.to}”`} onClick={() => onShorter(w.from, w.to)}>If shorter?</button>}</td>}</tr>
           {casesRow(key, tiedHead ? 8 : 7, w.from, w.to)}
           {canWhy && why === key && <tr className="timing-why-row"><td colSpan={tiedHead ? 8 : 7}><PathWhy cases={{ data, logSpan }} from={w.from} to={w.to} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy} starts={steps?.source}
             emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}

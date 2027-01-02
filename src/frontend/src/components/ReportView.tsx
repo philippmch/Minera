@@ -35,6 +35,11 @@ import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { TooManySteps } from "./TooManySteps";
 import { useUsualWay } from "./useUsualWay";
+import { useRemedyEffects } from "./useRemedyEffects";
+import { useGroupings } from "./useGroupings";
+import { remedyKey, useRemedies } from "../remedies";
+import { remediesSection, remediesSheet } from "../remedies-report";
+import { logDateOnly } from "../attribute-breakdown";
 import { withSection, type CheckRequests } from "../usual-way";
 import { useGroupsSection } from "./useGroupsSection";
 import { useReportFindings } from "./useReportFindings";
@@ -62,7 +67,7 @@ function Paper({ report }: { report: Report }) {
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, rowsOverdue, checks = null }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, onShowRemedies, rowsOverdue, checks = null }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -86,6 +91,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   busy?: boolean;
   /** Opens the Tables view, where a table of one's own is made and added to the report. */
   onShowTables?: () => void;
+  onShowRemedies?: () => void;
   /** Round LM-C298: rows without a time whose day has passed (overdue-rows.ts). */
   rowsOverdue?: OverdueRows | null;
   /** Round QK: asks the server which cases leave the usual way; none for an analysis without its log. */
@@ -126,8 +132,13 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const usual = useUsualWay({ data, requests: many ? null : checks, traces, ready, logEnd: logSpan?.[1] ?? null, clock: findings?.clock ?? null, small });
   // Round QM: the groups of Clustering.
   const groups = useGroupsSection({ data, available: checks !== null && !many, traces, ready, small }), asking = [usual, groups];
+  // Round LM-C376: what the changes ticked under "What would help" would bring.
+  const [remedies] = useRemedies(shownLogName(data.dataset)), meant = remedies.length > 0 && !many, cases = useGroupings({ data, traces, ready, filtered, wholeId, needed: ready && meant, listed: false, since: null });
+  const onlyDays = useMemo(() => ready && meant && logDateOnly(traces, cases.clock), [ready, meant, traces, cases.clock]), { each: changes, all: changed } = useRemedyEffects(cases, { together: remedies, days: onlyDays });
+  const unchanged = meant && !(changes && changed), remedied = useMemo(() => meant && changes && changed ? { remedies: changed.remedies, each: changes, all: changed.told, keyOf: remedyKey, schedule: cases.schedule } : null, [meant, changes, changed, cases.schedule]);
+  const remediesPart = useMemo(() => remedied && remediesSection({ ...remedied, duration: cases.duration }), [remedied, cases.duration]);
   const noted = useCaseNotes(shownLogName(data.dataset)), noteMarks = useNoteMarks(shownLogName(data.dataset)), reviews = useReview(shownLogName(data.dataset)), notesPart = useMemo(() => ready ? caseNotesSection(noted, traces, tables.duration, tables.schedule?.measure, noteAuthors({ notes: noted, marks: noteMarks }, myName()), reviews) : null, [noted, noteMarks, reviews, ready, traces, tables.duration, tables.schedule]);
-  const sections = useMemo(() => findings && !waiting ? withSection(withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null), notesPart) : null, [notesPart, held, findings, many, waiting, own, usual.section, groups.section]);
+  const sections = useMemo(() => findings && !waiting && !unchanged ? withSection(withSection(withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null), notesPart), remediesPart) : null, [remediesPart, unchanged, notesPart, held, findings, many, waiting, own, usual.section, groups.section]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
     sections: all.filter((section) => !isOff(section)),
@@ -185,6 +196,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
           </fieldset>
         )}
         {held && held.ids.length > 0 && onKeepCases && <p className="filters-hint"><strong>{held.ids.length.toLocaleString("en-US")} {held.ids.length === 1 ? "case" : "cases"}</strong> of this log {held.ids.length === 1 ? "is" : "are"} unusual beside {held.against}. <button type="button" className="link-button" disabled={busy} onClick={() => onKeepCases([...held.ids], true, `cases unusual beside ${held.against}`)} title="Filter the log to these cases, on every view">Keep only {held.ids.length === 1 ? "this case" : "these cases"}</button></p>}
+        {sections && !remediesPart && onShowRemedies && <p className="filters-hint">What it would bring to do something about it, such as a shorter wait, can close the report: see <button type="button" className="link-button" onClick={onShowRemedies}>What would help</button>.</p>}
         {sections && !own && onShowTables && <p className="filters-hint">A table of your own, such as cases by month and region, can go into the report too: make it in <button type="button" className="link-button" onClick={onShowTables}>Tables</button> and choose “Keep it in the report” there.</p>}
         <div className="query-actions">
           <button type="button" className="btn-open" disabled={unready || Boolean(state?.busy)} onClick={() => void write("docx")} title="A Word document (.docx) with headings, tables and charts, to edit or paste from">{state?.busy === "docx" ? "Writing…" : "Download for Word"}</button>
@@ -196,7 +208,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
             tables={function* () {
               const sheets = yield* reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)));
               const all = own && !off.has("tables") ? yield* answerSlices(tables, ownTables) : null;
-              return [...[...sheets, ...asking.flatMap(({ tables: own }) => own)].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
+              return [...[...sheets, ...(remedied && remediesPart && !off.has("remedies") ? [remediesSheet(remedied)] : []), ...asking.flatMap(({ tables: own }) => own)].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
             }} />}
         </div>
         {usual.waiting && report && <p className="filters-hint" role="status">Checking the cases against {usual.title === "Cases against the model" ? "the model" : "the usual way"}… The report can be downloaded once it is done.</p>}

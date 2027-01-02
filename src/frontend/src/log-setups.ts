@@ -8,6 +8,7 @@ import { EVERY, OTHERS, type CompareChoice } from "./case-groups";
 import { ruleWords, type CaseRule } from "./case-rules";
 import type { Phase } from "./phases";
 import type { TableSpec } from "./cross-table";
+import type { Remedy } from "./remedies";
 import { caseTarget, targetInLine, type TargetSetting } from "./case-target";
 import { numberedColumns } from "./csv-headerless";
 import type { JoinedFileChoice } from "./csv-activity-join";
@@ -217,7 +218,7 @@ const sameProcess = (setup: LogSetup, log: { columns: readonly string[]; steps: 
   && (!setup.steps.length || Math.max(share(setup.steps, log.steps), share(log.steps, setup.steps)) >= SHARED_STEPS);
 
 /** What was set up on a log, to offer on another. */
-export interface CarriedSetup { targets: readonly TargetSetting[]; /** Round LM-C109. */ rules?: readonly CaseRule[]; /** Round LM-C230: the tables of its report. */ tables?: readonly TableSpec[]; /** Round LM-C236. */ phases?: readonly Phase[]; /** Round LM-C371: how many notes on cases it has that this log has none for. */ notes?: number; /** Round LM-C373: how many of its cases are settled or given to somebody. */ reviewed?: number; compare: CompareChoice | null; }
+export interface CarriedSetup { targets: readonly TargetSetting[]; /** Round LM-C109. */ rules?: readonly CaseRule[]; /** Round LM-C230: the tables of its report. */ tables?: readonly TableSpec[]; /** Round LM-C376. */ remedies?: readonly Remedy[]; /** Round LM-C236. */ phases?: readonly Phase[]; /** Round LM-C371: how many notes on cases it has that this log has none for. */ notes?: number; /** Round LM-C373: how many of its cases are settled or given to somebody. */ reviewed?: number; compare: CompareChoice | null; }
 
 /**
  * The setup of the latest log of the same process: about the same columns and steps. The log itself, opened again under
@@ -232,11 +233,12 @@ export const logsLike = (log: { columns: readonly string[]; steps: readonly stri
   logSetups().filter((setup) => setup.log !== name && sameProcess(setup, log)).map((setup) => setup.log);
 
 /** "a target of 5 days", "comparing Region “North” with “South”": what beside the filters was set up, in words. */
-export function setupPhrases({ targets, rules = [], tables = [], phases = [], notes = 0, reviewed = 0, compare }: CarriedSetup): string[] {
+export function setupPhrases({ targets, rules = [], tables = [], remedies = [], phases = [], notes = 0, reviewed = 0, compare }: CarriedSetup): string[] {
   const set = targets.map((target) => caseTarget(target, null)).filter((target) => target !== null).map(targetInLine);
   const phrases = set.length ? [`${set.length === 1 ? "target" : "targets"}: ${set.join(", ")}`] : [];
   if (rules.length) phrases.push(rules.length > 2 ? `${rules.length} rules` : `${rules.length === 1 ? "rule" : "rules"}: ${rules.map(ruleWords).join("; ")}`);
   if (tables.length) phrases.push(tables.length === 1 ? "a table of your own" : `${tables.length} tables of your own`);
+  if (remedies.length) phrases.push(remedies.length === 1 ? "what you would change" : `${remedies.length} things you would change`);
   if (phases.length) phrases.push(`the phases ${phases.map(({ name }) => `“${name}”`).join(", ")}`);
   if (notes) phrases.push(notes === 1 ? "the note on a case" : `the notes on ${notes.toLocaleString("en-US")} cases`);
   if (reviewed) phrases.push(`who looks into ${reviewed === 1 ? "a case" : `${reviewed.toLocaleString("en-US")} cases`} and what is settled`);

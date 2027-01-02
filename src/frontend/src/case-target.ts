@@ -191,7 +191,7 @@ export function targetAmount(text: string): number | null {
 type DayHours = Pick<WorkingSchedule, "dayHours"> | null;
 
 /** A time as typed, in seconds; a day is a working day while working hours are counted. */
-function limitOf({ amount: text, unit }: TimeLimit, schedule: DayHours): { seconds: number; words: string } | null {
+export function limitOf({ amount: text, unit }: TimeLimit, schedule: DayHours): { seconds: number; words: string } | null {
   const amount = targetAmount(text);
   if (amount === null) return null;
   const size = unit === "seconds" ? 1 : unit === "minutes" ? 60 : unit === "hours" ? 3600 : 3600 * (schedule ? schedule.dayHours : 24);
