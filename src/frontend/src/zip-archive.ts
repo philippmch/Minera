@@ -25,6 +25,8 @@ export interface ArchiveEntry {
   offset: number;
 }
 
+/** Round LM-C73: the file in a saved analysis that says how its log was set up (analysis-file.ts). */
+export const ANALYSIS_ENTRY = "minera-analysis.json";
 const ZIP_NAME = /\.(zip|tar|tgz|tar\.gz)$/i;
 /** A name the app opens as an archive of logs: a zip, or (round LM-C79) a tar, as servers and Linux tools pack files. */
 export const isZipName = (name: string): boolean => ZIP_NAME.test(name);
@@ -267,6 +269,8 @@ export function logChoice(where: string, logs: ReadonlyArray<Named>, open: (path
  */
 export async function archiveLogFiles(archive: File, signal?: AbortSignal): Promise<File[]> {
   const packed = await readableArchive(archive, signal), entries = await archiveEntries(packed);
+  // Round LM-C372: of a saved analysis its log alone; its setup is a JSON file beside it, and the table it was made of may be another.
+  if (entries.some((entry) => entry.path === ANALYSIS_ENTRY)) { const { analysisLogFile, readAnalysisFile } = await import("./analysis-file"), analysis = await readAnalysisFile(packed, signal); if (analysis) return [analysisLogFile(analysis)]; }
   const logs = logEntries(entries);
   if (!logs.length) {
     const models = entries.filter((entry) => !isClutter(entry) && MODEL.test(entry.name));

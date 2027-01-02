@@ -213,7 +213,8 @@ export function columnsChosenBefore(names: readonly string[]): { log: string; ch
 
 /** Of the shorter list of steps: a month has fewer of the rare ones than a year. */
 const sameProcess = (setup: LogSetup, log: { columns: readonly string[]; steps: readonly string[] }) => alike(setup.columns, log.columns)
-  && Math.max(share(setup.steps, log.steps), share(log.steps, setup.steps)) >= SHARED_STEPS;
+  // Round LM-C372: those of a saved analysis that was not open here yet are not known.
+  && (!setup.steps.length || Math.max(share(setup.steps, log.steps), share(log.steps, setup.steps)) >= SHARED_STEPS);
 
 /** What was set up on a log, to offer on another. */
 export interface CarriedSetup { targets: readonly TargetSetting[]; /** Round LM-C109. */ rules?: readonly CaseRule[]; /** Round LM-C230: the tables of its report. */ tables?: readonly TableSpec[]; /** Round LM-C236. */ phases?: readonly Phase[]; /** Round LM-C371: how many notes on cases it has that this log has none for. */ notes?: number; compare: CompareChoice | null; }
@@ -237,7 +238,7 @@ export function setupPhrases({ targets, rules = [], tables = [], phases = [], no
   if (rules.length) phrases.push(rules.length > 2 ? `${rules.length} rules` : `${rules.length === 1 ? "rule" : "rules"}: ${rules.map(ruleWords).join("; ")}`);
   if (tables.length) phrases.push(tables.length === 1 ? "a table of your own" : `${tables.length} tables of your own`);
   if (phases.length) phrases.push(`the phases ${phases.map(({ name }) => `“${name}”`).join(", ")}`);
-  if (notes) phrases.push(notes === 1 ? "your note on a case" : `your notes on ${notes.toLocaleString("en-US")} cases`);
+  if (notes) phrases.push(notes === 1 ? "the note on a case" : `the notes on ${notes.toLocaleString("en-US")} cases`);
   if (compare?.by === "start") phrases.push("the months compared");
   else if (compare?.by) {
     const name = compare.by.slice(compare.by.indexOf(":") + 1), value = (text: string) => `“${text}”`;

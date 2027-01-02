@@ -42,7 +42,7 @@ describe("notes on cases (LM-C371)", () => {
     setCaseNotes("april.csv", new Map([["PO-1", "new"]]));
     carryCaseNotes("march.csv", "april.csv");
     expect([...caseNotesOf("april.csv")]).toEqual([["PO-1", "new"], ["PO-2", "from march"]]);
-    expect(setupPhrases({ targets: [], notes: 2, compare: null })).toEqual(["your notes on 2 cases"]);
+    expect(setupPhrases({ targets: [], notes: 2, compare: null })).toEqual(["the notes on 2 cases"]);
   });
   it("are a column of the table of cases where there are any", () => {
     const options = { activities: ["Order", "Pay"], clock: UTC_CLOCK };

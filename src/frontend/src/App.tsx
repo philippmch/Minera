@@ -53,7 +53,7 @@ import {fileWithStepsUntil, stepsUntilText} from "./days-until";
 import {openEndsText} from "./csv-open-ends";
 import {firstStagesText} from "./csv-first-stages";
 import {fileWithNamesApart, fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
-import { describeFilters } from "./filter-summary";
+import { describeFilters, timeFrameWords } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { FilteredFileNotice } from "./components/FilteredFileNotice";
@@ -188,7 +188,9 @@ import { showStillOpen } from "./still-open";
 import { statedOpenInXes } from "./stated-open";
 import { openListIn } from "./open-list";
 import { watchedIn } from "./watched-until";
-import { carryCaseNotes, caseNotesOf, setCaseNotes } from "./case-notes";
+import { carryCaseNotes, caseNotesOf, noteMarksOf, setCaseNotes } from "./case-notes";
+import { forgetFiles, gaveWay, keepMyName, keepOpenedFile, myName, savedNow, seenHere, tellHanded, useHanded, withHandedNotes } from "./handover";
+import { AnalysisNotice, SaveAnalysisDialog } from "./components/SavedAnalysis";
 import { carryEndMarks, carryEndSteps, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf, useShownEndMarks } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
@@ -204,11 +206,11 @@ import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-cho
 import { followAmountPicks } from "./case-amounts";
 import { CELL, pickCell, type PickedCell } from "./compared-cell";
 import { keepEarlierLog, otherLogs, wholeFlatCases } from "./flat-cases";
-import { exportsBeside, exportsTogether, fileBefore, keptExports, laterExport } from "./exports-together";
+import { addedToOpen, exportsBeside, exportsTogether, fileBefore, keptExports, laterExport } from "./exports-together";
 import { holdNewer } from "./components/NewerEvents";
 import { forgetHeld, heldBeside, setHeld } from "./held-beside";
-import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
-import { keepReportWords, reportWords } from "./report-words";
+import { analysesAmong, analysisBlob, analysisFileName, analysisLog, analysisLogFile, readAnalysisFile, sameLog, type Analysis } from "./analysis-file";
+import { keepReportWords, reportWords, titleOfMonth } from "./report-words";
 import { keepWorkCalendar, setWorkingHours, shownCalendar, showWorkCalendar, workingHours } from "./working-hours";
 import { brokenGroup, EVERY, HANDS, keptGroup, LOGS, NO_CHOICE, OTHERS, RULES, type CompareChoice } from "./case-groups";
 import { reportMapNote } from "./report";
@@ -394,7 +396,7 @@ import {
   ocelResultHasNoObjects,
   type Tab,
 } from "./app-logic";
-import { dataClock, logSpan, rememberUnnamedZone, type LogClock, zoneUnnamed } from "./log-clock";
+import { clockDay, dataClock, logSpan, rememberUnnamedZone, UTC_CLOCK, wallInputText, type LogClock, zoneUnnamed } from "./log-clock";
 import { keepsOpenOnes, keptFrom, showKeptFrom, showKeptOpen, watchedSpan } from "./watched-span";
 
 /** The choices a file's steps were put together with, as the column picker starts from them. */
@@ -422,6 +424,8 @@ function carriedSetup(log: string, columns: readonly string[], steps: readonly s
 /** What the models of a big log wait for: its cases, and round NH: what stands out in them, unless a view shows the models. */
 const modelsAfter = (data: MineraExport): Promise<void> | null => comingTraces(data)?.then(() => helpersDone() ?? undefined) ?? null;
 
+/** Round LM-C372: a log of up to so many events waits for its cases, and for so long at most. */
+const CASES_FIRST_EVENTS = 300_000, CASES_FIRST_MS = 5_000;
 const NO_COLUMNS: readonly AddedColumn[] = [];
 export default function App() {
   const [exactInspection,setExactInspection] = useState<ExactFilterRun|null>(null);
@@ -636,7 +640,7 @@ export default function App() {
   // rollback window (60 s) ends.
   // Only a cancel that stopped a mine the backend was running (canceled: true) leaves a mine stopping; a newer load
   // waits for it itself (waitForCanceledMine), so a cancel that settles after one began changes nothing.
-  const cancelSourceLoad = () => {compareNext.current = false; setReopening(false); const epoch = loadEpoch.current, {previous, rollback} = abortSourceLoad(); handBackLiveSource(previous?.previousSource, rollback); void rollback.then(outcome => {if (outcome?.confirmed && outcome.canceled !== false && epoch === loadEpoch.current) setStoppingMine(true);});};
+  const cancelSourceLoad = () => {compareNext.current = false; openNext.current = null; setReopening(false); const epoch = loadEpoch.current, {previous, rollback} = abortSourceLoad(); handBackLiveSource(previous?.previousSource, rollback); void rollback.then(outcome => {if (outcome?.confirmed && outcome.canceled !== false && epoch === loadEpoch.current) setStoppingMine(true);});};
   // A failed load: roll the backend back in case it published the session before the response failed to arrive,
   // or the response arrived but could not be applied (it was never acknowledged).
   const failSourceLoad = (pending: {request_id: string; posted: boolean; previousSource: string | null} | null) => {if (pending) handBackLiveSource(pending.previousSource, pending.posted ? sendCancel(pending.request_id) : Promise.resolve(undefined));};
@@ -911,13 +915,29 @@ export default function App() {
       // decompressed first, so neither reaches the CSV/XES path.
       // Round LM-C9: several files become one log first; from here on that log is the file picked.
       if (several) {
-        picked = opened = await combinedLogFile(several, controller.signal);
+        // Round LM-C372: a saved analysis among them is no table. With this month's export, it opens and the export after it, to be
+        // set up the same way; analyses of one log that several people worked on are put together.
+        const {analyses, others} = await analysesAmong(several, controller.signal);
+        if (!accepts()) return;
+        const latest = analyses.at(-1);
+        if (latest && !addedToOpen(picked) && analyses.every((analysis) => sameLog(analysis, latest))) {
+          const notedHere = caseNotesOf(latest.dataset).size > 0, earlier = analyses.slice(0, -1);
+          for (const analysis of earlier) takeNotes(analysis);
+          const record = await keptAnalysis(latest);
+          if (!accepts()) return;
+          openNext.current = others.length > 1 ? combinedStandIn(others) : others[0] ?? null;
+          openAnalysis(latest, record, {earlier, noted: notedHere});
+          return;
+        }
+        picked = opened = await combinedLogFile(analyses.length ? [...others, ...analyses.map(analysisLogFile)] : several, controller.signal);
         if (!accepts()) return;
         setPendingSourceFile(picked);
       } else if (isZipName(picked.name) && !sampling) {
         // Round LM-C73: an analysis saved as a file opens with everything set up on its log.
         const analysis = /\.zip$/i.test(picked.name) ? await readAnalysisFile(picked, controller.signal) : null;
         if (!accepts()) return;
+        // Round LM-C372: chosen on Compare it is a log to set beside the open one, read with its own columns.
+        if (analysis && compareNext.current) { loadFile(logOfAnalysis(analysis), analysis.xesActivityAttribute, analysis.xesOptions, analysis.miningOptions); return; }
         if (analysis) {
           const record = await keptAnalysis(analysis);
           if (accepts()) openAnalysis(analysis, record);
@@ -1319,7 +1339,8 @@ export default function App() {
     // Until this log is kept, a reload shows the start page (not the log it replaced).
     forgetTabLog();
     const store = lastLogStore.current, load = ++lastLogLoads.current;
-    if (!store) return;
+    // Round LM-C372: a browser that keeps nothing opens a saved analysis with its filters, too.
+    if (!store) { if (restored) setLastLogSaved(restored.id); return; }
     if (restored) { markTabLog(restored.id); setLastLogSaved(restored.id); return; }
     void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made, ...keptApart(file), ...keptTable(file), ...keptZones(file) }).then((id) => {
       if (!id || load !== lastLogLoads.current) return;
@@ -1328,51 +1349,91 @@ export default function App() {
     });
   };
   // Opens the kept log again, on the view it showed; its filters follow once it is open.
-  const restoreLastLog = (record: LastLog) => {
-    restoring.current = record;
-    restoreLoad.current = true;
+  const keptLogFile = (record: Pick<LastLog, "file" | "pick" | "apart" | "zones" | "table">) => {
     // Round LM-C79: a log whose steps were read together goes back to every event after a reload, too.
     if (record.apart) keepStepsTogether(record.file, {apart: fileWithPick(record.apart.file, record.apart.pick), text: record.apart.text, back: record.apart.back, pause: record.apart.pause, roles: record.apart.roles});
-    restoredCompare.current = record.compare ?? null;
     const file = fileWithPick(record.file, record.pick);
     if (record.zones) rememberZones(file, record.zones);
     if (record.table) rememberJoinedFile(file, {...record.table.chosen.made, file: record.table.file, roles: record.table.chosen.roles});
+    return file;
+  };
+  const restoreLastLog = (record: LastLog) => {
+    restoring.current = record;
+    restoreLoad.current = true;
+    const file = keptLogFile(record);
+    restoredCompare.current = record.compare ?? null;
     loadFile(file, record.xesActivityAttribute, record.xesOptions, record.miningOptions);
     const route = record.route ? parseRoute(record.route) : null;
     if (route?.kind === "view") reopenTab.current = route.id as Tab;
   };
   // Round LM-C73: a saved analysis is kept as a log opened before is, then opened as one.
   const restoredCompare = useRef<CompareChoice | null>(null);
+  const casesFirst = useRef(false), [casesListed, setCasesListed] = useState(0);
   const keptAnalysis = async (analysis: Analysis): Promise<LastLog> => {
     const store = lastLogStore.current, id = store ? await saveLastLog(store, analysis) : null;
     if (store && id) await saveLastLogState(store, { id, filters: analysis.filters, route: analysis.route, compare: analysis.compare });
     return analysisLog(analysis, id ?? UNKEPT_LOG);
   };
-  const openAnalysis = (analysis: Analysis, record: LastLog) => {
-    if (analysis.targets.length) setCaseTargets(analysis.dataset, analysis.targets);
-    if (analysis.rules?.length) setCaseRules(analysis.dataset, analysis.rules);
-    if (analysis.tables?.length) setOwnTables(analysis.dataset, analysis.tables);
-    if (analysis.phases?.length) setPhases(analysis.dataset, analysis.phases);
-    if (analysis.systems && Object.keys(analysis.systems).length) setSystemMarks(analysis.dataset, analysis.systems);
-    if (analysis.ends?.length) setEndMarks(analysis.dataset, analysis.ends);
-    if (analysis.notes?.size) setCaseNotes(analysis.dataset, new Map([...caseNotesOf(analysis.dataset), ...analysis.notes]));
+  /** Round LM-C372: its notes with those written here: what came of both, and whether the file was saved here. */
+  const takeNotes = (analysis: Analysis) => {
+    const log = analysis.dataset, lineage = analysis.lineage ?? [], seen = seenHere(log, lineage), none = new Map();
+    const merged = withHandedNotes({notes: caseNotesOf(log), marks: noteMarksOf(log)}, {notes: analysis.notes ?? none, marks: analysis.noteMarks ?? none}, {...seen, by: analysis.by ?? "", me: myName()});
+    if (analysis.notes?.size) setCaseNotes(log, merged.notes, merged.marks);
+    keepOpenedFile(log, lineage);
+    return {...merged, own: seen.own};
+  };
+  const logOfAnalysis = (analysis: Analysis) => {
+    if (analysis.targets.length && !caseTargetsOf(analysis.dataset).length) setCaseTargets(analysis.dataset, analysis.targets);
+    if (analysis.columns) keepLogSetup({log: analysis.dataset, columns: analysis.columns, steps: analysis.steps ?? [], chosen: analysis.chosen, filters: analysis.filters, compare: analysis.compare});
+    return keptLogFile(analysis);
+  };
+  const openAnalysis = (analysis: Analysis, record: LastLog, among?: {earlier: readonly Analysis[]; noted: boolean}) => {
+    const log = analysis.dataset, base = exportBaseName(log, false), had = among?.noted ?? caseNotesOf(log).size > 0, signed = (name?: string) => name && name !== myName() ? name : "";
+    // Round LM-C372: what was set up here on the same log is told, not written over without a word.
+    const lost = gaveWay({targets: caseTargetsOf(log), rules: caseRulesOf(log), tables: ownTablesOf(log), phases: phasesOf(log), ends: endMarksOf(log), systems: systemMarksOf(log), ...(reportWords(base) ? {report: reportWords(base)!} : {})}, analysis);
+    const {own, taken, both} = takeNotes(analysis), earlier = among?.earlier ?? [], others = earlier.length ? [...noteMarksOf(log)].filter(([, {by}]) => by !== undefined).map(([id]) => id) : taken;
+    tellHanded({log, own, at: analysis.savedAt ?? null, by: signed(analysis.by), message: analysis.message ?? "", taken: others, both, lost, had, ...(earlier.length ? {with: earlier.map((other) => ({by: signed(other.by), at: other.savedAt ?? null, message: other.message ?? ""}))} : {})});
+    if (analysis.targets.length) setCaseTargets(log, analysis.targets);
+    if (analysis.rules?.length) setCaseRules(log, analysis.rules);
+    if (analysis.tables?.length) setOwnTables(log, analysis.tables);
+    if (analysis.phases?.length) setPhases(log, analysis.phases);
+    if (analysis.systems && Object.keys(analysis.systems).length) setSystemMarks(log, analysis.systems);
+    if (analysis.ends?.length) setEndMarks(log, analysis.ends);
     if (analysis.workingHours) setWorkingHours(analysis.workingHours);
     if (analysis.calendar) keepWorkCalendar(analysis.calendar);
-    if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
-    if (analysis.unusual) setHeld(analysis.dataset, analysis.unusual);
+    if (analysis.report) keepReportWords(base, analysis.report);
+    if (analysis.unusual) setHeld(log, analysis.unusual);
     // Round LM-C76: the next export of the process is offered this one's setup, on this computer too.
-    if (analysis.columns) keepLogSetup({log: analysis.dataset, columns: analysis.columns, steps: [], chosen: analysis.chosen, filters: analysis.filters, compare: analysis.compare});
-    restoreLastLog({...record, compare: analysis.compare});
+    if (analysis.columns) keepLogSetup({log, columns: analysis.columns, steps: analysis.steps ?? [], chosen: analysis.chosen, filters: analysis.filters, compare: analysis.compare});
+    // Where another export opens after it, its filters are for that one: its cases are all wanted, to be compared with.
+    casesFirst.current = true;
+    restoreLastLog({...record, compare: analysis.compare, ...(openNext.current ? {filters: null} : {})});
+  };
+  /** Round LM-C372: back to what was set up here before a colleague's file of the log was opened. */
+  const takeBack = () => {
+    const lost = handed?.lost;
+    if (!lost || !handed) return;
+    const {log} = handed;
+    if (lost.targets) setCaseTargets(log, lost.targets);
+    if (lost.rules) setCaseRules(log, lost.rules);
+    if (lost.tables) setOwnTables(log, lost.tables);
+    if (lost.phases) setPhases(log, lost.phases);
+    if (lost.ends) setEndMarks(log, lost.ends);
+    if (lost.systems) setSystemMarks(log, lost.systems);
+    if (lost.report) { keepReportWords(exportBaseName(log, false), lost.report); setReportSerial((serial) => serial + 1); }
+    tellHanded({...handed, lost: null});
   };
   const [savingAnalysis, setSavingAnalysis] = useState(false);
-  const saveAnalysis = async () => {
+  const [askSave, setAskSave] = useState(false);
+  const saveAnalysis = async (name: string, message: string) => {
     if (!source?.kept || !data || savingAnalysis) return;
     const dataset = shownLogName(data.dataset), base = exportBaseName(data.dataset, false);
-    setSavingAnalysis(true);
+    setAskSave(false); setSavingAnalysis(true);
+    keepMyName(name);
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), phases: phasesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), notes: caseNotesOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice().by === CELL ? null : compareChoice(), report: reportWords(base), unusual: heldBeside(dataset, source.totalCases ?? data.trace_count), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), phases: phasesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), notes: caseNotesOf(dataset), noteMarks: noteMarksOf(dataset), by: myName(), message: message.trim(), steps: source.activities, lineage: savedNow(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice().by === CELL ? null : compareChoice(), report: reportWords(base), unusual: heldBeside(dataset, source.totalCases ?? data.trace_count), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1382,7 +1443,7 @@ export default function App() {
     }
   };
   const forgetReopenable = () => {
-    if (reopenable) { forgetLogSetup(shownLogName(reopenable.file.name)); forgetHeld(reopenable.file.name); setCaseNotes(shownLogName(reopenable.file.name), new Map()); }
+    if (reopenable) { forgetLogSetup(shownLogName(reopenable.file.name)); forgetHeld(reopenable.file.name); forgetFiles(shownLogName(reopenable.file.name)); setCaseNotes(shownLogName(reopenable.file.name), new Map()); }
     setReopenable(null);
     if (lastLogStore.current) void forgetLastLog(lastLogStore.current);
   };
@@ -1393,7 +1454,7 @@ export default function App() {
   };
   const forgetEarlier = (id: string) => {
     const forgotten = earlierLogs.find((log) => log.id === id);
-    if (forgotten) { forgetLogSetup(shownLogName(forgotten.name)); forgetHeld(forgotten.name); setCaseNotes(shownLogName(forgotten.name), new Map()); }
+    if (forgotten) { forgetLogSetup(shownLogName(forgotten.name)); forgetHeld(forgotten.name); forgetFiles(shownLogName(forgotten.name)); setCaseNotes(shownLogName(forgotten.name), new Map()); }
     setEarlierLogs((logs) => logs.filter((log) => log.id !== id));
     if (lastLogStore.current) void forgetEarlierLog(lastLogStore.current, id);
   };
@@ -1430,6 +1491,12 @@ export default function App() {
   useEffect(() => {
     const pending = restoring.current;
     if (!pending || !source || !data || mining || lastLogSaved !== pending.id) return;
+    // Round LM-C372: an analysis from elsewhere: all its cases are listed once before its filters leave some out, or the next export has nothing to be compared with.
+    if (casesFirst.current && pending.filters && data.event_count <= CASES_FIRST_EVENTS && !wholeFlatCases(wholeId)) {
+      const timer = setTimeout(() => { casesFirst.current = false; setCasesListed((count) => count + 1); }, CASES_FIRST_MS);
+      return () => clearTimeout(timer);
+    }
+    casesFirst.current = false;
     if (pending.filters && (hasActiveFilters(pending.filters) || hasActiveMinerOptions(pending.filters))) {
       restoring.current = {...pending, filters: null};
       // The Filters form starts from them, so Apply there keeps them.
@@ -1441,7 +1508,7 @@ export default function App() {
     restoring.current = null;
     // applyFilters reads this render's source.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceLoadSerial, lastLogSaved, source, data, mining]);
+  }, [sourceLoadSerial, lastLogSaved, source, data, mining, casesListed]);
 
   // A start/complete log offers one event per step; the Filters bar is
   // re-seeded so its lifecycle chips show what the notice applied.
@@ -2013,7 +2080,15 @@ export default function App() {
     compareNext.current = false;
     if (compare) selectView("compare");
   }, [source?.file]);
-  useEffect(() => { if (error) compareNext.current = false; }, [error]);
+  useEffect(() => { if (error) { compareNext.current = false; openNext.current = null; } }, [error]);
+  // Round LM-C372: the export picked together with a saved analysis, once that one is open and its cases are known to compare with.
+  const openNext = useRef<File | null>(null);
+  useEffect(() => {
+    const next = openNext.current;
+    if (!next || !source || !data || mining || restoring.current || !wholeFlatCases(wholeId)) return;
+    openNext.current = null;
+    loadFile(next);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   // Round LM-C66: a value against the other cases, asked for from Cases by attribute; the filtered cases against the rest, from the filters' summary.
   const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: level === "event" && key === OWNER_KEY ? "resource" : `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
   /** Round LM-C103: the cases started from a day on beside those before it. */
@@ -2059,10 +2134,11 @@ export default function App() {
   /** Round LM-C231: the cases of a cell of a table of one's own beside all the others. */
   const compareCell = (cell: PickedCell) => { pickCell(shownLogName(data!.dataset), cell); setCompareChoice({ ...NO_CHOICE, by: CELL, a: CELL }); selectView("compare"); };
   const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
+  const handed = useHanded(source ? shownLogName(source.file.name) : null), [reportSerial, setReportSerial] = useState(0);
   // Round LM-C76: how this log is set up now, for the next export of the process.
   const comparedNow = useCompareChoice();
   useEffect(() => {
-    if (!source || mining || restoring.current) return;
+    if (!source || mining || restoring.current || openNext.current) return;
     keepLogSetup({log: shownLogName(source.file.name), columns: source.columns ?? null, steps: source.activities, chosen: source.chosen, pick: source.picked && filePick(source.picked), filters: appliedFilters, compare: comparedNow});
   }, [source, appliedFilters, comparedNow, mining]);
   // Round LM-C77: the title typed for the report on the export before this one.
@@ -2071,10 +2147,11 @@ export default function App() {
     if (!name || tab !== "report") return null;
     for (const log of logsLike({columns: source.columns ?? setupColumns(name)?.columns ?? [], steps: source.activities}, name)) {
       const title = reportWords(exportBaseName(log, false))?.title?.trim();
-      if (title) return {log, title};
+      // Round LM-C372: October's title with November in it, by the month the log is filtered to or ends in.
+      if (title) { const frame = appliedFilters?.timeFrom && /^in \D+\d{4}$/.test(timeFrameWords(appliedFilters.timeFrom, appliedFilters.timeTo) ?? "") ? wallInputText(appliedFilters.timeTo!) : null, month = frame ?? (source.span && clockDay(source.clock ?? UTC_CLOCK, source.span[1])); return {log, title: month ? titleOfMonth(title, month) : title}; }
     }
     return null;
-  }, [source, tab]);
+  }, [source, tab, appliedFilters]);
   // Its cases are kept beside its file, and those of the earlier exports the browser still has come back to be compared.
   const [casesKept, setCasesKept] = useState(0), [earlierCases, setEarlierCases] = useState(0);
   useEffect(() => {
@@ -2239,7 +2316,7 @@ export default function App() {
   // The open log's filters and view, kept with it for the next reload.
   useEffect(() => {
     const store = lastLogStore.current;
-    if (!store || !lastLogSaved || !data || mining || restoring.current) return;
+    if (!store || !lastLogSaved || !data || mining || restoring.current || openNext.current) return;
     void saveLastLogState(store, { id: lastLogSaved, filters: appliedFilters, route: routeTarget || null, compare: comparedNow });
   }, [lastLogSaved, data, mining, appliedFilters, routeTarget, comparedNow]);
   const datasetCard: SidebarDataset | null = data
@@ -2344,6 +2421,7 @@ export default function App() {
         attributes={source.attributes} caseAttributes={source.caseAttributes} stats={addedStats} resources={source.resources} phases={logPhases}
         withStarts={async (filters) => { const known = durationStarts.current.get(sourceId); return withDurationStart(filters, !needsStartColumn(filters) ? null : known !== undefined ? known : data ? await readDurationStart(sourceId, data) : null); }}
         onDone={(column) => putColumn(column, columnForm.column)} onCancel={() => setColumnForm(null)} />}
+      {askSave && source?.kept && data && <SaveAnalysisDialog name={myName()} file={analysisFileName(exportBaseName(data.dataset, false))} cases={data.trace_count} allCases={filtersActive ? source.totalCases ?? null : null} notes={caseNotesOf(shownLogName(data.dataset)).size} onSave={(name, message) => void saveAnalysis(name, message)} onCancel={() => setAskSave(false)} />}
       {caseList && source && data && !tool && <CaseListDialog data={data} text={caseList.text} whole={partShown ? wholeFlatCases(wholeId)?.ids ?? null : null} busy={mining}
         onFilter={({ target, values }, ids, keep, words) => { setCaseList(null); if (target.kind === "case") filterCases(ids, keep, words); else putFilters(withValues(appliedFilters ?? {}, { key: target.key }, values, keep)); }}
         onCompare={(ids, words) => { setCaseList(null); compareCell({ ids, words, by: [], from: "a list" }); }}
@@ -2608,7 +2686,7 @@ export default function App() {
         title={view.title}
         summary={view.summary}
         actions={<>
-          {source?.kept && <button className="btn-ghost" disabled={mining || savingAnalysis} onClick={() => void saveAnalysis()}
+          {source?.kept && <button className="btn-ghost" disabled={mining || savingAnalysis} onClick={() => setAskSave(true)}
             title="One file with the log, its columns, filters, renames, targets, rules and your report's notes. Opened in Minera, here or by a colleague, it shows the log as you left it. It holds the whole log, also the cases the filters leave out">{savingAnalysis ? "Saving…" : "Save analysis"}</button>}
           {exportable && !emptied && exportToggle}
         </>}
@@ -2621,6 +2699,7 @@ export default function App() {
       {data.event_count === 0 && !emptied && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && !emptied && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {!emptied && (shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} watched={watched} wholeId={wholeId} compact={shownTab !== "log"} />}
+      {source && !mining && handed && <AnalysisNotice handed={handed} onShow={(ids, words) => { filterCases(ids, true, words); selectView("log"); }} onTakeBack={takeBack} onClose={() => tellHanded(null)} />}
       {source && !mining && !filtersActive && <FilteredFileNotice key={wholeId} name={shownLogName(source.file.name)} cases={data.trace_count} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
@@ -2935,7 +3014,7 @@ export default function App() {
       )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
-      {source && wholeId && !filtersActive && !mining && <KeepWholeCases data={data} wholeId={wholeId} onKept={() => setCasesKept((count) => count + 1)} />}
+      {source && wholeId && !filtersActive && !mining && <KeepWholeCases data={data} wholeId={wholeId} onKept={() => { setCasesKept((count) => count + 1); setCasesListed((count) => count + 1); }} />}
       {source && (
         <Filters
           key={`${sourceLoadSerial}:${filterSeed.serial}`}
@@ -3019,7 +3098,7 @@ export default function App() {
       {shownTab === "report" && (
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
-          <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsLeftOut.overdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
+          <ReportView key={`${cacheGeneration.current}:${reportSerial}`} data={data} rowsOverdue={rowsLeftOut.overdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             logSpan={watched} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} onKeepCases={source ? filterCases : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
         </main>

@@ -4091,3 +4091,8 @@ a.btn-ghost { text-decoration: none; }
 .due-periods td.due-names { min-width: 200px; font-size: 13px; }
 .due-periods .due-over > td { border-bottom: 1px solid var(--line); }
 .due-periods .due-over > .compare-label { font-weight: 600; }
+/* Round LM-C372: an analysis that came from somebody else. */
+.analysis-message { display: inline; white-space: pre-line; font-style: italic; overflow-wrap: anywhere; }
+.analysis-notice strong { margin-right: 0; }
+.confirm-dialog.save-analysis { width: min(560px, 100%); }
+.save-analysis input, .save-analysis textarea { width: 100%; max-width: none; box-sizing: border-box; resize: vertical; }

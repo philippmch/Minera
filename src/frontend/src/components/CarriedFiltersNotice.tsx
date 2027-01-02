@@ -4,6 +4,7 @@ import { carriedFiltersOffer, type CarriedFilters } from "../carry-filters";
 import { setupPhrases } from "../log-setups";
 import type { HeldBeside } from "../held-beside";
 import type { LogClock } from "../log-clock";
+import { timeFrameWords } from "../filter-summary";
 
 /**
  * Round LM-C14: the filters of the log open before, offered on this one
@@ -51,6 +52,8 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   const as = `${more ? "Set up" : "Filter"} ${dataset} as ${carried.from} was`;
   const shown = "; the Filters panel shows the filters and can change them";
   const moved = offer.moved && button(more ? `Set this log up the same way, ${offer.moved.words}` : `Apply them ${offer.moved.words}`, offer.moved.filters, `${as}, with its time frame moved on to this log's${shown}`);
+  // Round LM-C372: beside the button that moves the time frame on, which one this leaves.
+  const still = moved && !offer.keepsNothing ? `, still ${timeFrameWords(offer.filters.timeFrom, offer.filters.timeTo) ?? ""}` : "";
   return (
     <div className="lifecycle-steps-notice carried-filters-notice" role="status">
       <p>
@@ -62,11 +65,10 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
       </p>
       <span className="carried-filters-actions">
         {gone && onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Which cases of ${carried.from} are closed, which moved on and which stand where they stood`}>What happened since?</button>}
-        {!nothing && offer.keepsNothing && moved}
+        {!nothing && moved}
         {nothing ? null : offer.withoutTimeFrame
           ? button(moved ? "Leave out the time frame" : "Apply them without the time frame", offer.withoutTimeFrame, `${as}, leaving out its time frame${shown}`)
-          : !(offer.keepsNothing && moved) && button(onlyNotes ? carried.setup!.notes === 1 ? "Bring it along" : "Bring them along" : more ? "Set this log up the same way" : onlyColumns ? added.length === 1 ? "Add the same column" : "Add the same columns" : "Apply the same filters", offer.filters, onlyNotes ? `Show your notes on the cases ${dataset} has as well` : `${as}${shown}`)}
-        {!offer.keepsNothing && moved}
+          : !(offer.keepsNothing && moved) && button(onlyNotes ? carried.setup!.notes === 1 ? "Bring it along" : "Bring them along" : more ? `Set this log up the same way${still}` : onlyColumns ? added.length === 1 ? "Add the same column" : "Add the same columns" : `Apply the same filters${still}`, offer.filters, onlyNotes ? `Show your notes on the cases ${dataset} has as well` : `${as}${shown}`)}
         {onKeep && held && held.against === carried.from && held.ids.length > 0 && <button type="button" className="lifecycle-steps-action" onClick={onKeep} title="Filter the log to these cases, on every view">Keep only {held.ids.length === 1 ? "this case" : "these cases"}</button>}
         {onHold && <button type="button" className="lifecycle-steps-action" onClick={onHold.go} title={`Which cases of ${onHold.later} do what no case of ${onHold.earlier} does, take far longer, or go against the rules and targets set on it`}>What is unusual in {onHold.later === dataset ? "this one" : onHold.later}?</button>}
         {onCompare && !gone && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}

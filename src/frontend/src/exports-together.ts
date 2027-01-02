@@ -54,7 +54,10 @@ export function exportsBeside(names: readonly string[], kept: ReadonlyMap<string
 }
 
 /** The files as one log, to open. */
-export const exportsTogether = (own: File, others: readonly File[]): File => combinedStandIn([...others, own]);
+export const exportsTogether = (own: File, others: readonly File[]): File => { const files = combinedStandIn([...others, own]); added.add(files); return files; };
+const added = new WeakSet<File>();
+/** Round LM-C372: whether files to open as one were put to the open log, not picked together. */
+export const addedToOpen = (file: File): boolean => added.has(file);
 
 /** Times this far apart (ms) are one: a workbook keeps the seconds the other file left out. */
 const SAME_TIME = 60_000;

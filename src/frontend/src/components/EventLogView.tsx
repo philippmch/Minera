@@ -56,7 +56,8 @@ import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSh
 import { keepDownload, type Download } from "../log-setups";
 import { shownLogName } from "../opened-log-file";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
-import { useCaseNotes } from "../case-notes";
+import { noteAuthors, noteHead, useCaseNotes, useNoteMarks } from "../case-notes";
+import { myName } from "../handover";
 import { CaseNote } from "./CaseNote";
 import { caseTableHeaders, caseTableSlices, spanHeader, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
@@ -243,7 +244,7 @@ export function CaseRow({
   const details = open && showAttributes && trace.events.some((event) => event.attributes && Object.keys(event.attributes).some((key) => !once.has(key)));
   const gapWords = (gap: number) => Number.isNaN(gap) ? "" : gap <= 0 ? dateOnly ? "same day" : "at once" : working ? workingDuration(gap, working.schedule.dayHours) : dateOnly ? dayDuration(gap) : longDuration(gap);
   // Round LM-C238: the phases of the process this case went through.
-  const logName = shownLogName(data.dataset ?? ""), note = useCaseNotes(logName).get(trace.case_id);
+  const logName = shownLogName(data.dataset ?? ""), note = useCaseNotes(logName).get(trace.case_id), noteMark = useNoteMarks(logName).get(trace.case_id);
   const phases = usePhases(logName), walked = useMemo(() => open && phases.length ? caseStays(trace, data.activities.map(({ name }) => name), phases, measure ?? calendarSeconds, startSource) : null, [open, phases, trace, data, measure, startSource]);
   const stayWords = (seconds: number) => seconds <= 0 ? "" : ` ${working ? workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds)}`;
   const inWords = (entries: readonly (readonly [string, unknown])[]) => entries.map(([key, value]) => `${key}: ${value}`).join(" · ");
@@ -278,7 +279,7 @@ export function CaseRow({
           ))}
         </span>
       </div>
-      {!open && note && <p className="case-noted" onClick={() => setOpen(true)}>Your note: {note}</p>}
+      {!open && note && <p className="case-noted" onClick={() => setOpen(true)}>{noteHead(noteMark)}: {note}</p>}
       {open && (trace.attributes || same.length > 0) && (
         <div className="case-attrs">{inWords([...Object.entries(trace.attributes ?? {}), ...same.filter(([key]) => !trace.attributes || !(key in trace.attributes))])}</div>
       )}
@@ -918,9 +919,15 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
   const [tableChoice, setTableChoice] = useState(readCaseTableChoice);
   const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };
   // Round LM-C371: what the reader wrote on cases.
-  const notes = useCaseNotes(shownLogName(data.dataset)), noted = useMemo(() => notes.size ? traces.filter(({ case_id }) => notes.has(case_id)).map(({ case_id }) => case_id) : [], [notes, traces]);
+  const notes = useCaseNotes(shownLogName(data.dataset)), noteMarks = useNoteMarks(shownLogName(data.dataset)), notesBy = useMemo(() => noteAuthors({ notes, marks: noteMarks }, myName()), [notes, noteMarks]), noted = useMemo(() => notes.size ? traces.filter(({ case_id }) => notes.has(case_id)).map(({ case_id }) => case_id) : [], [notes, traces]);
+  const keepNoted = (ids: string[], text: string) => onFilterAttribute?.({ key: "", level: "case", keep: true, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+  const writers = useMemo(() => {
+    const found = new Map<string | undefined, string[]>();
+    if (notesBy) for (const id of noted) { const by = noteMarks.get(id)?.by, ids = found.get(by); if (ids) ids.push(id); else found.set(by, [id]); }
+    return found.size > 1 ? [...found].map(([by, ids]) => ({ by, ids })).sort((a, b) => b.ids.length - a.ids.length).slice(0, 4) : [];
+  }, [noted, notesBy, noteMarks]);
   const tableHeaders = useCallback(() => caseTableHeaders(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
-    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes }), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount, notes]);
+    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes, notesBy }), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount, notes, notesBy]);
   // Round QQ: every case put in order once, not again for each search; until a big log's are, they stay as they were.
   const inOrder = useSlicedKept(() => orderCaseSlices(index, order, working?.schedule.measure, startSource, worths), [index, order, working, startSource, worths], [index], small || order === "log");
   const ordered = useMemo(() => {
@@ -1069,7 +1076,7 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
         <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={orders.some((entry) => entry.value === order) ? order : "log"} orders={orders} busy={busy}
           worth={foundWorth && foundWorth.cases ? `${namedWithUnit(amount!.label).name} ${namedWithUnit(amount!.label).say(amountTextOf(amount!.label)(foundWorth.total))} in all` : null}
           tables={function* () { return [yield* caseTableSlices(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
-            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes })]; }}
+            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes, notesBy })]; }}
           picker={<CaseColumnsPicker small={small} headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
           file={`${fileBase ?? exportBaseName(data.dataset, logFiltered)} - cases${deferredQuery.trim() ? ` with ${fileSafe(deferredQuery.trim())}` : ""}`}
           lasting={lasting}
@@ -1084,9 +1091,12 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
           } : undefined} />
       )}
       {noted.length > 0 && !pinned && (
-        <p className="case-notes-line">You wrote a note on {noted.length === traces.length ? noted.length === 1 ? "this case" : `all ${numberFormat.format(noted.length)} cases shown` : `${numberFormat.format(noted.length)} of these ${numberFormat.format(traces.length)} cases`}.
-          {onFilterAttribute && noted.length < traces.length && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to the cases with a note of yours, on every view"
-            onClick={() => onFilterAttribute({ key: "", level: "case", keep: true, shown: traces, row: { label: "cases with your note", value: "", picked: { ids: noted, text: "cases with your note" }, cases: noted.length, events: 0, median: null, mean: null } })}>{noted.length === 1 ? "Keep only this one" : `Keep only these ${numberFormat.format(noted.length)}`}</button>}</p>
+        <p className="case-notes-line">{notesBy ? `There ${noted.length === 1 ? "is a note" : "are notes"}` : "You wrote a note"} on {noted.length === traces.length ? noted.length === 1 ? "this case" : `all ${numberFormat.format(noted.length)} cases shown` : `${numberFormat.format(noted.length)} of these ${numberFormat.format(traces.length)} cases`}.
+          {onFilterAttribute && noted.length < traces.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the cases with a note${notesBy ? "" : " of yours"}, on every view`}
+            onClick={() => keepNoted(noted, `cases with ${notesBy ? "a" : "your"} note`)}>{noted.length === 1 ? "Keep only this one" : `Keep only these ${numberFormat.format(noted.length)}`}</button>}
+          {/* Round LM-C372: and whose, where they are several people's. */}
+          {onFilterAttribute && writers.map(({ by, ids }) => <button key={by ?? "\u0000"} type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the cases with a note ${by === undefined ? "of yours" : by ? `by ${by}` : "whose writer gave no name"}, on every view`}
+            onClick={() => keepNoted(ids, by === undefined ? "cases with your note" : by ? `cases with a note by ${by}` : "cases with a note by somebody else")}>{by === undefined ? "Yours" : by || "Somebody else’s"} ({numberFormat.format(ids.length)})</button>)}</p>
       )}
       {pinned && !waiting && (
         <div className="case-pinned" role="status">
