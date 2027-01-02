@@ -118,7 +118,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
             <span className="with-finger">{picking ? "Choose another file" : "Choose an event log"}</span>
           </span>
           {!picking && <span className="landing-drop-sub">
-            <span className="with-mouse">or click to browse · </span>CSV, Excel, XES, JSON and more, also several files of one log at once
+            <span className="with-mouse">or click to browse · </span>CSV, Excel, PDF, XES, JSON and more, also several files of one log at once
           </span>}
         </label>
         {!picking && (onOpenFolder || onPasteText) && <div className="landing-other-ways">

@@ -138,6 +138,8 @@ const isClutter = (entry: Named) =>
 const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz|hl7)$/i;
 /** Names that may hold a log, but just as often a read-me, metadata or a model: taken only when nothing else is a log. */
 const MAYBE_LOG = /\.(txt|json|xml|db|db3|sql|gz|html?|mht|mhtml)$/i;
+/** Round LM-C369: a list printed to a PDF or kept in a Word document; beside any of the others it is the manual. */
+const DOCUMENT = /\.(pdf|docx)$/i;
 const MODEL = /\.(pnml|bpmn|ptml)$/i;
 
 /** The archive's logs, largest first; files that are only maybe logs when it holds no plain log. */
@@ -145,7 +147,8 @@ export function logEntries<T extends Named>(entries: readonly T[]): T[] {
   const content = entries.filter((entry) => !isClutter(entry) && entry.size > 0);
   const sure = content.filter((entry) => LOG.test(entry.name));
   // Round LM-C79: a program's log ("shop.log", "shop.log.1") among files that hold no plain log; beside one it is a tool's own.
-  const pool = sure.length ? sure : content.filter((entry) => (MAYBE_LOG.test(entry.name) || isProgramLogName(entry.name)) && !/^(readme|license|licence|notice|changelog)\b/i.test(entry.name));
+  const maybe = sure.length ? sure : content.filter((entry) => (MAYBE_LOG.test(entry.name) || isProgramLogName(entry.name)) && !/^(readme|license|licence|notice|changelog)\b/i.test(entry.name));
+  const pool = maybe.length ? maybe : content.filter((entry) => DOCUMENT.test(entry.name));
   return [...pool].sort((a, b) => b.size - a.size || a.path.localeCompare(b.path, undefined, { numeric: true }));
 }
 
@@ -216,7 +219,7 @@ export function archivePickFile(archive: File, paths: readonly string[]): File {
 
 /** Round LM-C29: a table log (CSV, TSV, Excel, Parquet), as opposed to XES or object-centric. */
 export const isTableLogName = (name: string): boolean => kindOf(name) === "table";
-const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : isProgramLogName(name) ? "lines" : isHl7Name(name) ? "messages" : isMailName(name) ? "mails" : isCalendarName(name) ? "calendar" : "other";
+const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|pdf|docx)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : isProgramLogName(name) ? "lines" : isHl7Name(name) ? "messages" : isMailName(name) ? "mails" : isCalendarName(name) ? "calendar" : "other";
 /** "orders_2024-01.csv" and "orders_2024-02.csv": parts of one export, told by the same name apart from numbers. */
 const partKey = (name: string) => isHl7Name(name) ? "messages" : /\.eml$/i.test(name) ? "mails" : (isProgramLogName(name) ? name.replace(/\.gz$/i, "").replace(/([._-]\d[\d._-]*)+$/, "") : name).toLowerCase().replace(/\d+/g, "#");
 /** Logs all of one kind (tables or XES), which open together as one log. */
@@ -271,7 +274,7 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
       ? `${archive.name} holds process models (${models.slice(0, 3).map((entry) => `“${entry.name}”`).join(", ")}), not an event log. Open an event log first; Conformance can then check it against a model.`
       : entries.some((entry) => isZipName(entry.name))
         ? `${archive.name} holds further zip archives. Extract the one with the log and open it.`
-        : `${archive.name} holds no event log (CSV, Excel, Parquet, XES or OCEL file).`);
+        : `${archive.name} holds no event log (CSV, Excel, Parquet, XES, OCEL or PDF file).`);
   }
   const picked = picks.get(archive);
   const open = async (chosen: ArchiveEntry[]): Promise<File[]> => {

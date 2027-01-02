@@ -26,6 +26,8 @@ import { isCompoundHead } from "./xls-sheets";
 import { markupKind } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
 import { documentParts } from "./docx-tables";
+import { pdfPages } from "./pdf-read";
+import { pdfSheets } from "./pdf-tables";
 import { isMxmlHead, mxmlLogFile } from "./mxml-log";
 import { fileWithoutWrappedRows } from "./csv-wrapped-rows";
 import { fileWithoutPadding } from "./csv-padded";
@@ -194,8 +196,6 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "Outlook's own files cannot be opened directly. In Outlook choose File, Open & Export, Import/Export, and export the folder as comma separated values, or save the calendar as .ics, and open that file.";
   if (/\.(feather|arrow|orc|avro|pkl|pickle|rds|rda|rdata|sav|dta|sas7bdat|h5|hdf5?|dbf)$/i.test(name))
     return "this kind of data file cannot be opened directly (CSV, Excel, Parquet, JSON and SQLite can). Write the table as CSV or Parquet with the program that made it, in Python as df.to_csv(\"log.csv\", index=False), and open that file.";
-  if (/\.pdf$/i.test(name))
-    return "a PDF cannot be opened directly. If the program it came from can also export CSV or Excel, use that. Otherwise select its list in the PDF, copy it and paste it here, or let Excel read it (Data, Get Data, From File, From PDF) and open that sheet.";
   if (/\.(doc|odt|rtf|pages)$/i.test(name))
     return "this kind of document cannot be opened directly (.docx can). Save it as .docx, or copy its table into a spreadsheet, and open that file.";
   if (/\.(png|jpe?g|heic|webp|gif|svg)$/i.test(name))
@@ -395,6 +395,18 @@ const isWorkbookBytes = (head: Uint8Array) => isZipHead(head) || isCompoundHead(
 
 const csvFile = async (pieces: readonly string[], name: string, signal?: AbortSignal): Promise<File> => new File(await textParts(pieces, signal), name, { type: "text/csv" });
 
+const notedLines = (file: File, lines: readonly string[], signal?: AbortSignal): Promise<File | null> =>
+  programLogFile(new File([lines.join("\n")], `${file.name}.txt`, { type: "text/plain", lastModified: file.lastModified }), false, signal, file);
+
+/** Round LM-C369: a PDF's tables as the sheets of a workbook, or the notes in one without any. */
+async function pdfLog(file: File, signal?: AbortSignal): Promise<{ sheets: WorkbookSheet[] } | File> {
+  const { sheets, lines } = pdfSheets(await pdfPages(file, signal));
+  if (sheets.some((sheet) => sheet.rows.length > 2)) return { sheets };
+  const notes = await notedLines(file, lines, signal);
+  if (notes) return notes;
+  throw new Error("this PDF holds text but no table Minera can find in it. If the program it came from can also export CSV or Excel, open that file.");
+}
+
 /** Round LM-C121: a Word document's tables, or the notes in one without any, as the file it would be in a program made for them. */
 async function documentLog(file: File, signal?: AbortSignal): Promise<{ sheets: WorkbookSheet[] } | File> {
   let xml = "";
@@ -402,7 +414,7 @@ async function documentLog(file: File, signal?: AbortSignal): Promise<{ sheets: 
   if (!xml) throw new Error("this is no Word document Minera can read (it may be protected by a password). Copy its table into a spreadsheet and open that file.");
   const { sheets, lines } = documentParts(xml);
   if (sheets.some((sheet) => sheet.rows.length > 2)) return { sheets };
-  const notes = await programLogFile(new File([lines.join("\n")], `${file.name}.txt`, { type: "text/plain", lastModified: file.lastModified }), false, signal, file);
+  const notes = await notedLines(file, lines, signal);
   if (notes) return notes;
   throw new Error("this document holds no table, and no lines with a day and the order or case they are about. Open a CSV, Excel, XES or OCEL file.");
 }
@@ -495,7 +507,9 @@ async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   if (await isBlankFile(file)) throw new Error("this file is empty: whatever wrote it stopped before the first line, or found nothing to write. Export it again, over a time with something in it, and open that file.");
   // Round LM-C170: a picture or a PDF under another ending, and a table of names only.
   const picture = /\.(?:pdf|png|jpe?g|gif|webp)$/i.test(file.name) ? null : await pictureEnding(file);
-  if (picture) throw new Error(picture === ".pdf" ? `this is a PDF, whatever its name says; ${unsupportedLogFileMessage(picture)}` : "this is a picture, whatever its name says. Open the CSV, Excel, JSON or XES file the log was exported to.");
+  // Round LM-C369: a PDF is one under any name.
+  if (picture === ".pdf") return openedLogFile(new File([file], `${file.name}.pdf`, { lastModified: file.lastModified }), signal);
+  if (picture) throw new Error("this is a picture, whatever its name says. Open the CSV, Excel, JSON or XES file the log was exported to.");
   if (await zipCutOff(file)) throw new Error(CUT_OFF);
   const columns = /\.(?:csv|tsv|txt)$/i.test(file.name) ? await onlyNames(file) : null;
   if (columns !== null) throw new Error(onlyNamesMessage(columns));
@@ -507,7 +521,7 @@ async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
 }
 
 /** The endings the rest of this file reads, or says of why not. */
-const KNOWN_ENDING = /\.(?:csv|tsv|txt|text|tab|psv|dsv|dat|prn|lst|asc|rpt|md|markdown|xes|mxml|xml|xmlocel|json|jsonl|ndjson|jsonocel|xls|xlt|xlsx|xlsm|xlsb|ods|htm|html|mht|mhtml|docx|parquet|sql|sqlite3?|db|db3|s3db|sdb|zip|gz|tgz|tar|log|out|hl7|mbox|eml|ics|ical|vcs)$/i;
+const KNOWN_ENDING = /\.(?:csv|tsv|txt|text|tab|psv|dsv|dat|prn|lst|asc|rpt|md|markdown|xes|mxml|xml|xmlocel|json|jsonl|ndjson|jsonocel|xls|xlt|xlsx|xlsm|xlsb|ods|htm|html|mht|mhtml|docx|pdf|parquet|sql|sqlite3?|db|db3|s3db|sdb|zip|gz|tgz|tar|log|out|hl7|mbox|eml|ics|ical|vcs)$/i;
 /** Whether the lines are rows of one table: nearly all with the same number of separators, two or more. */
 function alikeLines(text: string, cut: boolean): boolean {
   const lines = text.replace(/^\uFEFF/, "").split(/\r\n?|\n/), rows = (cut && lines.length > 3 ? lines.slice(0, -1) : lines).filter((line) => line.trim() !== "");
@@ -606,7 +620,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   const tableName = /\.(csv|tsv|txt)$/i.test(file.name);
   const head = tableName ? new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer()) : null;
   // Round LM-C82: Excel saves its "XML Spreadsheet 2003" as ".xml".
-  const document = /\.docx$/i.test(file.name) ? await documentLog(file, signal) : null;
+  const document = /\.docx$/i.test(file.name) ? await documentLog(file, signal) : /\.pdf$/i.test(file.name) ? await pdfLog(file, signal) : null;
   if (document instanceof File) return document;
   const sheetXml = /\.xml$/i.test(file.name) && markupKind(await file.slice(0, 1 << 14).text()) === "spreadsheetml";
   if (document || WORKBOOK_NAME.test(file.name) || sheetXml || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
@@ -897,7 +911,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|prn|lst|asc|rpt|tab|md|markdown|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)\.txt$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|pdf|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|prn|lst|asc|rpt|tab|md|markdown|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)\.txt$/i, ".$1");
 
 /** The name to show for an opened source. */
 export const sourceDisplayName = (file: File): string => isObjectCentricFile(file) ? file.name.replace(/\.gz$/i, "") : file.name;

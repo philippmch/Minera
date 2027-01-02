@@ -83,7 +83,7 @@ export function folderLogFile(found: ReadonlyArray<{ path: string; file: File }>
   // A folder holding one zip (a download kept beside its read-me): the zip's log.
   const zips = found.filter(({ file }) => /\.zip$/i.test(file.name));
   if (!logs.length && zips.length === 1) return zips[0].file;
-  if (!logs.length) throw new Error(`the folder “${folder}” holds no event log (CSV, Excel, Parquet, XES, OCEL or zip file).`);
+  if (!logs.length) throw new Error(`the folder “${folder}” holds no event log (CSV, Excel, Parquet, XES, OCEL, PDF or zip file).`);
   if (logs.length === 1) return logs[0].file;
   if (partsOfOneLog(logs)) return combinedStandIn(logs.map((log) => log.file));
   const ask = (): never => {

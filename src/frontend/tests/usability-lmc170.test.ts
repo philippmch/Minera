@@ -143,7 +143,7 @@ describe("round LM-C170: files that are not what they should be", () => {
   });
   it("tells a picture and a PDF named as a table", async () => {
     await expect(openableLogFile(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])], "log.csv"))).rejects.toThrow("this is a picture, whatever its name says");
-    await expect(openableLogFile(new File(["%PDF-1.7\n%rest"], "log.csv"))).rejects.toThrow("this is a PDF, whatever its name says");
+    await expect(openableLogFile(new File(["%PDF-1.7\n%rest"], "log.csv"))).rejects.toThrow("this PDF is damaged or ends in the middle");
   });
   it("tells a table without a row, and leaves those with one", async () => {
     expect(await onlyNames(new File(["\uFEFFCase;Step;Time\r\n"], "a.csv"))).toBe(3);

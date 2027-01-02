@@ -49,6 +49,13 @@ Howard Hinnant's date/tz library 3.0.1 (third_party/date)
   MIT License, see third_party/date/LICENSE.txt and
   third_party/date/README.minera.
 
+PDF.js 6.5.438 (npm package pdfjs-dist; not in this repository, but part of
+the built pages)
+  Copyright Mozilla Foundation
+  Apache License 2.0, see https://github.com/mozilla/pdf.js/blob/master/LICENSE
+  The character maps with it (cmaps): Copyright 1990-2009 Adobe Systems
+  Incorporated, 3-clause BSD license, see cmaps/LICENSE in the package.
+
 Familjen Grotesk and Spline Sans Mono (src/frontend/src/fonts)
   Copyright 2021 The Familjen Grotesk Project Authors
   Copyright 2022 The Spline Sans Mono Project Authors

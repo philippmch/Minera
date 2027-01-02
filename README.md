@@ -35,7 +35,7 @@ time.
 
 | Area | Included |
 | --- | --- |
-| Logs and models | CSV, XES and gzip XES import and export, Excel (.xlsx, .xls), OpenDocument (.ods), Parquet, MXML, SQLite databases and SQL dumps import; OCEL 2.0 as JSON, XML, SQLite and CSV; PNML, BPMN, PTML, POWL and DFG models |
+| Logs and models | CSV, XES and gzip XES import and export, Excel (.xlsx, .xls), OpenDocument (.ods), Word (.docx) and PDF tables, Parquet, MXML, SQLite databases and SQL dumps import; OCEL 2.0 as JSON, XML, SQLite and CSV; PNML, BPMN, PTML, POWL and DFG models |
 | Discovery | Alpha and Alpha+, Inductive, Heuristics, ILP, genetic, directly-follows graphs, POWL, Declare, Log Skeleton, footprints, transition systems, temporal profiles |
 | Conformance | Token-based replay; alignments on Petri nets, process trees and DFGs, including decomposed alignments; Declare, Log Skeleton and temporal-profile checks; rules in words (paid only after approved, entered and approved by different people, nothing twice) with the cases that break them; fitness, precision, generalisation and simplicity |
 | Performance and people | Timing and performance spectra, batches, resource profiles, social and organisational networks |
@@ -60,7 +60,7 @@ cmake --build build -j4
 ./build/minera_server        # then open http://localhost:8484
 ```
 
-The start screen takes a CSV, Excel (.xlsx or .xls) or XES log. A change history (one
+The start screen takes a CSV, Excel (.xlsx or .xls) or XES log, or a list printed to a PDF. A change history (one
 row for each field changed, as Jira, ServiceNow or SAP change documents export
 it) opens with a field's new values as the steps, and a time-in-status report
 with the time in each status. To try it first, the start screen offers three

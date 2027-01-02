@@ -67,7 +67,7 @@ describe("a Word document", () => {
     expect(lines).toEqual(["Orders & returns:", "Kept by Ann"]);
   });
   it("says what to do with a document that cannot be read", async () => {
-    await expect((async () => openableLogFile(text("report.pdf", ["%PDF-1.7"])))()).rejects.toThrow(/Excel/);
+    await expect((async () => openableLogFile(text("report.pdf", ["%PDF-1.7"])))()).rejects.toThrow(/this PDF is damaged/);
   });
 });
 

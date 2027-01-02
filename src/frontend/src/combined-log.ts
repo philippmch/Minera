@@ -213,7 +213,14 @@ async function joinedFiles(files: readonly File[], signal?: AbortSignal): Promis
   const program = await programFiles(ordered, signal);
   if (program) return program;
   let opened: File[] = [];
-  for (const file of ordered) { opened.push(await filledTable(await openableLogFile(file, signal), signal)); signal?.throwIfAborted(); }
+  for (const file of ordered) {
+    try { opened.push(await filledTable(await openableLogFile(file, signal), signal)); } catch (cause) {
+      // Round LM-C369: "this PDF is a scan", of twelve of them: which one is said with it.
+      if (!signal?.aborted && cause instanceof Error && /^this /.test(cause.message)) cause.message = `“${file.name}” cannot be read: ${cause.message}`;
+      throw cause;
+    }
+    signal?.throwIfAborted();
+  }
   const name = combinedName(ordered);
   if (mode && !opened.every(file => isTable(file.name))) return fallbackLog(mode, signal);
   if (opened.every(file => isTable(file.name))) {

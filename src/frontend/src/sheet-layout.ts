@@ -123,6 +123,9 @@ function titlesOf(row: readonly string[]): Title[] | null {
     const pair = /^([^:]{2,40}):\s*(\S.*)$/.exec(cells[0]);
     return pair && !/^\d+$/.test(pair[1]) ? [{ label: pair[1].trim(), value: pair[2] }] : [{ label: "", value: cells[0] }];
   }
+  // Round LM-C369: "Claim CLM-4711" and "Region: North" on one line, as printed lists head the rows of a case.
+  const pairs = cells.map((cell) => /^([^:]{2,40}):\s+(\S.*)$/.exec(cell));
+  if (pairs.slice(1).every(Boolean) && (pairs[0] || /^\p{L}[\p{L} .]*[ #]\S*\d\S*$/u.test(cells[0]))) return pairs.map((pair, at) => pair ? { label: pair[1].trim(), value: pair[2] } : { label: "", value: cells[at] });
   if (cells.length % 2 || cells.some((cell, at) => at % 2 === 0 && !/[^:]:$/.test(cell))) return null;
   return cells.flatMap((cell, at) => at % 2 ? [] : [{ label: cell.slice(0, -1).trim(), value: cells[at + 1] }]);
 }
