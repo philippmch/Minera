@@ -13,7 +13,7 @@ import { CaseLink } from "./CaseLink";
 import type { CheckedLog } from "./CheckedCases";
 import { PickActions, WhoseLines } from "./PickedCases";
 import { TableExport } from "./TableExport";
-import { withUnits } from "../unit-words";
+import { spoken } from "../spoken";
 import { useSliced } from "./useSliced";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -35,7 +35,7 @@ function Cases({ words, found, of: { traces, log }, header, says, children }: { 
   </div>;
 }
 
-const runs = (line: readonly ComparisonText[]) => line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>);
+const runs = (line: readonly ComparisonText[]) => line.map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>);
 /** Round RL: since when it is kept to better or worse, at the finding itself: it was only said once its cases were opened. */
 function SinceWhen({ rule: make, of: { cases: { table }, clock, small } }: { rule: () => RuleResult; of: OfLog }) {
   const rule = useMemo(make, [make]), over = useSliced(() => brokenOverTimeSlices(rule, table, clock), [rule, table, clock], small), [line] = over ? brokenSentences(rule, null, over) : [];

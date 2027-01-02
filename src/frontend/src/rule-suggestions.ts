@@ -6,7 +6,7 @@
 import { amountValues, type AmountColumn } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
 import { listParts, listSeparator } from "./attribute-breakdown";
-import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } from "./case-rules";
+import { caseText, ruleKey, ruleResultSlices, WITHOUT, type CaseRule, type RuleResult } from "./case-rules";
 import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
@@ -118,7 +118,7 @@ const tooLate = (name: string) => ALLOWED.test(name) || GONE_BACK.test(name) || 
 function* findEarly(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<EarlyFinding | null> {
   const { names } = table, size = table.ids.length;
   if (size < FEWEST_CASES || !names.some(allows)) return null;
-  const { ids, first, place, whole } = yield* wholeCases(table, cut), width = ids.length;
+  const { ids, first, place, whole, cases } = yield* wholeCases(table, cut), width = ids.length;
   const granting = ids.map((_, at) => at).filter((at) => allows(names[ids[at]])), found: { a: number; b: number; weight: number; late: number; never: number }[] = [];
   // Round LM-C301: an approval that comes beside another one as a rule does not stand for it: of contracts signed before the lawyers approved them half had been approved by finance.
   const together = granting.map(() => new Int32Array(granting.length)), each = new Int32Array(granting.length);
@@ -151,9 +151,21 @@ function* findEarly(traces: readonly Trace[], table: FlatCases, running: Uint8Ar
   }
   // The approval that did come, only later, says more than one that never came; and of what went ahead what was done first.
   const [best] = found.sort((x, y) => y.weight - x.weight || y.late - x.late || place[x.b] - place[y.b]);
-  if (!best) return null;
+  if (!best) return yield* findEarlyOfSome(traces, table, running, cut, { ids, first, place, whole, cases });
   const [result] = yield* ruleResultSlices(traces, table, running, [{ kind: "before", a: names[ids[best.a]], b: names[ids[best.b]] }], cut);
   return result?.kept.missed ? { result, never: Math.min(best.never, result.kept.missed) } : null;
+}
+
+/**
+ * Round LM-C381: an approval only orders of 1,000 or more need: 12 of those 912 went out before it or without it, and as most orders need none it was told
+ * on Rules alone, of the payments. Somebody who is asked for just that list read of the log that 99% of these orders are approved.
+ */
+function* findEarlyOfSome(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[], steps: Steps): Slices<EarlyFinding | null> {
+  const some = (yield* partSlices(table, steps, [], allows)).filter(({ rule, broken }) => tooLate(rule.b!) > 0 && broken.length >= EARLY).sort((x, y) => tooLate(y.rule.b!) - tooLate(x.rule.b!) || y.broken.length - x.broken.length)[0];
+  if (!some) return null;
+  const [result] = yield* ruleResultSlices(traces, table, running, [some.rule], cut);
+  if (!result?.kept.missed || result.kept.missed > MOSTLY * (result.kept.met + result.kept.missed)) return null;
+  return { result, never: result.how?.reduce((sum, how) => sum + Number(how === WITHOUT), 0) ?? 0 };
 }
 
 interface Steps {
@@ -312,7 +324,7 @@ function* listsOf(traces: readonly Trace[]): Slices<ListColumn[]> {
 }
 
 /** A step taken by the cases from an amount on, or with one value of a column, or one item of its lists, before most of them go on. */
-function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Steps, lists: readonly ListColumn[]): Slices<Found[]> {
+function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Steps, lists: readonly ListColumn[], asked: (name: string) => boolean = () => true): Slices<Found[]> {
   const { names } = table, width = ids.length, size = table.ids.length, found: Found[] = [];
   // Round NW: the cases by each amount, from the lowest up: put in order once, not for each step.
   const byAmount = new Map<string, { values: Float64Array; order: Int32Array }>(), ordered = (column: AmountColumn) => {
@@ -324,11 +336,13 @@ function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Step
     return own;
   };
   for (let step = 0; step < width; step++) {
-    if (cases[step] < FEWEST_CASES || cases[step] > 0.8 * size) continue;
+    if (cases[step] < FEWEST_CASES || cases[step] > 0.8 * size || !asked(names[ids[step]])) continue;
     // The step it has to be done before: the last of those nearly every case with it goes on to.
     const after = new Int32Array(width);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const row = index * width, own = first[row + step]; if (!Number.isNaN(own)) for (let b = 0; b < width; b++) if (first[row + b] >= own) after[b]++; } });
-    const next = ids.map((_, b) => b).filter((b) => b !== step && after[b] >= 0.8 * cases[step] && cases[b] > 1.2 * cases[step]).sort((x, y) => place[y] - place[x])[0];
+    const onward = ids.map((_, b) => b).filter((b) => b !== step && after[b] >= 0.8 * cases[step] && cases[b] > 1.2 * cases[step]).sort((x, y) => place[y] - place[x]);
+    // Round LM-C381: an approval has to be there before the order goes out, not only before it is paid: 12 went out without it, and the 5 of them approved days later were said of nowhere.
+    const next = (allows(names[ids[step]]) ? onward.filter((b) => tooLate(names[ids[b]]) > 0).pop() : undefined) ?? onward[0];
     if (next === undefined) continue;
     const reached: number[] = [], did = new Uint8Array(size), there = new Uint8Array(size);
     for (let index = 0; index < size; index++) if (whole[index] && !Number.isNaN(first[index * width + next])) { reached.push(index); there[index] = 1; did[index] = Number(first[index * width + step] <= first[index * width + next]); }

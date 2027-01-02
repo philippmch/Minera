@@ -5,7 +5,7 @@ import type { PickedCell } from "../compared-cell";
 import type { FlatCases } from "../flat-cases";
 import type { LogClock } from "../log-clock";
 import type { Trace } from "../types";
-import { withUnits } from "../unit-words";
+import { spoken } from "../spoken";
 import { unusualSoFar } from "../unusual-times";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
@@ -38,6 +38,6 @@ export function WhoseLines({ rule, traces, table, clock, small, does: [many, one
   if (!lines.length && over?.since == null) return null;
   return <div className="rule-why">
     {over && <ChangeBars since={over.since ?? over.periods.length} values={over.periods.map(({ name, cases: own, broken }) => ({ label: `${name}: ${broken ? `${count(broken)} of ${count(own)} cases ${many} (${smallShare(broken, own)})` : `none of ${count(own)} cases ${one}`}`, value: broken / own, counted: true }))} />}
-    <ul className="compare-sentences">{lines.map((own, index) => <li key={index}>{own.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
+    <ul className="compare-sentences">{lines.map((own, index) => <li key={index}>{own.map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>)}</li>)}</ul>
   </div>;
 }

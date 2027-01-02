@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
 import { wholeFlatCases } from "../flat-cases";
-import { besideTheRest, inShort, inShortParts, inShortSoFar, inShortSoon, type SummaryItem } from "../report";
+import { besideTheRest, inShort, inShortParts, inShortSoFar, inShortSoon, LATE_PART, type SummaryItem } from "../report";
 import { foundBefore, soonFindingSlices } from "../report-findings";
 import { tooManySteps } from "../finding-help";
 import { known, SLICED_EVENTS } from "../slices";
@@ -12,7 +12,9 @@ import { VIEWS } from "../tools";
 import { oddLines } from "../usual-lines";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { FoundCases } from "../finding-cases";
+import type { FindingsPart } from "../findings-copy";
 import type { MineraExport, Trace } from "../types";
+import { CopyFindings } from "./CopyFindings";
 import { KeepCommonStepsContext } from "./CommonStepsOffer";
 import { KeepMainSteps } from "./MainStepsOffer";
 import { openAtPart } from "./PageSections";
@@ -21,7 +23,7 @@ import { useOddCases, useWayBeside } from "./useOddCases";
 import { useReportFindings } from "./useReportFindings";
 import { useSinceHeadline } from "./RemediesSince";
 import { useSliced } from "./useSliced";
-import { withUnits } from "../unit-words";
+import { spoken } from "../spoken";
 
 /** Kept in the browser: whoever closes it once has it closed for the next log too. */
 const CLOSED_KEY = "minera.inShortClosed";
@@ -77,7 +79,8 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
       <summary><h2>In short</h2></summary>
       {said ? <>
         <Parts items={[...proposed, ...said.shown, ...oddly]} hold={setTargets} keep={keep} busy={busy} />
-        <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
+        <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a>{" "}
+          <CopyFindings title={`What stands out in ${shownLogName(data.dataset)}`} label="these findings" parts={() => pasteParts([...proposed, ...said.shown, ...oddly])} /></p>
       </> : few ? <>
         {few.length > 0 && <Sentences items={few} hold={setTargets} keep={keep} busy={busy} />}
         <TooManySteps data={data} />
@@ -89,6 +92,12 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   );
 }
 const NONE: readonly string[] = [], NO_REMEDIES: readonly Remedy[] = [];
+
+/** The same lines as `Parts` shows, those folded away too. */
+function pasteParts(items: readonly SummaryItem[]): FindingsPart[] {
+  const { usual, apart } = inShortParts(items), lines = (own: readonly SummaryItem[]) => own.map(({ text }) => text);
+  return usual.length && apart.length ? [{ lines: lines(apart) }, { heading: "How it usually goes", lines: lines(usual) }] : [{ lines: lines(items) }];
+}
 
 interface Acts { items: readonly SummaryItem[]; hold: (targets: NonNullable<SummaryItem["hold"]>) => void; keep?: (cases: FoundCases) => void; busy: boolean }
 /** What stands out before the rest of it is folded; one line more is not worth a click. */
@@ -114,18 +123,24 @@ export function Parts({ items, looking = false, ...acts }: Acts & { /** The rest
   );
 }
 
+/** Whether a line tells of late cases, which Timing says more about. */
+const late = (at: SummaryItem["at"], cases: FoundCases | undefined): boolean => at?.part === LATE_PART && cases !== undefined;
+
 /** What was found, a line each, with the view that has its figures; those after the `first` ones are there on paper only. */
 function Sentences({ items, hold: holdTo, keep, busy, first = items.length }: Acts & { first?: number }) {
   const offer = useContext(KeepCommonStepsContext);
   return (
-    <ul className="compare-sentences">{items.map(({ at, text, hold, cases, parts, steps, once }, index) => (
-      <li key={index} className={index < first ? undefined : "in-short-folded"}>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}{" "}
-        {at!.view !== "log" && <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>}
+    <ul className="compare-sentences">{items.map(({ at, text, hold, cases, parts, steps, once, since }, index) => (
+      <li key={index} className={index < first ? undefined : "in-short-folded"}>{text.map((run, place) => typeof run === "string" ? spoken(run) : <strong key={place}>{spoken(run.b)}</strong>)}{" "}
+        {/* Round LM-C381: "Hold cases to it" stood there for whoever wanted to know why, and took the button and half of the sentence away without a word. */}
+        {at!.view !== "log" && <a href={`#/view/${at!.view}`} title={late(at, cases) && hold ? "Holds the log to these dates: Timing then shows how late they are and what the late ones have in common, and Compare and the report go by them too. “Remove” on Timing ends it." : undefined}
+          onClick={(event) => { if (late(at, cases) && hold) holdTo(hold); if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{late(at, cases) ? cases!.count === 1 ? "Why is it late?" : "Why are they late?" : VIEWS.find(({ id }) => id === at!.view)!.title}</a>}
+        {since && offer?.since && <button type="button" className="link-button in-short-keep" title="The cases started since then beside those before, on Compare: how long they take, their steps and paths" onClick={() => offer.since!(since)}>Compare with before</button>}
         {/* Round LM-C253: "Timing" led to a page where the sentence had to be found again before its cases could be kept. */}
         {keep && cases && <button type="button" className="link-button in-short-keep" disabled={busy} title={`Filter the log to the ${cases.words}, on every view. Undo brings the others back.`} onClick={() => keep(cases)}>{cases.count === 1 ? "Keep only that one" : `Keep only those ${cases.count.toLocaleString("en-US")}`}</button>}
         {keep && parts?.map(({ name, cases: own }) => <button key={name} type="button" className="link-button in-short-keep" disabled={busy} title={`Filter the log to the ${own.words}, on every view. Undo brings the others back.`} onClick={() => keep(own)}>{`Keep “${name}” (${own.count.toLocaleString("en-US")})`}</button>)}
         {steps && <>{" "}<KeepMainSteps of={steps} plain /></>}
         {once && offer?.once && <button type="button" className="link-button in-short-keep" disabled={offer.busy} title="Filters the log: of a step several times in a row only the first is kept, on every view. Undo brings the others back." onClick={offer.once}>Count them once</button>}
-        {hold && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => holdTo(hold)}>Hold cases to it</button>}</li>))}</ul>
+        {hold && !late(at, cases) && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => holdTo(hold)}>Hold cases to it</button>}</li>))}</ul>
   );
 }

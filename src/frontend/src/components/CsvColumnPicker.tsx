@@ -7,6 +7,7 @@ import {keepSourceNotes, shownLogName, utf8TableFile, workbookNote, workbookNote
 import {combinedLogOf} from "../combined-log";
 import {stepTablesText} from "../step-tables";
 import {LongNote} from "./LongNote";
+import {OneCaseRead} from "./OneCaseRead";
 import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
 import {carrierNamed, anotherEachRow, caseLevelDate, momentBeside, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, statusOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
@@ -995,6 +996,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     </fieldset>
     {preview.rows.length > 0 && <div className="table-scroll"><table className="csv-picker-preview"><thead><tr>{shownColumns.map(index => {const name = preview.names[index], role = roleOf(name); return <th key={index}>{numbered ? <input className="csv-column-name" aria-label={`Name of ${name}`} placeholder={name} value={columnNames[name] ?? ""} onChange={event => setColumnNames(current => ({...current, [name]: event.target.value}))} /> : name}{role ? <em> · {role.label}</em> : caseWith.includes(name) ? <em> · Case</em> : stepsFromDates && stepColumns.includes(name) ? <em> · {unitOf(name)?.start ? `${unitOf(name)!.start === name ? "Start" : "End"} of ${unitOf(name)!.name}` : "Step"}</em> : Object.values(usedBy).includes(name) ? <em> · Resource of {units.filter(unit => usedBy[unit.column] === name).map(unit => unit.name).join(", ")}</em> : join && name === join.second ? <em> · {join.only !== undefined ? "Activity (new value)" : "Activity (joined)"}</em> : stepsFromStatuses && statusColumns.includes(name) ? <em> · Step</em> : took?.column === name ? <em> · Step duration</em> : startOf(name) && <em> · Step start</em>}</th>;})}</tr></thead>
       <tbody>{preview.rows.map((row, index) => <tr key={index}>{shownColumns.map(column => <td key={column} title={(row[column] ?? "").length > 30 ? row[column] : undefined}>{row[column] ?? ""}</td>)}</tr>)}</tbody></table></div>}
+    {/* Round LM-C381: where the table's columns are read as they stand; what makes the steps otherwise says so in words below. */}
+    {ready && "options" in outcome && !stepsFromDates && !stepsFromStatuses && !visiting && !eachRow && !join && !gathered && !caseWith.length && picked.timestampColumn !== ROW_ORDER && timeColumns.length > 0
+      && <OneCaseRead file={file} delimiter={preview.delimiter ?? ","} caseColumn={picked.caseColumn!} activityColumn={activity!} timeColumns={combined && split ? [split.date, split.time] : timeColumns} />}
     <div className="query-actions">
       <button ref={openButton} className="btn-open" disabled={disabled || readying || bare || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}

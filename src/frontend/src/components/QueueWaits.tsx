@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { clockDay, clockText, type LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
@@ -10,12 +10,13 @@ import { newStepCases, newStepSentence, type NewStep } from "../new-steps";
 import { itsDaySentence, type ItsDay } from "../before-date";
 import { setDaysSentence, type SetDays } from "../set-days";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
+import { KeepCommonStepsContext } from "./CommonStepsOffer";
 import { fileSafe } from "../download";
 import type { SheetTable } from "../sheet-export";
 import type { Slices } from "../slices";
 import { WorkListButton } from "./StandingCases";
 import { useSliced } from "./useSliced";
-import { withUnits } from "../unit-words";
+import { spoken } from "../spoken";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const WIDTH = 1000, HEIGHT = 84;
@@ -33,7 +34,7 @@ export function QueueWaits({ items, cases, names, clock, duration, small, busy, 
   return <div className="what-changed queue-waits">
     <h3>When many cases wait at once</h3>
     <ul>{items.map((item) => <li key={`${item.step}:${item.by ?? ""}:${queueWhose(item)}`}><div className="queue-wait">
-      <p>{queueSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+      <p>{queueSentence(item, names, duration).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${queueCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, queueCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}</p>
       <QueueChart item={item} cases={cases} name={names[item.step]} clock={clock} small={small} />
     </div></li>)}</ul>
@@ -52,7 +53,7 @@ export function OnPlanTimes({ items, cases, names, busy, onFilterCases }: {
   return <div className="what-changed queue-waits">
     <h3>Planned and real times</h3>
     <ul>{told.map((item) => <li key={`${item.label}:${item.step}`}><div className="queue-wait">
-      <p>{onPlanSentence(item, names).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+      <p>{onPlanSentence(item, names).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${onPlanCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.late, (index) => cases.table.ids[index]), true, onPlanCases(item, names))}>Keep only those {count(item.late.length)}</button>}</p>
     </div></li>)}</ul>
     <p className="query-intro">{told.some(({ own }) => own) ? "Each step is held against the time planned on its own row, the first time a case comes to it." : "Each planned time is held against the step that usually comes nearest to it."}</p>
@@ -71,7 +72,7 @@ export function OverdueCases({ items, cases, busy, onFilterCases, fileBase, list
   return <div className="what-changed queue-waits">
     <h3>Overdue as the log ends</h3>
     <ul>{items.map((item) => <li key={`${item.label}:${item.step ?? ""}`}><div className="queue-wait">
-      <p>{overdueSentence(item).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+      <p>{overdueSentence(item).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}
         {onFilterCases && item.ids.length < cases.table.ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${overdueCases(item)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, overdueCases(item))}>Keep only those {count(item.ids.length)}</button>}
         {fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - overdue for ${fileSafe(item.step ?? item.label)}`} label={`the ${count(item.ids.length)} ${overdueCases(item)}`} tables={() => list(item.ids)} /></>}</p>
     </div></li>)}</ul>
@@ -89,7 +90,7 @@ export function HeldUpCases({ items, cases, names, duration, busy, onFilterCases
   return <div className="what-changed queue-waits">
     <h3>Held up as the log ends</h3>
     <ul>{items.map((item) => <li key={`${item.step}:${item.label}:${item.value}`}><div className="queue-wait">
-      <p>{heldUpSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+      <p>{heldUpSentence(item, names, duration).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}
         {onFilterCases && item.ids.length < cases.table.ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${heldUpCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, heldUpCases(item, names))}>Keep only those {count(item.ids.length)}</button>}
         {fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - still at ${fileSafe(names[item.step])}`} label={`the ${count(item.ids.length)} ${heldUpCases(item, names)}`} tables={() => list(item.ids)} /></>}</p>
     </div></li>)}</ul>
@@ -101,7 +102,7 @@ export function SetDaySteps({ items, names, duration }: { items: readonly SetDay
   if (!items.length) return null;
   return <div className="what-changed queue-waits">
     <h3>Steps on a few set days</h3>
-    <ul>{items.map((item) => <li key={item.step}><p>{setDaysSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</p></li>)}</ul>
+    <ul>{items.map((item) => <li key={item.step}><p>{setDaysSentence(item, names, duration).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}</p></li>)}</ul>
     <p className="query-intro">That cases which come later wait less for the same day is no change, and is not told as one.</p>
   </div>;
 }
@@ -111,7 +112,7 @@ export function ItsDaySteps({ items, names, duration }: { items: readonly ItsDay
   if (!items.length) return null;
   return <div className="what-changed queue-waits">
     <h3>Steps that wait for their day</h3>
-    <ul>{items.map((item) => <li key={item.step}><p>{itsDaySentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</p></li>)}</ul>
+    <ul>{items.map((item) => <li key={item.step}><p>{itsDaySentence(item, names, duration).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}</p></li>)}</ul>
     <p className="query-intro">Nobody holds these cases up: how long they wait goes by how far ahead they began of that day.</p>
   </div>;
 }
@@ -130,7 +131,7 @@ export function Standstills({ items, cases, names, clock, duration, busy, onFilt
   return <div className="what-changed queue-waits">
     <h3>When a step stood still</h3>
     <ul>{items.map((item) => <li key={`${item.step}:${item.where ?? ""}`}><div className="queue-wait">
-      <p>{standstillSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+      <p>{standstillSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${standstillCases(item, names, clock)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, standstillCases(item, names, clock))}>Keep only those {count(item.ids.length)}</button>}
         {/* Round LM-C253: whoever stands in needs to know which ones. */}
         {item.still && fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - waiting for ${fileSafe(item.name ?? names[item.step])}`} label={`the ${count(item.ids.length)} ${standstillCases(item, names, clock)}`} tables={() => list(item.ids)} /></>}</p>
@@ -145,11 +146,13 @@ export function NewSteps({ items, cases, names, clock, busy, onFilterCases }: {
   busy?: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
 }) {
+  const since = useContext(KeepCommonStepsContext)?.since;
   if (!items.length) return null;
   return <div className="what-changed queue-waits">
     <h3>Steps that are new</h3>
     <ul>{items.map((item) => <li key={item.step}><div className="queue-wait">
-      <p>{newStepSentence(item, names, clock).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
+      <p>{newStepSentence(item, names, clock).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{run.b}</strong>)}
+        {since && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: how long they take, their steps and paths" onClick={() => since(clockDay(clock, item.since))}>Compare with before</button>}
         {onFilterCases && item.ids.length < cases.table.ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${newStepCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, newStepCases(item, names))}>Keep only those {count(item.ids.length)}</button>}</p>
     </div></li>)}</ul>
     <p className="query-intro">Told of steps nobody did before that day, though the log goes back further.</p>
@@ -167,7 +170,7 @@ export function GrowingWaits({ items, cases, names, clock, duration, busy, onFil
   return <div className="what-changed queue-waits">
     <h3>Where ever more cases wait</h3>
     <ul>{items.map((item) => <li key={item.step}><div className="queue-wait">
-      <p>{growingSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+      <p>{growingSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${growingCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, growingCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}</p>
       <CourseChart course={item.course} clock={clock} label={`Cases waiting for “${names[item.step]}”`} caption={growingWorkWords(item, duration)} />
     </div></li>)}</ul>

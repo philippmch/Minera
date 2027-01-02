@@ -220,6 +220,7 @@ import { holdNewer } from "./components/NewerEvents";
 import { forgetHeld, heldBeside, setHeld } from "./held-beside";
 import { analysesAmong, analysisBlob, analysisFileName, analysisLog, analysisLogFile, readAnalysisFile, sameLog, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords, titleOfMonth } from "./report-words";
+import { inCaseWords, speakOf } from "./spoken";
 import { keepWorkCalendar, setWorkingHours, shownCalendar, showWorkCalendar, workingHours } from "./working-hours";
 import { brokenGroup, EVERY, HANDS, keptGroup, LOGS, NO_CHOICE, OTHERS, RULES, type CompareChoice } from "./case-groups";
 import { reportMapNote } from "./report";
@@ -1901,7 +1902,7 @@ export default function App() {
   };
   // Round ON: where a log has too many different steps for a model.
   const countOnce = source && source.lifecycles.length < 2 && !appliedFilters?.consecutiveGrouping ? () => putFilters({...(appliedFilters ?? {}), consecutiveGrouping: "first"}) : undefined;
-  const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), drop: dropSteps, once: countOnce, busy: mining } : null;
+  const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), drop: dropSteps, once: countOnce, since: (day: string) => compareSince(day), busy: mining } : null;
   // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
   // attribute filter on the resource (beside other resources kept there), or by id when that filter holds another column.
   const keepResource = (name: string, keep: boolean) => {
@@ -2279,7 +2280,9 @@ export default function App() {
   // Round LM-C294: filters that leave no case are no empty file, and the views stay where they were.
   const emptied = Boolean(data && source && appliedFilters && data.event_count === 0 && (source.totalCases ?? 0) > 0);
   const [partRequest, setPartRequest] = useState<{ part: FilterPart; serial: number } | null>(null);
-  const filteredShown = data && source && appliedFilters && filtersActive && !emptied ? { short: source.totalCases !== undefined && data.trace_count < source.totalCases ? `${data.trace_count.toLocaleString("en-US")} of ${source.totalCases.toLocaleString("en-US")} cases` : "Filtered",
+  // Round LM-C381: before the views below are drawn. What was typed on the report is read anew with each view.
+  speakOf(data ? exportNames?.case_id : undefined, data ? reportWords(exportBaseName(data.dataset, false))?.caseName : undefined, () => data ? [...data.activities.map(({name}) => name), ...(data.resources?.resources ?? []).map(({name}) => name), ...(sourceHeader ?? [])] : []);
+  const filteredShown = data && source && appliedFilters && filtersActive && !emptied ? { short: source.totalCases !== undefined && data.trace_count < source.totalCases ? inCaseWords(`${data.trace_count.toLocaleString("en-US")} of ${source.totalCases.toLocaleString("en-US")} cases`) : "Filtered",
     words: describeFilters(appliedFilters).join(" · ") || "Miner settings", busy: mining, onUndo: undoTo ? () => { stepFilters.current("undo"); } : undefined } : undefined;
   const views = data
     ? VIEWS.filter((view) => {
@@ -2370,7 +2373,7 @@ export default function App() {
     void saveLastLogState(store, { id: lastLogSaved, filters: appliedFilters, route: routeTarget || null, compare: comparedNow });
   }, [lastLogSaved, data, mining, appliedFilters, routeTarget, comparedNow]);
   const datasetCard: SidebarDataset | null = data
-    ? { kind: "Event log", name: shownLogName(data.dataset), detail: `${countLabel(data.trace_count, "case")} · ${countLabel(data.event_count, "event")}`,
+    ? { kind: "Event log", name: shownLogName(data.dataset), detail: `${inCaseWords(countLabel(data.trace_count, "case"))} · ${countLabel(data.event_count, "event")}`,
         ...(objectTypeParent ? { from: { label: `Cases are the ${objectTypeParent.type} objects of ${objectTypeParent.name}.`, back: "Back to the object-centric log", onBack: () => loadFile(objectTypeParent.file) } } : {}) }
     : ocelResult
       ? { kind: "Object-centric log", name: ocelDataset ?? "object-centric log" }

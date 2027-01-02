@@ -14,13 +14,13 @@ import { shareChangeSentence, type ShareChange } from "../share-changes";
 import { EndBoardSections, EndShare } from "./EndBoardSections";
 import { PeriodChart } from "./PeriodChart";
 import { onlyOpen } from "../still-open";
-import { withUnits } from "../unit-words";
+import { inCaseWords, spoken } from "../spoken";
 
 const count = (value: number) => value.toLocaleString("en-US");
 /** Rows before "Show all". */
 const ROWS = 15;
 
-const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</>;
+const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}</>;
 
 /** The share of a group's cases that come to each step, and of those the ones that go no further. */
 const FarCells = ({ far }: { far: FarCounts & Partial<Pick<NonNullable<OverviewRow["far"]>, "apart" | "others">> }) => <>{far.came.map((came, at) => {
@@ -92,7 +92,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
       </section>
       {board && <EndBoardSections board={board} onPick={onPickOf} />}
       {overview.rules.length > 0 && <section className="panel compare-table reveal" aria-label="How they keep the rules">
-        <div className="panel-head"><h2>How they keep the rules</h2><span className="panel-meta">share of the cases that break each</span></div>
+        <div className="panel-head"><h2>How they keep the rules</h2><span className="panel-meta">{inCaseWords("share of the cases that break each")}</span></div>
         <p className="filters-hint">Of the cases each rule is for. Marked: more or less often than the other cases, beyond what chance would have.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{overview.rules.map((rule) => <th key={ruleKey(rule)} className="num compare-time">{ruleWords(rule)}</th>)}</tr></thead>
@@ -105,7 +105,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
       </section>}
       {/* Round LM-C165: how far the cases of each group get. */}
       {overview.far && <section className="panel compare-table compare-far-every reveal" aria-label="How far they get">
-        <div className="panel-head"><h2>How far they get</h2><span className="panel-meta">share of the cases that come to each step</span></div>
+        <div className="panel-head"><h2>How far they get</h2><span className="panel-meta">{inCaseWords("share of the cases that come to each step")}</span></div>
         <p className="filters-hint">In small, the share of those that come to a step and leave off there. Marked: more or less often than the other cases, beyond what chance would have.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : label}</th>{overview.far.steps.map((step) => <th key={step} className="num compare-time">{names[step]}</th>)}</tr></thead>
@@ -116,7 +116,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
       </section>}
       {/* Round LM-C122: what comes of the cases of each group, or of each month's. */}
       {overview.ends.length > 0 && <section className="panel compare-table reveal" aria-label="How they end">
-        <div className="panel-head"><h2>How they end</h2><span className="panel-meta">share of the cases that are over</span></div>
+        <div className="panel-head"><h2>How they end</h2><span className="panel-meta">{inCaseWords("share of the cases that are over")}</span></div>
         <p className="filters-hint">By the step the cases end with{overview.all.running > 0 ? `; the ${count(overview.all.running)} that probably still run are not counted` : ""}. Marked: more or less often than the other cases, beyond what chance would have.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{overview.ends.map((step) => <th key={step} className="num compare-time">{names[step]}</th>)}<th className="num compare-time">Still running</th></tr></thead>
@@ -128,7 +128,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         {more}
       </section>}
       {!board && told.length > 0 && <section className="panel compare-table reveal" aria-label="Where the time goes">
-        <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">time of an average case{overview.far?.ended ? " that gets to the end" : ""}</span></div>
+        <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">{inCaseWords("time of an average case")}{overview.far?.ended ? " that gets to the end" : ""}</span></div>
         <p className="filters-hint">The {told.length === 1 ? "time" : `${told.length} times`} the groups differ most at{working ? ", in working hours" : ""}. Marked: more or less than the other cases by more than chance would have it, and by how much.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>

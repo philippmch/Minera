@@ -8,7 +8,7 @@ import { NO_VALUE } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { carriedOverSlices } from "./carried-over";
 import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
-import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
+import { LATER, personOfBoth, ruleWords, whenWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
 import { MET, MISSED, OPEN, type TargetCount } from "./case-target";
 import { errorsAmong, logFactorial } from "./chance";
@@ -256,7 +256,7 @@ export function ownApprovalSentence({ rule, kept }: RuleResult, often: OftenBrok
 /** Round LM-C300: "In 45 of 2,600 cases (1.7%) “Payment sent” came before “Approved”, 30 of them with Department “Marketing”." */
 export function earlySentence({ result: { rule, kept }, never }: EarlyFinding, often: OftenBroken | null): ComparisonText[] {
   const all = kept.met + kept.missed;
-  return ["In ", { b: `${count(kept.missed)} of ${count(all)} cases (${smallShare(kept.missed, all)})` }, ` “${rule.b}” came ${never >= kept.missed ? "without" : "before"} “${rule.a}”${never && never < kept.missed ? ` or without it` : ""}`, ...mostOfThem(kept.missed, often), "."];
+  return [rule.when ? `${whenWords(rule.when).replace(/^./u, (first) => first.toUpperCase())}, in ` : "In ", { b: `${count(kept.missed)} of ${count(all)} cases (${smallShare(kept.missed, all)})` }, ` “${rule.b}” came ${never >= kept.missed ? "without" : "before"} “${rule.a}”${never && never < kept.missed ? ` or without it` : ""}`, ...mostOfThem(kept.missed, often), "."];
 }
 
 const mostOfThem = (broken: number, often: OftenBroken | null): ComparisonText[] =>

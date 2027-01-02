@@ -426,6 +426,14 @@ export async function copyTextLater(text: Promise<string>): Promise<void> {
   catch { await copyText(await text); }
 }
 
+/** Copies a text that mail and word processors take with its lists and bold words, and everything else plain. */
+export async function copyRich({ text, html }: { text: string; html: string }): Promise<void> {
+  if (copiesLater()) {
+    try { await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]); return; } catch { /* plain, then */ }
+  }
+  await copyText(text);
+}
+
 /** Copies text, with a fallback for pages the Clipboard API is closed to (plain http on another host). */
 export async function copyText(text: string): Promise<void> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {

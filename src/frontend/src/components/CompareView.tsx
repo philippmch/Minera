@@ -41,17 +41,18 @@ import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { HeadName } from "./HeadName";
 import { PORTION, useRowsShown, WHOLE_LIST } from "./useRowsShown";
-import { withUnits } from "../unit-words";
+import { inCaseWords, spoken } from "../spoken";
+import { CopyFindings } from "./CopyFindings";
 import { kindsToKeep } from "../value-by-log";
 
 const count = (value: number) => value.toLocaleString("en-US");
-const counted = (value: number) => `${count(value)} case${value === 1 ? "" : "s"}`;
+const counted = (value: number) => inCaseWords(`${count(value)} case${value === 1 ? "" : "s"}`);
 /** Steps only the other log has that can be matched. */
 const SAME_STEPS = 12;
 /** Rows of a table before "Show all". */
 const SHOWN = 8;
 
-const Sentence = ({ text, children }: { text: readonly ComparisonText[]; children?: ReactNode }) => <li>{text.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}{children}</li>;
+const Sentence = ({ text, children }: { text: readonly ComparisonText[]; children?: ReactNode }) => <li>{text.map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}{children}</li>;
 
 function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?: string }) {
   return <>{groups.filter((group) => group.id !== leaveOut).map((group) => <option key={group.id} value={group.id}>{group.name.short}{group.cases !== undefined ? ` (${counted(group.cases)})` : ""}</option>)}</>;
@@ -332,20 +333,21 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
   return (
     <>
       <section className="panel compare-short reveal" aria-label="In short">
-        <div className="panel-head"><h2>In short</h2><span className="panel-meta">{count((compared.all ?? [a.cases])[0])} against {count(compared.all?.[1] ?? b.cases)} cases</span></div>
+        <div className="panel-head"><h2>In short</h2><span className="panel-meta">{inCaseWords(`${count((compared.all ?? [a.cases])[0])} against ${count(compared.all?.[1] ?? b.cases)} cases`)}</span></div>
         <ul className="compare-sentences">{sentences.map(({ text, cases }, index) => <Sentence key={index} text={text}>
           {onKeep && cases && <>{" "}<button type="button" className="link-button target-keep" disabled={busy} title={`Filter the log to the ${onKeep.words(cases)}, on every view`} onClick={() => onKeep.go(cases)}>{cases.count === 1 ? "Keep only that one" : `Keep only those ${count(cases.count)}`}</button></>}</Sentence>)}</ul>
+        {sentences.length > 0 && <p className="in-short-more"><CopyFindings title={`${names[0].short} beside ${names[1].short}`} label="these sentences" parts={() => [{ lines: sentences.map(({ text }) => text) }]} /></p>}
         {actions}
-        {both > 0 && <p className="filters-hint">{counted(both)} belong to both; they count as {names[0].words}.</p>}
-        {begunBefore && <p className="filters-hint">{begunBefore}</p>}
-        {byStart && <p className="filters-hint">Cases started late in the log may not have finished yet, so they read shorter than they will be.</p>}
-        <p className="filters-hint">Differences go together with what the cases are told apart by; they need not be caused by it.</p>
+        {both > 0 && <p className="filters-hint">{counted(both)} belong to both; they count as {inCaseWords(names[0].words)}.</p>}
+        {begunBefore && <p className="filters-hint">{inCaseWords(begunBefore)}</p>}
+        {byStart && <p className="filters-hint">{inCaseWords("Cases started late in the log may not have finished yet, so they read shorter than they will be.")}</p>}
+        <p className="filters-hint">{inCaseWords("Differences go together with what the cases are told apart by; they need not be caused by it.")}</p>
         <div className="activity-table-scroll"><table className="activity-table compare-figures"><thead><tr><th aria-label="Figure" />{heads}</tr></thead>
-          <tbody>{figures.map(([label, one, two]) => <tr key={label}><td>{label}</td><td className="num compare-a">{one}</td><td className="num">{two}</td></tr>)}</tbody></table></div>
+          <tbody>{figures.map(([label, one, two]) => <tr key={label}><td>{inCaseWords(label)}</td><td className="num compare-a">{one}</td><td className="num">{two}</td></tr>)}</tbody></table></div>
       </section>
       {/* Round LM-C165: how far each gets, where cases leave off all along the way. */}
       {far && <section className="panel compare-table reveal" aria-label="How far they get">
-        <div className="panel-head"><h2>How far they get</h2><span className="panel-meta">share of the cases that come to each step</span></div>
+        <div className="panel-head"><h2>How far they get</h2><span className="panel-meta">{inCaseWords("share of the cases that come to each step")}</span></div>
         <p className="filters-hint">In the order cases take the steps. Those that leave off at a step are counted among the cases that come to it.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-far"><thead><tr><th rowSpan={2}>Step</th><th colSpan={2} className="num">Get there</th><th rowSpan={2} aria-label="Shares as bars" /><th colSpan={2} className="num">Leave off there</th></tr><tr>{heads}{heads}</tr></thead>
           <tbody>{far.steps.map((step, at) => <tr key={step}><td className="compare-label">{steps[step]}</td>
@@ -458,8 +460,8 @@ function More<T>({ title, meta, intro, head, rows, row, apart }: { title: string
   if (!rows.length) return null;
   return (
     <section className="panel compare-table reveal" aria-label={title}>
-      <div className="panel-head"><h2>{title}</h2><span className="panel-meta">{meta}</span></div>
-      {intro && shown.length > 0 && <p className="filters-hint">{intro}</p>}
+      <div className="panel-head"><h2>{title}</h2><span className="panel-meta">{inCaseWords(meta)}</span></div>
+      {intro && shown.length > 0 && <p className="filters-hint">{inCaseWords(intro)}</p>}
       {shown.length > 0 ? <div className="activity-table-scroll"><table className="activity-table"><thead>{head}</thead><tbody>{shown.map(row)}</tbody></table></div>
         : <p className="filters-hint">No clear difference: the two are no more apart here than chance would have them.</p>}
       {all && long && whole.more}

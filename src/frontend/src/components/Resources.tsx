@@ -35,7 +35,7 @@ import type { LookalikeSteps } from "../step-names";
 import type { MapWho } from "../work-on-map";
 import { stepsOf } from "../steps-only";
 import { type OnFilterSteps, StepsOnlyButton, StepsOnlyChoice } from "./StepsOnly";
-import { withUnits } from "../unit-words";
+import { spoken } from "../spoken";
 
 // Role discovery, resource profiles, local diagnostics and the attribute
 // network: every option exposed, so it starts folded below the overview.
@@ -191,7 +191,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         </div>
         <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
           where="This table and the handovers below" />
-        {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => { const theirs = onFilterCases ? casesOf(line) : null; return <li key={index}>{line.text.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
+        {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => { const theirs = onFilterCases ? casesOf(line) : null; return <li key={index}>{line.text.map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>)}
           {theirs && <>{" "}<button type="button" className="link-button in-short-keep" disabled={mining} title={`Filter the log to the ${theirs.words}, on every view. Undo brings the others back.`} onClick={() => onFilterCases!(theirs.ids(), true, theirs.words)}>{theirs.count === 1 ? "Keep only that one" : `Keep only those ${numberFormat.format(theirs.count)}`}</button></>}</li>; })}</ul>}
         {waits && waits.slow.length > 0 && <p className="filters-hint">Counted from the {waits.worked > 0 ? "end of the step before to the start of theirs" : "step before to theirs"}. Whoever takes longer may have more on their desk, or the harder cases.</p>}
         {waits && waits.next.length > 0 && <p className="filters-hint">What comes next is compared among cases of the same kind, by each column of the log.</p>}

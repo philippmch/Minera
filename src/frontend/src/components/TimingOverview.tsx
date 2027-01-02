@@ -18,6 +18,7 @@ import { newStepsBesides, newStepSlices, newStepTable } from "../new-steps";
 import { casePeriodSlices } from "../log-parts";
 import { clockPlanSlices } from "../clock-plans";
 import { onlyLate, onPlanSlices, onPlanTable } from "../on-plan";
+import { spoken } from "../spoken";
 import { noProcess } from "../booked-hours";
 import { heldUpBeside, heldUpSlices, withoutHeldUp } from "../held-up";
 import { calledOffSlices, overdueSlices, ownDateSlices } from "../overdue";
@@ -339,7 +340,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       </div>
       {unfinished && <p className="query-intro">These cases are not finished: the times run up to the last step each has come to. Where they are now and for how long stands below.</p>}
       {last && !unfinished && <p className="query-intro">Cases of this log last until something ends them, and most still go on when it stops: the times say how long ago they began, not how long cases take.{endings!.open!.othersMedian !== null && endings!.open!.ids.length < traces.length ? <> Those that are over typically took <strong>{shown(endings!.open!.othersMedian!)}</strong>.</> : null}</p>}
-      {reached && <p className="query-intro">{leaversNote(reached, summary.median, shown)}</p>}
+      {reached && <p className="query-intro">{spoken(leaversNote(reached, summary.median, shown))}</p>}
       <div className={reached ? "timing-buckets timing-buckets-left" : "timing-buckets"} role="list" aria-label="Cases by duration">{(reached?.buckets ?? buckets).map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar" title={b.left ? `${count(b.left)} of them ${reached?.name === null ? "have no end yet" : "leave off on the way"}` : undefined}><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }}>{b.left ? <u style={{ width: `${100 * b.left / b.count}%` }} /> : null}</i></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
       {/* Round LM-C211: what the figures count stands beside them, not below the hours of the week. */}
       {told.instant > 0 && <p className="query-intro">{count(told.instant)} of {count(told.count)} cases {told.instant === 1 ? "has all its" : "have all their"} events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}{told.instant === 1 ? "." : ", often cases with a single event."}</p>}
@@ -351,7 +352,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       {results && targets.length > 0 && <p className="filters-hint">Is there a later export? <NewerLink>Hold its cases to {targets.length === 1 ? "this target" : "these targets"}</NewerLink>.</p>}
       {cases && phaseStays && <PhaseTimes phases={phases} stays={phaseStays} cases={cases} duration={shown} working={Boolean(schedule)} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onCondition={onCondition} onTable={onTable && ((phase) => onTable(PHASE_FIGURE + phase))} button={phasesButton} />}
       {cases && <WhatChanged periods={changed.periods} changes={changed.changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
-      {cases && onPlan && <OnPlanTimes items={onPlan} cases={cases} names={activityNames} busy={busy} onFilterCases={onFilterCases} />}
+      {/* Round LM-C381: not of a date the cases are held to just above: 207 are late there and 205 were here. */}
+      {cases && onPlan && <OnPlanTimes items={results ? onPlan.filter(({ label }) => !results.some(({ target }) => target.due?.label === label)) : onPlan} cases={cases} names={activityNames} busy={busy} onFilterCases={onFilterCases} />}
       {cases && overdue && <OverdueCases items={overdue} cases={cases} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} list={standing ? (places) => workList(onlyThese(standing, places)) : undefined} />}
       {cases && heldUp && <HeldUpCases items={heldUpBeside(heldUp, standstills ?? [])} cases={cases} names={activityNames} duration={shown} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} list={standing ? (places) => workList(onlyThese(standing, places)) : undefined} />}
       {setDays && weekTimes && <SetDaySteps items={setDays.filter(({ step }) => !weekTimes.some((item) => item.kind === "days" && !item.by && !item.where && item.step === step))} names={activityNames} duration={shown} />}

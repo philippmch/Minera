@@ -55,6 +55,7 @@ import { bandLimits } from "../number-bands";
 import type { StepsWith } from "../steps-only";
 import { type OnFilterSteps, StepsOnlyButton, StepsOnlyChoice } from "./StepsOnly";
 import { ownStandOutSentence, withoutOwnLonger } from "../own-standouts";
+import { spoken } from "../spoken";
 import { namedWithUnit, sheetWithUnits, withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -362,9 +363,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       <p className="filters-hint">Steps take notably longer or shorter{part ? " (among these cases)" : ""} with:</p>
       <ul>
         {ownTimes.map((item) => { const { step, reason, too, when, numbers } = item; return when ? (
-          <li key={`${step}:${reason.label}`}>{weekSentence(when, activities, inWords).map((part, at) => typeof part === "string" ? withUnits(part) : <strong key={at}>{withUnits(part.b)}</strong>)}{timeKeep(item)}</li>
+          <li key={`${step}:${reason.label}`}>{weekSentence(when, activities, inWords).map((part, at) => typeof part === "string" ? spoken(part) : <strong key={at}>{spoken(part.b)}</strong>)}{timeKeep(item)}</li>
         ) : reason.pace ? (
-          <li key={`${step}:${reason.label}`}>{paceSentence(item, activities, inWords).map((part, at) => typeof part === "string" ? withUnits(part) : <strong key={at}>{withUnits(part.b)}</strong>)}</li>
+          <li key={`${step}:${reason.label}`}>{paceSentence(item, activities, inWords).map((part, at) => typeof part === "string" ? spoken(part) : <strong key={at}>{spoken(part.b)}</strong>)}</li>
         ) : (
           <li key={`${step}:${reason.label}`}>
             <span className="attribute-breakdown-step-label">{withUnits(reason.short)}</span>
@@ -538,7 +539,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {combined && combined.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-combined">
           <p className="filters-hint">{combinedHead(combined)}{part ? " (among these cases)" : ""}:</p>
-          <ul>{combined.map((item) => <li key={causeCasesWords(item, activities)}>{causeSentence(item, activities, inWords).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{causeKeep(item)}</li>)}</ul>
+          <ul>{combined.map((item) => <li key={causeCasesWords(item, activities)}>{causeSentence(item, activities, inWords).map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>)}{causeKeep(item)}</li>)}</ul>
         </div>
       )}
       {outcomesTold && outcomesTold.length > 0 && (
@@ -565,20 +566,20 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities, outcomes ?? []).filter(({ on, next, key, value }) => (on !== undefined) === single && !(next && besideTold(key, activities.indexOf(value)))); return told.length > 0 && (
         <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
           <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? last ? " (among these cases)" : ` (among these cases; ${uncountedWords(halfway)})` : last ? " (those that still go on are counted as well)" : ` (${uncountedWords(halfway)})`}`}:</p>
-          <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{item.keep && (item.on === undefined || activities.includes(item.on)) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.on !== undefined && item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>
+          <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>)}{item.keep && (item.on === undefined || activities.includes(item.on)) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.on !== undefined && item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>
         </div>
       ); })}
       {readNumbers.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-read">
           <p className="filters-hint">What goes with {readingsHeading([...slower!.read.readings, ...slower!.read.waits])}{part ? " (among these cases)" : ""}:</p>
-          <ul>{readNumbers.map(({ line, words, ids, beside }, place) => <li key={place}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
+          <ul>{readNumbers.map(({ line, words, ids, beside }, place) => <li key={place}>{line.map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>)}
             {ids.length < total && keepCases(words, ids.length, () => Array.from(ids, (index) => traces[index].case_id))}{beside && <AsColumnButton column={besideColumn(beside, activities, ownKey)} />}</li>)}</ul>
         </div>
       )}
       {slower && ownValues && ownValues.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-own-steps">
           <p className="filters-hint">At all steps with a value together it takes notably longer or shorter{part ? " (among these cases)" : ""}:</p>
-          <ul>{ownValues.map((item) => { const line = ownStandOutSentence(item, slower.started, activities, inWords); return line && <li key={item.label}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{standOutKeep(item, null)}</li>; })}</ul>
+          <ul>{ownValues.map((item) => { const line = ownStandOutSentence(item, slower.started, activities, inWords); return line && <li key={item.label}>{line.map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>)}{standOutKeep(item, null)}</li>; })}</ul>
         </div>
       )}
       {longer && longer.length > 0 && (
@@ -627,7 +628,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {numbers && numbers.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-numbers">
           <p className="filters-hint">Some numbers are notably higher or lower with{part ? " (among these cases)" : ""}:</p>
-          <ul>{numbers.map((item) => <li key={`${item.id}:${item.steps}:${item.label}`}>{numberLine(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
+          <ul>{numbers.map((item) => <li key={`${item.id}:${item.steps}:${item.label}`}>{numberLine(item).map((run, at) => typeof run === "string" ? spoken(run) : <strong key={at}>{spoken(run.b)}</strong>)}
             {item.ids.length < total && keepCases(`cases ${item.kind === "value" ? "with " : ""}${item.label}`, item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id))}</li>)}</ul>
         </div>
       )}

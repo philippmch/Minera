@@ -6,13 +6,14 @@ import { hasLimit, remedyKey, type Remedy } from "../remedies";
 import type { SinceTold } from "../remedy-since";
 import type { ReportText } from "../report";
 import type { MineraExport } from "../types";
+import { spoken } from "../spoken";
 import { withUnits } from "../unit-words";
 import { CardRows } from "./CardRows";
 import { useGroupings } from "./useGroupings";
 import { useRemediesSince, type GroupingState } from "./useRemediesSince";
 import { useRemedyEffects } from "./useRemedyEffects";
 
-const Runs = ({ text }: { text: readonly ReportText[] }) => <>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}</>;
+const Runs = ({ text }: { text: readonly ReportText[] }) => <>{text.map((run, place) => typeof run === "string" ? spoken(run) : <strong key={place}>{spoken(run.b)}</strong>)}</>;
 const NONE: readonly Remedy[] = [];
 
 /** Round LM-C377: what came of the changes proposed with an earlier export, above those one may propose now. */

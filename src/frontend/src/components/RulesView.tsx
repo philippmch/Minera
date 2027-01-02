@@ -30,10 +30,10 @@ import { TraceLoadNote } from "./TraceLoadNote";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
 import { firstStepsUnknownSlices } from "../under-way";
-import { withUnits } from "../unit-words";
+import { inCaseWords, spoken } from "../spoken";
 
 const count = (value: number) => value.toLocaleString("en-US");
-const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}`;
+const cases = (value: number) => inCaseWords(`${count(value)} ${value === 1 ? "case" : "cases"}`);
 const SHOWN = 10, MORE = 40;
 
 /** The kinds as they are picked: the sentence each starts. */
@@ -47,7 +47,7 @@ const TEST_WORDS: Record<RuleTest, string> = { is: "is", not: "is not", from: "i
 const NEW_RULE: CaseRule = { kind: "before", a: "", b: "" };
 
 type Runs = readonly (string | { b: string })[];
-const said = (line: Runs) => line.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>);
+const said = (line: Runs) => line.map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>);
 
 /** Round LM-C109: rules the cases should keep, those that break them, and rules this log's cases nearly all keep. */
 export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onCompare }: {
@@ -181,7 +181,7 @@ function TargetsBeside({ log, dataset, clock, small }: { log: LogCases; dataset:
   if (!targets.length) return <p className="filters-hint">How long a case, or the way from one step to another, may take is a target: <a href="#/view/timing">set one on Timing</a>.</p>;
   const said = (results ?? []).flatMap((result) => { const line = targetSentence(countTarget(result), result.target); return line ? [{ id: result.target.id, line }] : []; });
   return <div className="rule-targets"><p className="filters-hint">And in time, by the targets <a href="#/view/timing">set on Timing</a>:</p>
-    {said.length > 0 && <ul className="compare-sentences">{said.map(({ id, line }) => <li key={id}>{line.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</li>)}</ul>}</div>;
+    {said.length > 0 && <ul className="compare-sentences">{said.map(({ id, line }) => <li key={id}>{line.map((run, index) => typeof run === "string" ? spoken(run) : <strong key={index}>{spoken(run.b)}</strong>)}</li>)}</ul>}</div>;
 }
 
 /** The cases that break a rule: what they have in common, since when, and each of them. */
@@ -203,7 +203,7 @@ function BrokenCases({ onCompare, result, traces, table, clock, dateOnly, durati
       {over && <ChangeBars since={over.since ?? over.periods.length} values={over.periods.map(({ name, cases: all, broken }) => ({ label: `${name}: ${broken ? `${count(broken)} of ${cases(all)} (${smallShare(broken, all)})` : `none of ${cases(all)}`}`, value: broken / all, counted: true }))} />}
       {lines.length > 0 && <ul className="compare-sentences">{lines.map((line, index) => <li key={index}>{said(line)}</li>)}</ul>}
     </div>}
-    {carried && <p className="filters-hint">{amount.label} of these cases: <strong>{amountText(worth)}</strong> in all.</p>}
+    {carried && <p className="filters-hint">{amount.label} of {inCaseWords("these cases")}: <strong>{amountText(worth)}</strong> in all.</p>}
     <div className="query-actions">
       {onFilterCases && broken.length < traces.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${brokenWords(rule)}, on every view`} onClick={() => onFilterCases(ids(), true, brokenWords(rule))}>Keep only {broken.length === 1 ? "this case" : `these ${count(broken.length)}`}</button>}
       {onFilterCases && broken.length < traces.length && <button type="button" className="btn-ghost" disabled={busy} title={`Leave out the ${brokenWords(rule)}, on every view`} onClick={() => onFilterCases(ids(), false, brokenWords(rule))}>Leave {broken.length === 1 ? "it" : "them"} out</button>}

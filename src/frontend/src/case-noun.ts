@@ -123,3 +123,5 @@ export const keptNoun = (column: string | undefined): string | null => column ? 
 export function keepNoun(column: string | undefined, noun: string): void {
   if (column) writeStored(KEY, JSON.stringify([...all().filter(([name]) => name !== column), [column, noun]].slice(-MOST)));
 }
+/** What the cases read from a column are called: as typed for it, else as its name says; null for "case". */
+export const nounOf = (column: string | undefined): CaseNoun | null => nounFrom(keptNoun(column) ?? guessedNoun(column));

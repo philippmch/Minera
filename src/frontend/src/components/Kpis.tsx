@@ -3,6 +3,7 @@ import { longDuration } from "../timing-overview";
 import { clockDay, dataClock, logSpan as spanOf, type LogClock } from "../log-clock";
 import { dayWords } from "../case-groups";
 import { isMadeUp } from "../made-up-day";
+import { inCaseWords } from "../spoken";
 import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { keptUnfinishedSlices } from "../case-worth";
@@ -123,7 +124,7 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
       {items.map(([label, value, compare, title]) => (
         <div className="kpi" key={label} title={title}>
           <div className="kpi-value" style={{ "--kpi-chars": value.length } as CSSProperties}>{value}</div>
-          <div className={label === period?.days ? "kpi-label dates" : "kpi-label"}>{label}</div>
+          <div className={label === period?.days ? "kpi-label dates" : "kpi-label"}>{inCaseWords(label)}</div>
           {compare && <div className="kpi-compare">{compare}</div>}
         </div>
       ))}

@@ -3016,6 +3016,14 @@ fieldset.csv-picker-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
 .csv-step-people label span { overflow-wrap: anywhere; }
 .csv-picker-preview th em { color: var(--copper); font-style: normal; }
 .csv-column-picker .query-actions { display: flex; gap: 12px; align-items: center; }
+/* Round LM-C381: one case as the chosen columns read it. */
+.one-case-read { margin: 14px 0 16px; font-size: 13.5px; }
+.one-case-read p { margin: 0 0 7px; }
+.one-case-read ol { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.one-case-read li { display: flex; align-items: center; min-width: 0; }
+.one-case-read li + li::before { content: "→"; margin-right: 8px; color: var(--ink-45); }
+.one-case-read li span { max-width: 22em; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper-raised); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.one-case-read li.left-out span { border-style: dashed; color: var(--muted); }
 
 /* Soundness of a model file, in words (Model files, Petri net analysis). */
 .soundness-verdict {
@@ -3803,6 +3811,8 @@ a.btn-ghost { text-decoration: none; }
 .in-short .in-short-keep, .target-keep { white-space: nowrap; font-size: 13px; }
 .in-short :is(a, .in-short-keep):has(+ .in-short-keep) { margin-right: 10px; }
 .in-short-more { margin: 0; }
+.copy-findings { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 10px; }
+.copy-findings:first-child { margin-left: 0; }
 /* Round QM: how the process goes beside what stands out in it; below it where there is no room. */
 .in-short-parts { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 8px 40px; margin-bottom: 6px; }
 .in-short-parts h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-70); }

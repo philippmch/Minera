@@ -197,6 +197,8 @@ interface Candidate { deed: number; part: LogPart | null; before: number[]; afte
 
 /** Round LM-C305: how near what more cases do must come to what fewer do, and how sure it must be beside that, for it to be told in its place. */
 const AS_MANY_MORE = 0.25, NEARLY_AS_SURE = 0.7;
+/** Round LM-C381: a step nearly all cases go through since some period and hardly any before, or the other way, and the part of the cases that must do a thing, and not do it, on both sides for it to be no part of that step. */
+const ALL_SWAPPED = 0.9, SOME_DO = 0.02;
 /** What cases do more or less often since some period, the clearest first: `most` findings at most, none that the ones before it explain. */
 export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, most: number, least = ERRORS): Slices<ShareChange[]> {
   const count = when.periods.length, size = when.of.length, told = new Uint8Array(size), within = new Map<number, Uint8Array>(), found: ShareChange[] = [], { among = deeds.deeds.length } = deeds;
@@ -273,9 +275,16 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     // Round LM-C305: "79% go through “Request Sent”, 95% before; 21% go through “Cancelled by ILL Staff”, 5% before": the news is what as many more cases come to instead.
     const best = clearest(nearest.gap < 0 && deeds.deeds[nearest.deed].kind === "through" ? pool.filter((item) => item.part === nearest.part && deeds.deeds[item.deed].kind === "through" && item.gap > 0 && item.after[0] === nearest.after[0] && Math.abs(item.gap + nearest.gap) <= AS_MANY_MORE * -nearest.gap && item.weight >= NEARLY_AS_SURE * nearest.weight) : []) ?? nearest;
     if (!(yield* holds(best))) { candidates = candidates.filter((item) => item !== best); continue; }
+    // Round LM-C381: all tickets go through "Triaged" since September, none before: as no case is left without it, nothing that came of it was told, and twice as many
+    // are reopened. What some cases do on both sides of such a change is held against all of them, as if it had not been told.
+    const remade = !best.part && deeds.deeds[best.deed].kind === "through" && Math.abs(best.gap) >= ALL_SWAPPED ? told.slice() : null;
     const there = best.part ? null : yield* whereOf(best), finding = yield* described(best, deeds, when, told);
     found.push(there ? { ...finding, within: { group: there.part.group, shares: there.shares } } : finding);
     if (found.length === most) break;
+    if (remade) {
+      const beside = candidates.filter((item) => item !== best && !item.early && [item.before, item.after].every((side) => { const share = shareOf(item.own, item.deed, side, item.gap < 0); return share >= SOME_DO && share <= 1 - SOME_DO; }));
+      if (beside.length) { told.set(remade); candidates = beside; continue; }
+    }
     // Whoever does what is told does whatever goes with it: another finding must hold for the other cases as well.
     // Round LM-C117: of the same deed it must hold outside the parts it was told of: a take-home assignment only engineers got,
     // and nobody gets any more, was told of the engineers, of those recommended by a colleague, and of all applicants.

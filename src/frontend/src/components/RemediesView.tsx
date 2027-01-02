@@ -11,7 +11,7 @@ import { roundLimit, waitsFoundSlices, type Chains } from "../remedy-effects";
 import { shareText } from "../share-words";
 import { known } from "../slices";
 import type { MineraExport } from "../types";
-import { withUnits } from "../unit-words";
+import { spoken } from "../spoken";
 import { useWorkingHours } from "../working-hours";
 import { logDateOnly } from "../attribute-breakdown";
 import { CardRows } from "./CardRows";
@@ -106,7 +106,7 @@ export function RemediesView({ data, filtered, wholeId, busy = false, fileBase, 
         <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={schedule !== null} steps={data.activities} columns={flat?.columns} table={flat ?? undefined} />
       </div>
       {sentences.length > 0 && told ? <>
-        {sentences.map((line, at) => <p key={at} className="remedies-told" role="status">{line.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}</p>)}
+        {sentences.map((line, at) => <p key={at} className="remedies-told" role="status">{line.map((run, place) => typeof run === "string" ? spoken(run) : <strong key={place}>{spoken(run.b)}</strong>)}</p>)}
         {bars && <CrossBars chart={bars} title={BARS_TITLE} duration={duration} />}
         <p className="filters-hint">It is in the <button type="button" className="link-button" onClick={onShowReport}>report</button> too. The next export of this process says whether it has come about.</p>
       </> : <p className="empty-note" role="status">{kept.length ? all ? "These cases do not have the steps of what is ticked below." : "Counting the cases again…" : "Tick below what could be done differently, and this says what it would have meant for the cases of this log."}</p>}

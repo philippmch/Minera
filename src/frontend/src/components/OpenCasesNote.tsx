@@ -4,6 +4,7 @@ import { ALL_OPEN, endMarkSteps, markAllOpen, markEnd, SOME_OVER, unmarkEnd, use
 import { cutName } from "../display-label";
 import { endsReached, howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { openWords } from "../still-open";
+import { inCaseWords } from "../spoken";
 import { durationCell, longDuration } from "../timing-overview";
 import { numberFormat } from "../types";
 import { saysItIsOver } from "../verdict-words";
@@ -358,7 +359,7 @@ function ToDoNote({ ids, ends, onFilter, busy }: { ids: string[]; /** The steps 
   const one = ids.length === 1;
   return (
     <p className="end-marks-note" role="note" aria-label="Cases without an end yet">
-      {numberFormat.format(ids.length)} case{one ? " has" : "s have"} no end yet and {one ? "does" : "do"} not count in how long cases take.
+      {inCaseWords(`${numberFormat.format(ids.length)} case${one ? "" : "s"}`)} {one ? "has" : "have"} no end yet and {one ? "does" : "do"} not count in how long {inCaseWords("cases")} take.
       {onFilter && <>{" "}<button type="button" className="link-button" disabled={busy} onClick={() => onFilter(ids, false, "cases without an end yet")}>Leave {one ? "it" : "them"} out</button></>}
       {/* Round LM-C368: a list of open orders, the last step of some of which is "Invoiced", reads like one of orders that are done; one whose cases end with "Closed" does not. */}
       {!ends.some(saysItIsOver) && <>{" "}<AllOpen inLine /></>}
