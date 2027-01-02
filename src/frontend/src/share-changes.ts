@@ -716,7 +716,9 @@ export function* kindDeedSlices({ table, running, end }: Pick<LogCases, "table" 
   }).flat().map(({ part }) => part);
   if (!kept.length) return null;
   const fixed = new Set<string>();
-  for (const by of new Set(kept.map((part) => part.by))) { if (yield* fromTheStart(columns.filter((part) => part.by === by), running)) fixed.add(by); }
+  // Round TF: a refusal's reason stands in the case for half a year, until its data is deleted, so those still running had one as often as the others, and "Since Nov 2026 5% of the cases with
+  // Department “Engineering” have Decline reason “Another candidate”, 12% before" was told of applications not decided yet: what comes with a later step is never known from the start.
+  for (const by of new Set(kept.filter((part) => !part.toCome).map((part) => part.by))) { if (yield* fromTheStart(columns.filter((part) => part.by === by), running)) fixed.add(by); }
   const until = new Int32Array(size + 1);
   for (const { cases } of kept) for (const index of cases) until[index + 1]++;
   for (let index = 0; index < size; index++) until[index + 1] += until[index];

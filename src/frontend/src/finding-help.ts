@@ -586,12 +586,19 @@ export function askAhead(wanted: HelpWanted): boolean {
 /** The helpers' work on the log opened last, while there is some: the models of a log are worked out after it (App.tsx). */
 export const helpersDone = (): Promise<void> | null => crew?.done() ?? null;
 
-/** Which of these findings the page had best see to next: one that a helper has found (round PC: it is told at once), else one that none has begun, which the page then does itself, else the first. */
+/** Round TF: the page took what comes first on it, half a second here and there, and then waited two to four for the week, which a helper had begun just before. */
+const longestFirst = <T extends FindingJob>(jobs: readonly T[]): T[] => [...PARTS.filter((job): job is T & (typeof PARTS)[number] => jobs.includes(job as T)), ...jobs.filter((job) => !PARTS.includes(job))];
+/** Round TF: of these one that a helper has found meanwhile. */
+export function foundMeanwhile<T extends FindingJob>(jobs: readonly T[], wanted: HelpWanted): T | undefined {
+  const own = neededNow() ? undefined : crews.get(wanted.traces), settings = own && settingsFor(wanted);
+  return settings ? jobs.find((job) => own.answered(job, settings)) : undefined;
+}
+/** Which of these findings the page had best see to next: one that a helper has found (round PC: it is told at once), else the longest of those none has begun, which the page then does itself, else the first. */
 export function nextFinding<T extends FindingJob>(jobs: readonly T[], wanted: HelpWanted): T {
   const sharing = neededNow() ? undefined : sharings.get(wanted.traces), are = sharing && settingsFor(wanted);
   if (are) return sharing.next(jobs, are);
   const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
-  return (settings && (jobs.find((job) => own.answered(job, settings)) ?? jobs.find((job) => own.takeBack(job, settings)))) ?? jobs[0];
+  return (settings && (jobs.find((job) => own.answered(job, settings)) ?? longestFirst(jobs).find((job) => own.takeBack(job, settings)))) ?? jobs[0];
 }
 
 /** The answer to a question asked, once it is there; undefined where the page finds it itself. */

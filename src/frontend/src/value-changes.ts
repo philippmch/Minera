@@ -25,7 +25,7 @@ import { joinedPart, withRuns } from "./joined-parts";
 import { BY_ITSELF, A_FEW, enoughFor, errorsOfFew, FEWEST, mostlyOthers, sinceWords, SMALLEST, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { besideOddPeriod, oddPeriods, oddText, type PeriodRow } from "./odd-period";
 import type { LogCases } from "./over-time";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
 import { onlyPartedSlices } from "./step-between";
 import { stepsInTurn } from "./side-by-side";
@@ -167,12 +167,15 @@ class Spent {
 
 /** Round OX: the part of a log's cases that must spend time somewhere for it to be asked since when: of 300,000 permits a wait of 150 is not what changed. */
 const A_PART = 0.001;
+const numbersOfCases = sharedSlices<Numbers>();
+/** Round TF: asked for twice among the changes of a log, a third of a second each time on a million events. They live as long as the object `cases`, which is of that one question (findLogChanges). */
+export const timeNumbers = (cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "later">>, measure: SpanMeasure): Slices<Numbers> => numbersOfCases(cases, [measure], () => readTimeNumbers(cases, measure));
 /**
  * The time each case spends at the places most time goes to. Round LM-C219: each time it comes there, on average: once more
  * tickets were reopened twice, "cases typically spend 20 hours between “Resolved” and “Reopened”, 17 before" said that
  * each of those waits had become longer. That steps come again more often is told by itself (share-changes.ts).
  */
-export function* timeNumbers({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, measure: SpanMeasure): Slices<Numbers> {
+function* readTimeNumbers({ table, running, later }: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "later">>, measure: SpanMeasure): Slices<Numbers> {
   const walk = yield* caseTimesWalk(table, measure), size = table.ids.length, count = table.names.length, spent = new Spent((table.names.length + 1) ** 2);
   const keyOf = (from: number | null, to: number) => (from ?? count) * (count + 1) + to;
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => {

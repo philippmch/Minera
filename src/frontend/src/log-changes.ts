@@ -211,7 +211,8 @@ function* withTargets(found: LogChanges, traces: readonly Trace[], given: LogCas
 const saysOnlyOver = ({ column, group }: LogPart): boolean => column && closesCases(group.name.short);
 
 function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[], amount: ChosenAmount | null, periods: GroupOverview | null, alone: ShareChange | null): Slices<LogChanges> {
-  const cases = yield* underNewNames(yield* countedOfSlices(given)), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
+  // Round TF: of its own, as what is worked out more than once below is kept by it (timeNumbers).
+  const cases = { ...yield* underNewNames(yield* countedOfSlices(given)) }, when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return NONE;
   // Round LM-C166: `ended` holds the durations of the cases that did not leave off on the way, where cases do so all along it, and `timed` those cases only.
   const leavers = yield* leaverSlices(cases.table, cases.running), some = <T extends Int16Array | Float64Array>(values: T, none: number): T => leavers ? values.map((value: number, index: number) => leavers.left[index] ? none : value) as T : values;

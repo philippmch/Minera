@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TF, the two-hundred-thirty-fourth usability round: who left and whose cases then lie is told on the first page; 180 dead days are one line, with how long cases would take without them; three false lines are gone
+(big logs/speed/memory line, on TE). Frontend only.
+
+Walked was a company's recruiting as its applicant system writes it (260,000 applications, 1,215,644 events of fourteen months, 11 columns; round-tf/gen_hire.py). Planted: a recruiter who leaves on 14 August and whose candidates lie for three weeks; one who is away in July; one who leaves and hands everything over; Engineering's feedback five days later since April; a bot that refuses applications without a CV since June; seniors in Zurich who decline; referrals; data deleted exactly 180 days after a refusal; a recruiter who begins in May and is slow; a job fair in October. And fourteen logs of the rounds before, TE's quotes above all.
+
+| | before | now |
+|---|---|---|
+| Quotes, who left | nowhere; in the report "Since Aug 2026 cases “Ravi Nair” worked on take 6.6 days longer" of the one who cleared it up | first page: "Ines Kolb did hardly anything but “Lead created” after 28 Aug 2026: 760 cases waited until Ravi Nair went on with them, most from 21 Sep on, typically 22 days instead of 2 days.", with a Keep for them; the other line is gone |
+| Recruiting, who left | nowhere | first page: "Elena Fuchs did nothing after 14 Aug 2026: 251 cases waited until 3 others went on with them, most from 7 Sep on, typically 22 days instead of 1 day." Of the one who handed over nothing is said |
+| Recruiting, the 180 days | two lines, the second "“Data deleted” comes exactly 180 days after “Rejected”, in 50% of the cases that come to it" (the others were refused in the last half year) | one line; it ends "“Data deleted” comes 180 days after “Rejected” at the earliest, and nothing else is done in that time. Without these 180 days cases would take 5.2 days on average instead of 185 days." |
+| Recruiting, who began in May | "After “Screened” by Tim Sauer (43% of the cases), “Data deleted” comes later less often than after the others (76%)." | not said: there was no time for it yet |
+| Recruiting, reasons | "Since Nov 2026 5% of the cases with Department “Engineering” have Decline reason “Another candidate”, 12% before." | not said: these are not decided yet |
+| Recruiting, Mondays | "After “Screened” it is “Phone interview” instead of “Rejected” in 59% of the cases between 8:00 and 10:00 on a Monday" | not said: 41% at any hour, counted in the file |
+| First page from its first line to all lines (4 cores, old and new in turn) | quotes 12.2, 12.3; service desk 15.1, 13.4; recruiting 15.2, 15.3 s | 12.8, 12.4; 14.6, 13.3; 14.7, 13.9 s: half a second at most, as in TE |
+
+Of the other logs twelve read as before, word for word, on a part of each; `par` cannot be read by the harness (its case numbers), before or now.
+
+What changed:
+- who-left.ts (new): whoever does nothing any more, but begin cases or a step or two weeks later, for at least four of their working days and twice their longest pause, while the log goes on. Theirs are the steps they did in four of five of the cases they had been at. Told where ten cases or more lay at such a step, twice as long as usual and a day at least, until others went on with them, or still lie; not where others' cases lay as long at the same steps, nor where a fifth of all left within a week. standstills.ts tells it, report.ts puts it after what changed most.
+- standstills.ts `behindLeaving`: a change of a group's cases that is at least half the time these had lain is not told beside it.
+- waiting-period.ts: a case whose days are not over when the log ends, and which came to nothing else, is not counted among those that do not come to the step. Where 95% of the rest do, it is a set time like any other. report.ts adds it to the line on where cases spend most time in either case, and no longer says that cases through one of the two steps take longer by just those days (`withoutSetTimes`).
+- hands-next.ts `timesOf`: what comes after somebody's work is also compared among the cases of the same time.
+- share-changes.ts: a value that comes with a later step is never known from the start, even if those still running have it as often.
+- combined-causes.ts: of two steps the hour and the weekday alone say when each is done; a pair needs a value or a person as well.
+- finding-help.ts, report-findings.ts: the page does the longest finding no helper has begun, not the first on its list, and tells what the helpers find meanwhile. values-of-an-end.ts stops as soon as a column is clearly given from the start, and value-changes.ts works its times out once for two findings.
+
+Checked: "In short" and the report's sentences before and after on a part of each of fourteen logs, the quotes and the recruiting log also as a whole. In the browser both whole logs opened as a person would: no page error, longest stop 0.28 s before and now, and the Keep button on the new line keeps its 760 and 251 cases. What the false lines said was counted in the file. The whole frontend test run, four lanes, 15 minutes: 18,032 tests in 802 files, all pass; it also covers what TE had left open. After that one rule of who-left.ts was put right (a last day cut short is no stray), and 3,400 tests in the 246 files that read findings pass, with the round's 12 own; the rest was not run again. Type check clean. Sixteen rules were switched off once (round-tf/muttf.py): twelve make a test fail.
+
+Not checked: four rules have no test and were seen on the two large logs only: that a line on who left goes below where it is of few cases, that cases through a step of a set time "take longer" is left out, the reasons that come with a later step, and the least wait of who left (another rule catches the test's case). No CI run for RO to TF, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TF changes no C++. Safari, Firefox, a real phone and a machine with eight cores (a third helper) were not tried. Nine of TA's rules and one wiring of TC's still have no test.
+
+@@MERGE@@
+
+Lessons:
+- Look at the whole log for the strays: of every seventh case none showed the two steps written down for Ines Kolb afterwards, and in all of them that last day came out ten days too late.
+- A share of cases that "do not come to" something must leave out those that cannot have yet. The same mistake made three of the false lines.
+- With three threads at work for 12 s each second saved in one of them is a third of a second for the person: TE said it, and TF measured it again.
+
+Ideas for TG, biggest first: a switch that leaves the days of a set time out of all durations, targets and comparisons ("“Rejected” cases take 185 days", and every average of the recruiting log is those 180 days); among the cases kept because they lay, other set times are seen that are none ("“Rejected” comes 24 days after “Screened” at the earliest", after Keep on Elena Fuchs's line); one product lost on price to one competitor twice as often stands only in the report; who left is only found where the log names people, not where a team or a machine stops; speed only with less work in "changes", "combined" and "week", or with parts of them told earlier: more than four lines never stand there before all is found (`MOST_SO_FAR`); then TE's and TD's.
+
 Round TE, the two-hundred-thirty-third usability round: an offer nobody answers is closed after a fortnight, and the first page says so; seven dead days are told once, with how long cases would take without them; a region whose reminders stopped comes first
 (big logs/speed/memory line, on TD). Frontend only.
 

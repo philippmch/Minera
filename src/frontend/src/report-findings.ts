@@ -18,7 +18,7 @@ import { phaseSheets, phaseStaySlices, type Phase } from "./phases";
 import { casesOfLogSlices, type FlatCases } from "./flat-cases";
 import { caseTargets, countTarget, MISSED, missedPlaces, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
 import { answersLast, askedAfterOf, asksCustomer, ownWaits } from "./asked-after";
-import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
+import { askAhead, foundMeanwhile, helped, nextFinding, type FindingJob } from "./finding-help";
 import { clockPlanSlices } from "./clock-plans";
 import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
 import { heldUpSlices, withoutHeldUp } from "./held-up";
@@ -349,6 +349,8 @@ const differencesOf = ({ few, standstills, newSteps, longer, through, waits, ste
   ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: withoutPairedSkips(skipped, combined ?? []) }), ...(week && { weekTimes: withoutLeftOut(week, combined ?? []) }), ...(queues && { queues }), ...(growing && { growing }),
 });
 
+/** Round TF: how long the page is at a finding of its own before it asks what the helpers have found meanwhile (ms). */
+const LOOKS_UP = 100;
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
 function* foundOf<Find extends Partial<Record<FindingJob, () => Slices<unknown>>>>(find: Find, asked: Omit<FindingsAsked, "breakdowns">, /** Round PC: told after each what there is so far. */ each?: (found: Partial<Differences>) => void) {
   type Found = { [job in keyof Find]: Find[job] extends () => Slices<infer T> ? T : never };
@@ -356,7 +358,15 @@ function* foundOf<Find extends Partial<Record<FindingJob, () => Slices<unknown>>
   while (left.length) {
     const job = nextFinding(left, asked);
     left.splice(left.indexOf(job), 1);
-    found[job] = yield* find[job]!();
+    const work = find[job]!();
+    let step = work.next(), asks = Date.now() + LOOKS_UP;
+    while (!step.done) {
+      // Round TF: what a helper finds while the page is at a long one is told at once.
+      if (each && left.length && Date.now() >= asks) { asks = Date.now() + LOOKS_UP; for (let there = foundMeanwhile(left, asked); there; there = foundMeanwhile(left, asked)) { left.splice(left.indexOf(there), 1); found[there] = yield* find[there]!(); each({ ...found } as Partial<Differences>); } }
+      yield step.value;
+      step = work.next();
+    }
+    found[job] = step.value;
     each?.({ ...found } as Partial<Differences>);
   }
   return found as Found;

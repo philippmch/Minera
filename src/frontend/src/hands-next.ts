@@ -37,6 +37,9 @@
 // every claim now and then do so too. "S. Rossi does “Request documents” in 86% of the cases, the others who decide there in 12%"
 // was said of one like all clerks. Whoever mostly does what somebody never does has another job, and is not held against them.
 //
+// Round TF: who began in May has hardly a case whose data was deleted half a year after a refusal: "After “Screened” by Tim Sauer (43% of the cases), “Data deleted” comes later less
+// often than after the others (76%)" was the time since then. So everybody is held against what the others have among the cases of the same time as well.
+//
 // Round LM-C262: where cases go round in a step (the stops of a delivery round), what comes next counts each time (every-time.ts).
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { RUNNING } from "./case-target";
@@ -87,11 +90,13 @@ const STILL_POSSIBLE = 0.02;
 const MAKES_UP = 0.8;
 /** Where a step comes next that often after everybody else too, that it does so a little more often after one is no finding. */
 const AS_USUAL = 0.8;
+/** Round TF: the parts of the log's time, one for so many cases. */
+const SPANS = { fewest: 4, most: 12, cases: 500 };
 /** Values of a column that are kinds of cases. */
 const MOST_KINDS = 60;
 
 /** `apart`: the systems and those outside (names in small letters), whose work is not held against the staff's; `systems`: those of them that are systems. */
-export function* handsNextSlices({ names, offsets, steps, ids, people, columns }: FlatCases, running: Uint8Array, apart: ReadonlySet<string>, systems: ReadonlySet<string> = new Set()): Slices<HandsNext[]> {
+export function* handsNextSlices({ names, offsets, steps, ends, ids, people, columns }: FlatCases, running: Uint8Array, apart: ReadonlySet<string>, systems: ReadonlySet<string> = new Set()): Slices<HandsNext[]> {
   const width = names.length;
   if (!people || width < 2 || width > MOST_STEPS || people.names.length > MOST_PEOPLE) return [];
   const staff = people.names.map((name) => !apart.has(name)), own = people.names.map((name, who) => staff[who] || systems.has(name)), after = new Int32Array(width * width), size = width * people.names.length, of = new Counts(size), next = new Counts(width * size);
@@ -114,6 +119,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     of.add(doer);
     if (then >= 0) next.add(then * size + doer);
   });
+  let times: { count: number; of: Uint8Array } | null = null;
   const channels = yield* channelsOf();
   // Round LM-C220: whose test of a sample is ready last has no other one follow it, which is not their doing.
   const items = yield* itemStepSlices({ names, offsets, steps }), ofParts = (step: number, then: number) => items[step] === 1 && items[then] === 1;
@@ -548,12 +554,25 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     return is;
   }
 
+  /** Round TF: which part of the log's time each case begins in: of a small log fewer parts, as some of the others' cases must be in each. */
+  function timesOf(): { count: number; of: Uint8Array } {
+    if (times) return times;
+    const size = ids.length, of = new Uint8Array(size), began = (index: number) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN;
+    let first = Infinity, last = -Infinity;
+    for (let index = 0; index < size; index++) { const time = began(index); if (time < first) first = time; if (time > last) last = time; }
+    const count = first < last ? Math.min(SPANS.most, Math.max(SPANS.fewest, Math.floor(size / SPANS.cases))) : 1;
+    if (count > 1) for (let index = 0; index < size; index++) { const time = began(index); if (time >= first) of[index] = Math.min(count - 1, Math.floor(count * (time - first) / (last - first))); }
+    return times = { count, of };
+  }
+
   /** Those whose difference stands on the same kind of cases, by whatever column these are told apart, and (where `walk` says it) after the same step before. */
   function* onSameCases(found: readonly Found[], walk: Walk, every: (step: number, then: number) => number, went: Float64Array): Slices<Found[]> {
     let left = [...found];
     const kindsOf: { count: number; came?: number; at: (index: number, before: number) => number }[] = kindColumns(columns, people!.names, true).filter(({ values }) => values.length <= MOST_KINDS)
       .map((column) => ({ count: column.values.length + 1, came: column.came, at: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 }));
     if (walk !== rightAfter) kindsOf.push({ count: width + 1, at: (_, before) => before });
+    const { count: spans, of: spanOf } = timesOf();
+    if (spans > 1) kindsOf.push({ count: spans, at: (index) => spanOf[index] });
     for (const { count: strata, came, at } of kindsOf) {
       if (!left.length) break;
       const doers = new Map<number, number>(), wanted = new Map<number, number>(), stepsAsked = new Set<number>();

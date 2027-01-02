@@ -501,7 +501,7 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(Math.min(1, Math.max(median, othersMedian) / 100) || 1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
-interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources" | "conformance" | "behavior"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string; /** Round LM-C273: it tells cases far apart, which a line of its kind before it is not to hide. */ strong?: boolean; /** Round LM-C322: it says which cases end otherwise than the rest, not how they all do. */ apart?: true; /** Round RO: it tells the usual path, which can be held against how it should go. */ way?: true; /** Round SF: that all cases take far longer or shorter since then: told before the other changes, however many lines there are. Round SS: that a group leaves out an approval meant for its cases: before whose cases take longer. */ most?: true; /** Round ST: that all but one kind of case go through a step is how the process is laid out, and stands below who leaves one out. */ laid?: true; }
+interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources" | "conformance" | "behavior"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string; /** Round TF: somebody left, whose cases lay: of a few of very many it goes below as well. */ left?: true; /** Round LM-C273: it tells cases far apart, which a line of its kind before it is not to hide. */ strong?: boolean; /** Round LM-C322: it says which cases end otherwise than the rest, not how they all do. */ apart?: true; /** Round RO: it tells the usual path, which can be held against how it should go. */ way?: true; /** Round SF: that all cases take far longer or shorter since then: told before the other changes, however many lines there are. Round SS: that a group leaves out an approval meant for its cases: before whose cases take longer. */ most?: true; /** Round ST: that all but one kind of case go through a step is how the process is laid out, and stands below who leaves one out. */ laid?: true; }
 const SLOW_PART = "Why the slowest cases take so long", OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day", RHYTHM_PART = "Steps that come on a rhythm";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases; /** Round LM-C327: or the parts it names, each to be kept by itself. */ parts?: readonly { name: string; cases: FoundCases }[]; /** Round QN: the main steps of a log whose cases hardly share a path. */ steps?: Pick<MainStepsPaths, "steps" | "without">; /** Round RB: other values the same cases have ("Trade “Damp and mould”", which one contractor does all of), for no other line to tell of them again. */ also?: readonly string[]; /** Round SK: what the cases come to and whose they are, for what comes of it to stand below (stories.ts). */ story?: Story; /** Round TE: the step it says more or fewer of some cases come to. */ about?: number }
@@ -662,8 +662,13 @@ function withoutTheirs(f: ReportFindings): ReportFindings {
 /** Round SA: without what is said with the few already. */
 const withoutFew = (f: ReportFindings): ReportFindings => !f.few?.length ? f : { ...f, ...(f.outcomes ? { outcomes: outcomesBesideFew(f.few, f.outcomes) } : {}), longer: longerBesideFew(f.few, f.longer), waitingLonger: waitsBesideFew(f.few, f.waitingLonger) };
 
+/** Round TF: "Cases going through “Rejected” take longer: typically 180 days, the others 20.9 days" are the 180 days after which the data of refused applicants is deleted, and that is told. */
+const withoutSetTimes = (f: ReportFindings): ReportFindings => !f.setTimes?.length ? f : { ...f, byStep: f.byStep.filter((item) => item.kind === "many" || !f.setTimes!.some(({ from, to, idle, cases, waited }) =>
+  (item.step === from || item.step === to) && 2 * idle >= cases && item.median > item.othersMedian && item.median - waited <= OTHERWISE * item.othersMedian)) };
+const OTHERWISE = 1.25;
+
 function summaryItems(found: ReportFindings): SummaryItem[] {
-  const f = withoutFew(withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutTheirs(withoutKindWays(withWaitsBehind(found)))))))), { data, duration } = f, items: SummaryItem[] = [];
+  const f = withoutSetTimes(withoutFew(withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutTheirs(withoutKindWays(withWaitsBehind(found))))))))), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -780,7 +785,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     lines.forEach((line, at) => { if (at || !along) tell({ view: "compare", kind: slight[at] ? "slight" : "end", ...(at > 0 && { apart: true as const }), ...(strong[at] && { strong: true }) }, line); });
   }
   // Round SS: that one of several was away for a fortnight, which the others saw little of, takes no line from what has changed for good.
-  for (const item of f.standstills ?? []) { tell({ view: "timing", kind: item.whose ? "longer" : "news", part: STANDSTILL_PART }, standstillSentence(item, activityNames, f.clock, duration)); of(casesAt(item.ids, standstillCases(item, activityNames, f.clock), total)); }
+  // Round TF: but that one left for good has: told right after what changed most.
+  const tellStandstill = (item: Standstill) => { tell({ view: "timing", kind: item.whose && !item.whose.left ? "longer" : "news", part: STANDSTILL_PART, ...(item.whose?.left ? { left: true as const } : {}) }, standstillSentence(item, activityNames, f.clock, duration)); of(casesAt(item.ids, standstillCases(item, activityNames, f.clock), total)); };
+  for (const item of f.standstills ?? []) if (!item.whose?.left) tellStandstill(item);
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
   // Round LM-C284: since when they wait longer for it, and who does not, where "What changed" has that: its line is left out here.
   const longer = grows && f.changes?.times.find(({ value, group, median }) => !group && value.kind === "time" && value.to === grows.step && median[1] > median[0]);
@@ -794,7 +801,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round TE: that no quote of one region is followed by a reminder any more, 36% before, stood in the report alone, as three kinds of cases took some days longer: somebody can switch it on again.
   const noneNow = (text: readonly ReportText[]) => { const before = /^Since [^,.;]+? none of the .+? go (?:through|on to) “[^”]*”, (\d+)% before/u.exec(plainText(text))?.[1]; return before !== undefined && Number(before) >= STOPPED; };
   const tellNews = (told: typeof news) => { for (const { first, text, cases, because, slight } of told) { tell(slight ? { ...CHANGED, kind: "slight" } : first && !cases && !because && farChanged || noneNow(text) ? { ...CHANGED, most: true } : CHANGED, text); if (because) causedBy.push({ item: items[items.length - 1], label: because.replace(/^cases with /, "") }); if (cases) of("group" in cases ? casesOfGroup(cases.group, total) : casesAt(cases.places, cases.words, total));  const line = plainText(text), step = /\b(?:fewer|no longer|less often)\b/.test(line) ? -1 : activityNames.findIndex((name) => line.includes(` go through “${name}”`)); if (step >= 0) items[items.length - 1].story = { leads: { step } }; } };
-  tellNews(news.filter(({ first }) => first));
+  const [mainly, ...others] = news.filter(({ first }) => first);
+  if (mainly) tellNews([mainly]);
+  for (const item of f.standstills ?? []) if (item.whose?.left) tellStandstill(item);
+  tellNews(others);
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration, activityNames) : null;
   // Round LM-C176: one case in fifty is for the report.
   if (alone) tell({ view: "resources", ...(f.systems!.work.endsAt !== null || f.systems!.work.without < 0.05 * f.systems!.work.cases ? { kind: "minor" } as const : {}) }, alone);
@@ -913,7 +923,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const setTimes = f.setTimes ?? [], mostWait = items.find(({ at }) => at?.part === "Where cases wait longest");
   for (const item of [...setTimes.filter(({ unanswered }) => !unanswered).slice(0, 1), ...setTimes.filter(({ unanswered }) => unanswered).slice(0, 1)]) {
     const text = waitingPeriodSentence(item, activityNames, duration), found = casesAt(item.ids, waitingPeriodCases(item, activityNames), total);
-    if (mostWait && !item.unanswered && wait && wait.from === activityNames[item.from] && wait.to === activityNames[item.to]) { mostWait.text = [...mostWait.text, " ", ...text.map((run) => typeof run === "string" ? run : run.b)]; mostWait.cases = found; continue; }
+    if (mostWait && wait && wait.from === activityNames[item.from] && wait.to === activityNames[item.to]) { mostWait.text = [...mostWait.text, " ", ...text.map((run) => typeof run === "string" ? run : run.b)]; mostWait.cases = found; continue; }
     // What one in twenty runs into took the line of whose refunds take four days longer.
     tell({ view: "timing", kind: item.unanswered && item.ids.length < SELDOM * item.unanswered.of ? "minor" : "wait", part: PERIOD_PART }, text); of(found);
   }
@@ -1443,7 +1453,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   // Round TA: nor where most of the time goes: that invoices wait for the day they are due, 65% of all the time, stood in the report alone, as six lines told of what is amiss.
   for (const item of [...waiting.slice(0, 1), ...joined]) if (!shown.includes(item)) { const place = shown.reduce((last, { at }, index) => at!.kind === "path" || waits.slice(0, 1).includes(shown[index]) ? index + 1 : last, 0); shown.splice(place || shown.length, 0, item); }
   // Round LM-C259: of 7,554 incidents the first two lines were about 66 and 69 of them, and which way the others go stood below.
-  const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && item.at!.part !== STANDSTILL_PART && item.at!.part !== GROWING_PART && item.at!.part !== HELD_UP_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), others = shown.filter((item) => !few.includes(item)), after = others.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
+  const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && (item.at!.part !== STANDSTILL_PART || item.at!.left) && item.at!.part !== GROWING_PART && item.at!.part !== HELD_UP_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), others = shown.filter((item) => !few.includes(item)), after = others.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
   if (after) shown.splice(0, shown.length, ...others.slice(0, after), ...few, ...others.slice(after));
   // Round SK: whose cases come to a step, and below it what comes of that.
   shown.splice(0, shown.length, ...inStories(shown, all, f.data.variants));

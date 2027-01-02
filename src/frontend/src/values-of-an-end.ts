@@ -12,6 +12,8 @@ import type { Trace } from "./types";
 
 /** The part of a value's cases that must have it only later than their first step, and end with one and the same. Of the cases without any value given so at that end no more than the rest may end there, and that many there must be. */
 const CAME_WITH_ITS_END = 0.9;
+/** Cases looked at before it is asked whether the rest need to be. */
+const A_PART = 4_096;
 
 /** Of each of these lists of cases, which have a value of the column (one of the steps') each: whether that came with the step they end with. */
 export function* givenAsTheyEnd(lists: readonly { key: string; cases: Int32Array }[], traces: readonly Trace[], { offsets, steps, names }: Pick<FlatCases, "offsets" | "steps" | "names">): Slices<boolean[]> {
@@ -20,10 +22,12 @@ export function* givenAsTheyEnd(lists: readonly { key: string; cases: Int32Array
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (offsets[index] < offsets[index + 1]) all[steps[offsets[index + 1] - 1]]++; });
   for (const { key, cases } of lists) {
     const last = new Int32Array(names.length);
-    let later = 0;
-    yield* inChunks(cases.length, (from, to) => { for (let at = from; at < to; at++) { const index = cases[at]; if (offsets[index] === offsets[index + 1]) continue; last[steps[offsets[index + 1] - 1]]++; if (!cellAt(traces[index].events[0], key)) later++; } });
+    let later = 0, sooner = 0;
+    // Round TF: of most columns it is clear after one case in twenty that their values come with the first step.
+    const mayBe = () => cases.length - sooner >= CAME_WITH_ITS_END * cases.length;
+    for (let low = 0; low < cases.length && mayBe(); low += A_PART) yield* inChunks(Math.min(A_PART, cases.length - low), (from, to) => { for (let at = low + from; at < low + to; at++) { const index = cases[at]; if (offsets[index] === offsets[index + 1]) continue; last[steps[offsets[index + 1] - 1]]++; if (!cellAt(traces[index].events[0], key)) later++; else sooner++; } });
     const most = last.reduce((best, count) => Math.max(best, count), 0);
-    ends.push(cases.length > 0 && Math.min(later, most) >= CAME_WITH_ITS_END * cases.length ? { end: last.indexOf(most), most } : null);
+    ends.push(cases.length > 0 && mayBe() && Math.min(later, most) >= CAME_WITH_ITS_END * cases.length ? { end: last.indexOf(most), most } : null);
   }
   // Who cancels says "Too slow" or "Too dear": each of the two is held against those who say neither.
   return ends.map((own, at) => {

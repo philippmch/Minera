@@ -204,7 +204,9 @@ const sameCause = (a: Cause, b: Cause): boolean => "words" in a && "words" in b 
 
 /** Round SX: what is told of the steps that are one of two: of each, and of all of them. */
 const TOLD_EITHER = 1, TOLD_OF_EITHER = 2;
-/** Round SX: who, where and when it is the rarer one of two steps that are done by the same people (either-step.ts). */
+/** Round SX: who, where and when it is the rarer one of two steps that are done by the same people (either-step.ts).
+ * Round TF: the hour and the weekday alone say when each of the two is done, and not what one of them comes to: refusals go out at any hour, and interviews wait for the morning.
+ * "After “Screened” it is “Phone interview” instead of “Rejected” in 59% of the cases between 8:00 and 10:00 on a Monday" was 41% whenever an application was screened. */
 function* eitherCauseSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], columns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
   const inEvents = tellingColumns(breakdowns).filter(({ level }) => level === "event"), told: CombinedCause[] = [];
   for (const either of yield* eitherSteps(traces, table, inEvents.filter(({ perCase }) => !perCase).map(({ key }) => key), yield* kindStepsSlices({ table, running }))) {
@@ -212,7 +214,7 @@ function* eitherCauseSlices(traces: readonly Trace[], { table, running }: Pick<L
     const own = yield* eitherLog(traces, table, either, inEvents.map(({ key }) => key)), read = { ...yield* readCases({ table: own.table, running: new Uint8Array(traces.length) }, measure), ways: [] };
     if (!read.steps.length) continue;
     const kinds = (yield* facetSlices(own.traces, columns, [], own.table, clock, read)).filter(({ picks }) => picks[0]?.cause.kind !== "day"), changing = yield* changingSlices(own.traces, breakdowns, own.table, kinds, read);
-    const pairs = (yield* pairSlices([...kinds, ...changing, ...yield* momentFacetSlices(own.table, read, clock)], read, own.table, clock)).filter(({ causes }) => causes.some((cause) => "step" in cause && cause.step === 1));
+    const pairs = (yield* pairSlices([...kinds, ...changing, ...yield* momentFacetSlices(own.table, read, clock)], read, own.table, clock)).filter(({ causes }) => causes.some((cause) => "step" in cause && cause.step === 1) && !causes.every(({ kind }) => kind === "when"));
     const named = <T extends Cause>(cause: T): T => "step" in cause && cause.step === 1 ? { ...cause, step: either.usual, or: either.rarer } : cause;
     for (const { causes, ids, comes } of [...pairs, ...yield* aloneSlices(changing, kinds, pairs, read, own.table)].slice(0, TOLD_EITHER)) told.push({ causes: causes.map(named) as unknown as CombinedCause["causes"], ids, comes: { ...comes!, step: either.rarer, twin: undefined, last: undefined, instead: { of: either.usual, from: either.from } } });
   }

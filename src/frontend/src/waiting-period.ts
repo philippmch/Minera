@@ -164,17 +164,24 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
   } });
   const unanswered = new Map<number, WaitingPeriod["unanswered"]>();
   for (const item of told) if (item.rare) unanswered.set(item.to, yield* goOn(table, item, dayOf));
-  return told.filter(({ sum, took, ids }) => ids.length >= FEWEST && sum >= WORTH * took).map(({ waits, ids, sum, took, rare, on, ...item }) => ({ ...item, ...(rare && { unanswered: unanswered.get(item.to) }), idle: ids.length, waited: middleOf(ascending(waits.all())), each: sum / item.cases, took: took / item.cases, ids: ids.all() })).sort((a, b) => b.each * b.cases - a.each * a.cases).slice(0, MOST);
+  return told.filter(({ sum, took, ids }) => ids.length >= FEWEST && sum >= WORTH * took).map(({ waits, ids, sum, took, rare, on, ...item }) => ({ ...item, ...(unanswered.get(item.to) && { unanswered: unanswered.get(item.to) }), idle: ids.length, waited: middleOf(ascending(waits.all())), each: sum / item.cases, took: took / item.cases, ids: ids.all() })).sort((a, b) => b.each * b.cases - a.each * a.cases).slice(0, MOST);
 }
 
-/** Round TE: what the cases go on to that come to `from` and never to `to`, and within how many days nearly all of them have. */
-function* goOn({ offsets, steps, ends, names }: FlatCases, { from, to, on }: { from: number; to: number; on: number }, dayOf: (time: number) => number): Slices<NonNullable<WaitingPeriod["unanswered"]>> {
+/**
+ * Round TE: what the cases go on to that come to `from` and never to `to`, and within how many days nearly all of them have. Round TF: nothing where nearly all do come to it: "“Data deleted” comes exactly
+ * 180 days after “Rejected”, in 50% of the cases that come to it" were all but those rejected in the last half year of the log.
+ */
+function* goOn({ offsets, steps, ends, names }: FlatCases, { from, to, days, on }: { from: number; to: number; days: number; on: number }, dayOf: (time: number) => number): Slices<WaitingPeriod["unanswered"]> {
   const size = offsets.length - 1, between = new Int32Array(names.length), next = new Int32Array(names.length), after = new Int32Array(LONGEST + 1);
   let of = 0, ended = 0, others = 0;
   /** The last time a case comes to the one step before the other, and where it does come to that. */
   const walk = (index: number, visit: (began: number, over: number) => void) => { let began = -1, over = -1; for (let at = offsets[index]; at < offsets[index + 1] && over < 0; at++) if (steps[at] === from) began = at; else if (steps[at] === to && began >= 0) over = at; if (began >= 0) visit(began, over); };
+  let newest = -Infinity;
+  yield* inChunks(ends.length, (low, high) => { for (let at = low; at < high; at++) if (ends[at] > newest) newest = ends[at]; });
   const last = new Int32Array(names.length).fill(-1);
   yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) walk(index, (began, over) => {
+    // Round TF: whose days are not over when the log ends, and who came to nothing else, may come to it yet.
+    if (over < 0 && offsets[index + 1] - 1 === began && dayOf(newest) - dayOf(ends[began]) <= days) return;
     of++; if (over < 0) return;
     ended++; for (let at = began + 1; at < over; at++) if (last[steps[at]] !== index) { last[steps[at]] = index; between[steps[at]]++; }
   }); });
@@ -182,6 +189,8 @@ function* goOn({ offsets, steps, ends, names }: FlatCases, { from, to, on }: { f
     if (over >= 0) return;
     for (let at = began + 1; at < offsets[index + 1]; at++) if (between[steps[at]] <= ON_THE_WAY * ended && !Number.isNaN(ends[at])) { others++; next[steps[at]]++; after[Math.min(LONGEST, Math.max(0, dayOf(ends[at]) - dayOf(ends[began])))]++; return; }
   }); });
+  // Round TF: (nearly) all who could have come to it did: then it is a set time as any other, and no end for those who were not answered.
+  if (ended >= ALWAYS * of) return undefined;
   let within = 0, gone = after[0];
   while (within < LONGEST && gone < NEARLY_ALL * others) gone += after[++within];
   const named = [...next.keys()].filter((step) => next[step] >= NAMED * others && next[step] > 0).sort((a, b) => next[b] - next[a]).slice(0, 2);
@@ -215,14 +224,15 @@ export const waitingPeriodCases = ({ from, to, days, unanswered }: WaitingPeriod
 /** "“Assessment written” comes 14 days after “Neighbours notified” at the earliest. In 58% of the cases all else was done by then, typically 5.2 days before: they waited for nothing but these days." */
 export const waitingPeriodSentence = (item: WaitingPeriod, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => {
   const { from, to, days, cases, sooner, idle, waited } = item;
-  if (item.unanswered) return unansweredSentence(item, item.unanswered, names);
+  // Round TF: and what most come to holds their cases up as any other set time does.
+  if (item.unanswered) return [...unansweredSentence(item, item.unanswered, names), ...(cases >= GO_ON * item.unanswered.of ? [weighs(item, duration, `Without these ${days} days such cases`)] : [])];
   const first = `“${names[to]}” comes ${days} days after “${names[from]}” at the earliest`, but = sooner ? `, in all but ${sooner === 1 ? "one case" : `${sooner.toLocaleString("en-US")} cases`}` : "";
   // Round TE: "In 100% of the cases all else was done by then, typically 7 days before" are seven days in which nothing is done.
   if (idle >= NOTHING_ELSE * cases && waited >= NOTHING_ELSE * days * DAY / 1000) return [{ b: first }, `${but}, and nothing else is done in that time.${weighs(item, duration)}`];
-  return [{ b: first }, `${but}. In ${shareText(idle, cases)} of the cases all else was done by then, typically ${duration(waited)} before: they waited for nothing but these days.${weighs(item, duration, "Without waiting for them")}`];
+  return [{ b: first }, `${but}. In ${shareText(idle, cases)} of the cases all else was done by then, typically ${duration(waited)} before: they waited for nothing but these days.${weighs(item, duration, "Without waiting for them cases")}`];
 };
 /** Round TE: how much of the time these cases take the days are: a service desk's tickets "take 9.3 days", and are solved after two. */
-const weighs = ({ days, each, took }: WaitingPeriod, duration: (seconds: number) => string, without = `Without these ${days} days`): string => each >= MUCH_OF_IT * took && took > each ? ` ${without} cases would take ${duration(took - each)} on average instead of ${duration(took)}.` : "";
+const weighs = ({ days, each, took }: WaitingPeriod, duration: (seconds: number) => string, without = `Without these ${days} days cases`): string => each >= MUCH_OF_IT * took && took > each ? ` ${without} would take ${duration(took - each)} on average instead of ${duration(took)}.` : "";
 const NOTHING_ELSE = 0.95;
 const MUCH_OF_IT = 0.3;
 /** Round TE: "“Quote closed” comes exactly 14 days after “Quote sent”, in 10% of the cases that come to it. 95% of the others go on to “Accepted” or “Declined” within 4 days." */

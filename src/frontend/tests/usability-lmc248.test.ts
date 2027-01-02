@@ -49,7 +49,7 @@ describe("round LM-C248: of two people the one after whom the rare thing comes",
   it("is named, not the other after whom it comes less often", () => {
     const cases = Array.from({ length: 800 }, (_, index) => { const who = index % 2, again = who === 1 && index % 8 === 1; return [[0, who], [1, 2], ...(again ? [[2, 2]] : [])]; }), offsets = new Int32Array(cases.length + 1);
     cases.forEach((own, index) => { offsets[index + 1] = offsets[index] + own.length; });
-    const table = { names: NAMES, offsets, steps: Int32Array.from(cases.flat().map(([step]) => step)), ids: cases.map((_, index) => `c${index}`), people: { names: PEOPLE, of: Int32Array.from(cases.flat().map(([, who]) => who)) }, columns: [] } as unknown as FlatCases;
+    const table = { names: NAMES, offsets, steps: Int32Array.from(cases.flat().map(([step]) => step)), ends: Float64Array.from(cases.flat().keys()), ids: cases.map((_, index) => `c${index}`), people: { names: PEOPLE, of: Int32Array.from(cases.flat().map(([, who]) => who)) }, columns: [] } as unknown as FlatCases;
     const told = wholly(handsNextSlices(table, new Uint8Array(cases.length), new Set())).map((item) => plainText(handsNextSentence(item, PEOPLE, NAMES))).filter((text) => text.includes("Scan again"));
     expect(told).toHaveLength(1); expect(told[0]).toContain("more often"); expect(told[0]).toContain("CT-2 (25% of the cases)");
   });

@@ -29,6 +29,7 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 import { inOrder } from "./sorted";
 import { stepMeansSlices } from "./step-means";
 import { middleOf } from "./timing-overview";
+import { whoLeftSlices } from "./who-left";
 
 export interface Standstill {
   step: number;
@@ -44,7 +45,7 @@ export interface Standstill {
    * Round SS: the one person (no `label`) or machine that did not do it, while the others did. `away`: that person did nothing else in the log either.
    * `also`: other steps whose cases waited for the same one in these days.
    */
-  whose?: { label?: string; value: string; away?: true; also?: readonly { step: number; cases: number }[] };
+  whose?: { label?: string; value: string; away?: true; also?: readonly { step: number; cases: number }[]; /** Round TF: that person does nothing any more (who-left.ts): who went on with most of the cases, by how many they were shared, and how many still wait. */ left?: { by?: string; others: number; waiting: number; /** But for a step or two. */ hardly?: true; /** The step that cases still begin with in that name. */ begins?: number } };
   /** How long the cases that came to it meanwhile typically waited, or have waited so far, and all others. */
   waited: number; usual: number;
   /** Those cases, by their places in the log, and how long each waited. */
@@ -214,7 +215,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
       yield;
     }
   }
-  if (!notSince) yield* ofEachOne();
+  if (!notSince) { yield* ofEachOne(); found.push(...yield* whoLeftSlices(table, clock, measure)); }
   found.sort((a, b) => b.weight - a.weight);
   return found;
 
@@ -452,6 +453,11 @@ const restedWords = (step: string, { last, next, still }: Standstill, clock: Log
  * "“Citizen informed” has not been done since 14 Nov 2025: 214 cases wait where it usually comes next, typically for 9 days so far instead of 6 hours." */
 export function standstillSentence(item: Standstill, names: readonly string[], clock: LogClock, duration: (seconds: number) => string): ComparisonText[] {
   const { where, still, by, whose, waited, usual, ids } = item, cases = `${ids.length.toLocaleString("en-US")} cases`;
+  if (whose?.left) {
+    const { by, others, waiting, begins, hardly } = whose.left, little = hardly ? "hardly anything" : "nothing", but = begins === undefined ? "" : ` but “${names[begins]}”`, day = dayWords(clockDay(clock, item.last)), goOn = by ? `${by} went on with them` : `${others > 1 ? `${others} others` : "others"} went on with them`;
+    return still ? [{ b: `${whose.value} has done ${little}${but} since ${day}` }, `: ${cases} that were ${whose.value}’s still wait, typically for ${duration(waited)} so far instead of ${duration(usual)}.`]
+      : [{ b: `${whose.value} did ${little}${but} after ${day}` }, `: ${cases} waited until ${goOn}, most from ${dayWords(clockDay(clock, item.next)).replace(day.slice(-5), "")} on, typically ${duration(waited)} instead of ${duration(usual)}.${waiting ? ` ${waiting.toLocaleString("en-US")} more still wait.` : ""}`];
+  }
   if (whose) {
     const step = `“${stepOf(item, names)}”`, days = daysBetween(clock, item.last, item.next), { also = [] } = whose;
     return [
@@ -475,15 +481,23 @@ export function behindStandstill({ step, ids, waited, usual, whose }: Standstill
  * Round RC: what changed, without the months that were such a pause. "In short" left them out already, and Timing and the report said on one page that
  * cases with Risk “Medium” started in August took 4.9 days longer by the wait for the review, and that the one who does the reviews was away then.
  */
-export function withoutStandstillSpells<C extends { spells?: readonly Parameters<typeof behindStandstill>[1][] } | null | undefined>(changes: C, standstills: readonly Standstill[] | undefined): C {
-  const spells = changes?.spells?.filter((spell) => !standstills?.some((item) => behindStandstill(item, spell)));
-  if (!spells || spells.length === changes!.spells!.length) return changes;
+export function withoutStandstillSpells<C extends { spells?: readonly Parameters<typeof behindStandstill>[1][]; parts?: readonly OfOnesCases[] } | null | undefined>(changes: C, standstills: readonly Standstill[] | undefined): C {
+  const spells = changes?.spells?.filter((spell) => !standstills?.some((item) => behindStandstill(item, spell))), parts = changes?.parts?.filter((part) => !standstills?.some((item) => behindLeaving(item, part)));
+  if ((!spells || spells.length === changes!.spells!.length) && (!parts || parts.length === changes!.parts!.length)) return changes;
   const { spells: _, ...rest } = changes!;
-  return { ...rest, ...(spells.length ? { spells } : {}) } as C;
+  return { ...rest, ...(spells?.length ? { spells } : {}), ...(parts ? { parts } : {}) } as C;
+}
+
+/** A change of the cases of one person, or of any other part. */
+interface OfOnesCases { group: { holds: (index: number) => boolean }; mean: readonly [number, number]; cases: readonly [number, number]; }
+/** Round TF: that since August the cases of whoever took over from somebody who left take 6.6 days longer: most of it is what those cases had lain before. */
+function behindLeaving({ whose, still, ids, waits, usual }: Standstill, { group, mean, cases }: OfOnesCases): boolean {
+  if (!whose?.left || still || !(mean[1] > mean[0])) return false;
+  return 2 * ids.reduce((sum, index, place) => sum + (group.holds(index) ? Math.max(0, waits[place] - usual) : 0), 0) >= (mean[1] - mean[0]) * cases[1];
 }
 
 /** The cases that waited, as a filter names them. */
-export const standstillCases = ({ where, last, next, still, whose, ...item }: Standstill, names: readonly string[], clock: LogClock): string => whose ? `cases that waited for “${stepOf(item, names)}” ${whose.label !== undefined ? `with ${whose.label} “${whose.value}”` : `by ${whose.value}`} ${daysBetween(clock, last, next)}` : `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
+export const standstillCases = ({ where, last, next, still, whose, ...item }: Standstill, names: readonly string[], clock: LogClock): string => whose?.left ? `cases that lay after ${whose.value} did nothing any more` : whose ? `cases that waited for “${stepOf(item, names)}” ${whose.label !== undefined ? `with ${whose.label} “${whose.value}”` : `by ${whose.value}`} ${daysBetween(clock, last, next)}` : `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
 
 export function standstillTable(items: readonly Standstill[], names: readonly string[], working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours";
