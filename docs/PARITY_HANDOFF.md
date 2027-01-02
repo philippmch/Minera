@@ -17502,6 +17502,44 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TC, the two-hundred-thirty-first usability round: what goes on in one process alone is found by all helper threads together, also after a filter; in a log of several processes what only tells them apart is no longer told as a finding, and steps that come one after the other are not "side by side"
+(big logs/speed/memory line, on TB). Frontend only.
+
+Walked was a firm that looks after lifts (130,000 work orders, 1,148,904 events of thirteen months; round-tc/gen_lift.py): planned visits, breakdowns and repairs by the same technicians. Planted: parts of one lift model that come late since May; a depot short of people since June; a controller whose lifts stop again since its update in March; a technician who leaves the safety test out; a limit for quotes lowered in July; basic contracts that wait for the morning; reports signed in the app since September; nobody at home in August. And the ten logs of the rounds before, TA's 1,011,061 invoices above all.
+
+| | before | now |
+|---|---|---|
+| "In one process alone" of 1,011,061 invoices, all there (4 cores) | after 38.1 to 42.0 s | after 33.8 to 35.9 s (38.0 s in one run where all else came 3 s later too), the same text |
+| After keeping the 48,889 cases of the largest button | after 23.4 and 25.5 s | after 20.4 and 21.3 s, the same text |
+| Lifts, repairs | "“Repair done” waits for “Technician on site” and “Part received”, which go on side by side. “Technician on site” is the last of them in 100% of the cases … cases would go on 8.5 days sooner on average." | not said: the technician always comes after the part |
+| Lifts, in short | "100% of the cases with Order type “Repair” that go through both “Part ordered” and “Technician on site” do “Part ordered” first, none of the others" | not said: that is what a repair is |
+| Lifts, the report | "After “Technician on site” it is “Fault found” instead of “Inspection done” in 33% of the cases with Contract “Full service” or “Premium” between 22:00 and 8:00 …" and another one | not said: breakdowns come at night, planned visits do not |
+| Lifts, the report | "40% of the cases with Controller “KX2” and Order type “Breakdown” do “Technician on site” more than once …" beside "… go on to “Called out again”" | only the second |
+
+The other ten logs read as before, word for word.
+
+What changed:
+- finding-help.ts `Sharing`, finding-jobs.ts: whoever is at the findings of one process (a helper thread, or the page on a filtered log) gives those nobody has begun to threads with nothing to do, the longest first, and takes back what nobody has come to. Another thread takes the process's cases out of the log it has (each-process.ts `processCasesSlices`), so no cases are sent. Only what is waited for stands in front of a part: the whole log's findings come first as before.
+- step-spans.ts `ofTheLast`: a step that (nearly) always comes before another one of those a third one waits for is not side by side with it. The order is counted among the cases that wait for them.
+- either-step.ts: which of two steps comes next is not told where one of them belongs to one kind of case (steps-of-a-kind.ts).
+- turned-orders.ts: the column that tells a log's processes apart is not asked for orders of two steps. Keeping one process asks for them there.
+- done-again.ts `byAnotherStep`: a step done again is not told where nearly all who come back to it do so after another step, which is told itself.
+
+Checked: "In short" and the report's sentences before and after on a part of each of eleven logs. In the browser the whole lift log opened as a person would (columns found by themselves, no page error), its breakdowns 390 pixels wide, the largest Keep button of the invoices. A small log written otherwise (a university's office: enrolments, exam appeals and certificates; round-tc/gen_uni.py) lost four false lines to the same rules and kept the five things planted. Seven of the round's rules, each switched off once (round-tc/muttc.py), make a test fail; the one in either-step.ts is tested by itself, but no test notices when combined-causes.ts does not hand it the kinds (seen on the two logs above only), and two that only make the sharing quicker (`begin`, taking back) change no answer, so no test can tell.
+
+The whole frontend test run on the final state, four lanes, 15 minutes: 17,991 tests in 799 files, all pass. Type check clean.
+
+With the import/export line: tried in a copy, not pushed. On the merged state of LM-C373 (round-lm-c373/both.bundle, RO to TA with LM-C355 to LM-C373) TB goes without a conflict, TC has two places in finding-help.ts (the settings of a question, where both lines added one), which round-tc/resolve_tc.py settles. Type check clean but for pdfjs-dist, which was not installed there; 512 tests in 34 files of both lines pass, never run as a whole. Kept as round-tc/both.bundle: fetch both lines' branches (claude/project-thread-mowp3r, claude/project-thread-gvmrwk), then `git fetch both.bundle both`, and merge the next rounds into it.
+
+Not checked: no CI run for RO to TC, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TC changes no C++. Safari, Firefox and a real phone were not tried. Nine of TA's rules still have no test.
+
+Lessons:
+- In a log of several processes ask of each line whether it only says which process a case belongs to. The steps of a repair come in another order than those of a visit, and nobody needs to hear it.
+- What a thread can give away is known before it has got ready itself: letting it give at once took another 1.2 s off (36.8 to 35.5 s).
+- The small log written otherwise (TA's lesson) showed the same kinds of false lines with other steps: the rules hold beyond the log they were made for.
+
+Ideas for TD, biggest first: "In one process alone" is now bounded by the sum of the work, as two helpers do it while the page waits: in the largest process one helper is at it for 20 s, the other joins only after the second largest (10 s), so make "combined", "changes" and "week" themselves cheaper, or let the page take a part where it stays quick to the touch; the basic contracts that wait for the morning are only in the report's differences; "“Admitted” waits for “Documents checked” and “Fee paid”, which go on side by side" where one faculty always pays first and the others always after (gen_uni.py): the order goes by a column, and is no such wait; then TB's and TA's.
+
 Round TB, the two-hundred-thirtieth usability round: the first page of a million events is complete in half the time; that more customers withdraw is told as that and not as their cases getting quicker; shares of those that come to a step count those that end there
 (big logs/speed/memory line, on TA). Frontend only.
 
