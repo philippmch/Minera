@@ -25,7 +25,9 @@ describe("round LM-C310: accounts that are still active", () => {
   it("are not over, and it says how long those took that are", () => {
     showStillOpen({ ids: open, until: open.map(() => null), end: END, seen: true });
     const lines = told();
-    expect(lines.filter((line) => /not over/.test(line))).toEqual([expect.stringMatching(/^150 cases are not over when the file last shows them, so their durations read short: those that are over typically took 2\d\d days\.$/)]);
+    // Round LM-C368: said in one line with how many are, as of every list whose open cases do not count.
+    expect(lines.filter((line) => /still open/.test(line))).toEqual([expect.stringMatching(/^50 of the 200 cases have come to “Cancelled”, typically after 2\d\d days; 150 are still open, half of them for 500 days or longer\.$/)]);
+    expect(lines.filter((line) => /read short/.test(line))).toEqual([]);
     expect(lines.filter((line) => /end with “Active”|stop at a step|probably still/.test(line))).toEqual([]);
   });
 });

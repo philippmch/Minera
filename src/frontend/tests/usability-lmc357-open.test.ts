@@ -119,7 +119,8 @@ describe("round LM-C357: what is said of it", () => {
   });
   it("is read as before where it is no such list", () => {
     expect(note()).not.toContain("only cases that are still open");
-    expect(note()).toContain("still running when the log ends");
+    // Round LM-C368: most of its orders are over, and the others do not count in how long they take.
+    expect(note()).toContain("have no end yet and do not count in how long cases take");
   });
 });
 

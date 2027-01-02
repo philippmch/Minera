@@ -43,8 +43,9 @@ const table = (traces: readonly Trace[]) => wholly(flatCaseSlices(traces, STEPS)
 
 describe("two exports of a process in which nothing changed", () => {
   const cases = processOf(), older = exported(cases, 0, 120);
-  it("are told apart by the cases still open where all of them count", () => {
-    expect(beside(exported(cases, 200, 225), exported(cases, 0, 200), true).said.join(" ")).toMatch(/On average they take [\d.]+ days shorter/);
+  it("take about as long though all of them are held side by side, as the open ones do not count", () => {
+    // Until round LM-C368 they took "days shorter on average", by the cases still open.
+    expect(beside(exported(cases, 200, 225), exported(cases, 0, 200), true).said.join(" ")).toMatch(/^Cases of “new\.csv” take about as long as/);
   });
   it("are alike where the later one is long enough to leave out those begun before and at its end", () => {
     const { compared, note, said } = beside(exported(cases, 120, 240), older);

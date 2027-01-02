@@ -52,10 +52,11 @@ import { ascending } from "./sorted";
 import { passedLastSlices } from "./passed-last";
 import { turnedDownSlices } from "./turned-down";
 import { durationStats } from "./working-hours";
-import { STOPPED } from "./case-target";
+import { RUNNING, STOPPED } from "./case-target";
 import { firstStepsUnknownSlices } from "./under-way";
 import { stillUsualSlices, usualWait } from "./usual-waits";
-import { LISTED_STEPS, toDoSlices } from "./list-to-do";
+import { mayBeListed, toDoSlices } from "./list-to-do";
+import { shownKeptOpen } from "./watched-span";
 import { WENT_WRONG } from "./verdict-words";
 import type { SheetTable } from "./sheet-export";
 import { leaversIn, summarizeDurations, type CaseDuration, type DurationBucket, type DurationSummary } from "./timing-overview";
@@ -316,7 +317,7 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
   // Round MV: worked out once for the views that ask for it.
   return yield* endingsOf(traces, endingsBy(activities, span, measure), () => onceThere(traces, () => endingSlices(traces, activities, span, measure)));
 }
-const endingsOf = sharedSlices<CaseEndings>(), endingsBy = (activities: readonly string[], span: readonly [number, number] | null | undefined, measure?: SpanMeasure) => [activities.join("\u0000"), shownEndMarks(), shownStillOpen(), span?.[0], span?.[1], measure ?? calendarSeconds];
+const endingsOf = sharedSlices<CaseEndings>(), endingsBy = (activities: readonly string[], span: readonly [number, number] | null | undefined, measure?: SpanMeasure) => [activities.join("\u0000"), shownEndMarks(), shownStillOpen(), shownKeptOpen(), span?.[0], span?.[1], measure ?? calendarSeconds];
 /** Round NT: a whole log's span says no more than its cases do: with and without it they were gone through twice. */
 function* spanThatCounts(traces: readonly Trace[], span?: readonly [number, number] | null): Slices<readonly [number, number] | null | undefined> {
   if (span && !(yield* farDateSlices(traces))) { const [first, last] = yield* timesSpan(traces); if (!(span[0] < first || span[1] > last)) return null; }
@@ -443,7 +444,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   yield;
   if (stopped) { const along = dropOffs(traces, activities, early, lasts, lastOnes, withStep, unended); if (along) stopped.along = along; }
   yield;
-  const toDo = !stopped?.along && traces.every((trace) => eventsIn(trace) <= LISTED_STEPS) ? yield* openOfListSlices(traces, activities, new Set([...atEnd?.ids ?? [], ...early.map((c) => traces[c].case_id)])) : null;
+  const toDo = !stopped?.along && (yield* mayBeListed(traces)) ? yield* openOfListSlices(traces, activities, new Map([...(atEnd?.ids ?? []).map((id) => [id, RUNNING] as const), ...early.map((c) => [traces[c].case_id, STOPPED] as const)])) : null;
   yield;
   const asked = askedOf ? { asked: yield* askedNote(traces, activities, askedOf, measure ?? calendarSeconds, farCases) } : {};
   yield;
@@ -468,8 +469,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
 }
 
 /** Round LM-C367: the cases of a list of things to do that are not over; null in any other log. */
-function* openOfListSlices(traces: readonly Trace[], activities: readonly string[], known: ReadonlySet<string>): Slices<string[] | null> {
-  const open = yield* toDoSlices(yield* casesOfLogSlices(traces, activities), Uint8Array.from(traces, ({ case_id }) => Number(known.has(case_id))));
+function* openOfListSlices(traces: readonly Trace[], activities: readonly string[], known: ReadonlyMap<string, number>): Slices<string[] | null> {
+  const open = yield* toDoSlices(yield* casesOfLogSlices(traces, activities), Uint8Array.from(traces, ({ case_id }) => known.get(case_id) ?? 0));
   return open && traces.flatMap(({ case_id }, index) => open[index] ? [case_id] : []);
 }
 

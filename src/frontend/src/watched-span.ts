@@ -28,7 +28,18 @@ export function keptFrom(filters: Pick<FilterOptions, "timeFrom" | "timeMode"> |
   return from === null || Number.isNaN(from) ? null : from;
 }
 
-let shown: number | null = null;
+/** Words that say of a filter by hand that it keeps cases which are not over. */
+export const OPEN_ONES = /\b(?:still (?:open|running)|unfinished|without an end yet)\b/i;
+/**
+ * Round LM-C368: whether `filters` keep nothing but cases that are not over. Of the 93 open tickets of a helpdesk the 21 that were resolved and not closed yet counted as done
+ * once the others were away: "5.8 days median time to the end", "72 cases have no end yet".
+ */
+export const keepsOpenOnes = (filters: Pick<FilterOptions, "keepCaseIds" | "keepCaseIdsText"> | null | undefined): boolean => Boolean(filters?.keepCaseIds?.length && filters.keepCaseIdsText && OPEN_ONES.test(filters.keepCaseIdsText));
+
+let shown: number | null = null, openOnes = false;
 /** Says so of the log on the screen, before anything is worked out from its cases: carried-over.ts goes by it. */
 export function showKeptFrom(from: number | null): void { shown = from; }
 export const shownKeptFrom = (): number | null => shown;
+/** The same of whether all of them are open: none counts as over (list-to-do.ts). */
+export function showKeptOpen(open: boolean): void { openOnes = open; }
+export const shownKeptOpen = (): boolean => openOnes;

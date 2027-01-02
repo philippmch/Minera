@@ -14,7 +14,7 @@ import type { LogCases } from "./over-time";
 import { STOPPED } from "./case-target";
 import { saysItIsOpen } from "./verdict-words";
 import { shareText } from "./share-words";
-import { DONE_ONES, STILL_TO_DO } from "./list-to-do";
+import { DONE_ONES, STILL_TO_DO, toDoSlices } from "./list-to-do";
 import { inChunks, type Slices } from "./slices";
 
 /** The time of all cases by the values of the column that parts it best. */
@@ -33,7 +33,9 @@ export interface OneWay { /** The step the time goes by from, and the one up to 
   /** Round LM-C366: where the cases end with one of several steps ("Done", "Won't Do"), how long it typically takes up to each, most cases first. */
   ends?: readonly { step: number; cases: number; typical: number; /** Whether the others take longer, or less time, beyond luck. */ apart: boolean }[];
   /** Round LM-C366: the cases that came to an end and those that have not yet, and for how long half of the latter have been open (seconds). */
-  over?: { cases: number; open: number; /** Of these, those that lay far longer than the others took when the log ended. */ left: number; openFor: number; /** Places of the open ones. */ ids: Int32Array } }
+  over?: { cases: number; open: number; /** Of these, those that lay far longer than the others took when the log ended. */ left: number; openFor: number; /** Places of the open ones. */ ids: Int32Array; /** Round LM-C368: the steps they stand at, most cases first, where there is more than one. */ stand?: readonly { step: number; cases: number }[] } }
+/** Round LM-C368: the same of a list with more dates a case (list-to-do.ts), and the paths of those that are over, the most common first. */
+export interface LongList extends OneWay { over: NonNullable<OneWay["over"]>; paths: readonly { activities: readonly number[]; cases: number }[] }
 
 /** Steps a case has at most to be one thing that lasts, and cases there are at least. */
 const STEPS = 2, FEWEST = 60;
@@ -82,14 +84,8 @@ export function* oneWaySlices({ table, running, end: logEnd }: LogCases, measure
   const over = { cases: size - openFor.length, open: openFor.length, left, openFor: openFor.length ? medianOf(Float64Array.from(openFor).sort()) : 0, ids: Int32Array.from(openOnes) };
   if (comesTo.size > 1) {
     yield;
-    const all = tookInAll(took, total), longer = (times: Float64Array) => { let count = 0; for (const seconds of times) if (seconds > all.typical) count++; return count; }, slow = longer(took), byEnd: NonNullable<OneWay["ends"]>[number][] = [];
-    for (const step of comesTo) {
-      yield;
-      const own = took.filter((seconds, index) => !Number.isNaN(seconds) && steps[offsets[index + 1] - 1] === step).sort(), cases = own.length;
-      if (cases) byEnd.push({ step, cases, typical: medianOf(own), apart: Math.min(cases, timed - cases) >= fewestOf(timed) && beyondLuck(longer(own), cases, slow - longer(own), timed - cases, errorsAmong(comesTo.size)) });
-    }
-    byEnd.sort((a, b) => b.cases - a.cases);
-    return { from, to, goes: null, with: [], took: all, ends: byEnd, over };
+    const all = tookInAll(took, total);
+    return { from, to, goes: null, with: [], took: all, ends: yield* endsOfSlices(comesTo, took, all, (index) => steps[offsets[index + 1] - 1]), over };
   }
   if (short) return { from, to, goes: null, with: [], took: tookInAll(took, total), over };
   const known = new Set(people?.names ?? []), kinds = [...columns.values()].filter(({ label, values, tells }) => tells && values.length > 1 && !numbers(values) && !saysWhen(label) && !saysInTime(label) && !saysDelay(label) && 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length);
@@ -111,6 +107,49 @@ export function* oneWaySlices({ table, running, end: logEnd }: LogCases, measure
   const causes = kinds.filter((column) => !saysOver(column, running, size) && !saysLate(column)), late = kinds.find(saysLate);
   const goesWith = late && late !== by ? yield* goesWithSlices(size, causes, late, true) : [];
   return { from, to, goes, with: goesWith.length ? goesWith : yield* goesWithSlices(size, causes, by), took: all, over };
+}
+
+/** How many cases come to each end, and how long it typically takes up to there. `took`: NaN for those that are not over. */
+function* endsOfSlices(comesTo: Iterable<number>, took: Float64Array, { cases: timed, typical }: OneWay["took"], endOf: (index: number) => number): Slices<NonNullable<OneWay["ends"]>> {
+  const steps = [...comesTo], longer = (times: Float64Array) => { let count = 0; for (const seconds of times) if (seconds > typical) count++; return count; }, slow = longer(took), byEnd: NonNullable<OneWay["ends"]>[number][] = [];
+  for (const step of steps) {
+    yield;
+    const own = took.filter((seconds, index) => !Number.isNaN(seconds) && endOf(index) === step).sort(), cases = own.length;
+    if (cases) byEnd.push({ step, cases, typical: medianOf(own), apart: Math.min(cases, timed - cases) >= fewestOf(timed) && beyondLuck(longer(own), cases, slow - longer(own), timed - cases, errorsAmong(steps.length)) });
+  }
+  return byEnd.sort((a, b) => b.cases - a.cases);
+}
+
+/**
+ * Round LM-C368: how many cases of a list with more than two dates a case are over, where the others stand and how long those that are over took. Of a helpdesk's tickets with
+ * their first response, the day they were resolved and the day they were closed it was told that "81% of the cases take the most common path", where the others are those still
+ * open, and "Half the cases finish within 7.7 days", where those closed took 9.9. Null in any other log.
+ */
+export function* listedSlices({ table, running, end: logEnd }: LogCases, measure: SpanMeasure): Slices<LongList | null> {
+  const { offsets, steps, ends, ids } = table, size = ids.length, open = yield* toDoSlices(table, running);
+  if (!open) return null;
+  const took = new Float64Array(size).fill(NaN), openFor: number[] = [], openOnes: number[] = [], comesTo = new Set<number>(), begin = new Map<number, number>(), stand = new Map<number, number>(), ways = new Map<string, number>();
+  for (let index = 0; index < size; index++) begin.set(steps[offsets[index]], (begin.get(steps[offsets[index]]) ?? 0) + 1);
+  const [from] = [...begin].reduce((most, own) => own[1] > most[1] ? own : most);
+  let total = 0, left = 0, longest = 0;
+  yield* inChunks(size, (first, to) => { for (let index = first; index < to; index++) {
+    const own = offsets[index], last = offsets[index + 1] - 1, step = steps[last];
+    longest = Math.max(longest, last - own + 1);
+    if (open[index]) { if (running[index] === STOPPED) left++; openOnes.push(index); openFor.push(measure(ends[own], logEnd)); stand.set(step, (stand.get(step) ?? 0) + 1); continue; }
+    comesTo.add(step);
+    const way = steps.subarray(own, last + 1).join();
+    ways.set(way, (ways.get(way) ?? 0) + 1);
+    // One whose first date is missing is over, but nobody knows how long it took.
+    if (steps[own] === from && ends[last] >= ends[own]) { took[index] = measure(ends[own], ends[last]); total += took[index]; }
+  } });
+  if (longest <= STEPS || comesTo.size > MOST_ENDS || !total) return null;
+  yield;
+  const all = tookInAll(took, total), [to] = comesTo, known = openFor.filter((seconds) => !Number.isNaN(seconds)), standing = [...stand].map(([step, cases]) => ({ step, cases })).sort((a, b) => b.cases - a.cases || a.step - b.step);
+  return {
+    from, to, goes: null, with: [], took: all, ...(comesTo.size > 1 ? { ends: yield* endsOfSlices(comesTo, took, all, (index) => steps[offsets[index + 1] - 1]) } : {}),
+    over: { cases: size - openOnes.length, open: openOnes.length, left, openFor: known.length ? medianOf(Float64Array.from(known).sort()) : 0, ids: Int32Array.from(openOnes), ...(standing.length > 1 ? { stand: standing } : {}) },
+    paths: [...ways].map(([way, cases]) => ({ activities: way.split(",").map(Number), cases })).sort((a, b) => b.cases - a.cases),
+  };
 }
 
 /** Of times in order. */
@@ -193,15 +232,34 @@ function lastsSentence({ from, to, took: { cases, total, typical, most }, ends, 
  * Round LM-C366: "330 of the 400 cases have come to “Closed”, 70 are still open, half of them for 12 days or more." A list of tickets said "84% of the cases take the
  * most common path (Created → Closed); the others all take the same other path", which is that they are open. Null where all are over and end alike.
  */
-export function comeToSentence({ from, to, over, ends }: OneWay, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
+export function comeToSentence({ from, to, over, ends, took }: OneWay, names: readonly string[], duration: (seconds: number) => string, /** Round LM-C368: says how long that typically took as well, where no line of its own does. */ after = false): ComparisonText[] | null {
   if (!over || from === to || !over.open && !ends) return null;
   const { cases, open, left, openFor } = over, all = cases + open, number = (value: number) => value.toLocaleString("en-US");
   const named = (ends ?? []).slice(0, (ends?.length ?? 0) > ENDS_NAMED + 1 ? ENDS_NAMED : ENDS_NAMED + 1), rest = (ends ?? []).slice(named.length).reduce((sum, end) => sum + end.cases, 0);
   // 87.5% and 12.5% are "88% and 12%", as how the cases end has it (how-they-end.ts).
   const parts = [...named.map((end, at): ComparisonText[] => [`${shareText(at && ends!.length === 2 ? end.cases - 1e-6 : end.cases, cases)} with “${names[end.step]}”`]), ...(rest ? [[`${shareText(rest, cases)} otherwise`]] : [])];
-  return [{ b: open ? `${number(cases)} of the ${number(all)} cases` : `All ${number(all)} cases` }, ends ? " are over, " : ` ${cases === 1 ? "has" : "have"} come to `,
-    ...(ends ? parts.flatMap((part, at) => [...(at ? [at === parts.length - 1 ? " and " : ", "] : []), ...part]) : [{ b: `“${names[to]}”` }]),
-    ...(open ? ["; ", { b: number(open) }, left ? ` ${open === 1 ? "has" : "have"} no end yet` : ` ${open === 1 ? "is" : "are"} still open`, ...(openFor > 0 ? [open === 1 ? `, for ${duration(openFor)}` : `, half of them for ${duration(openFor)} or longer`] : [])] : []), "."];
+  const typically = after ? [", typically after ", { b: duration(took.typical) }] : [];
+  return [{ b: open ? `${number(cases)} of the ${number(all)} cases` : `All ${number(all)} cases` }, ends ? " are over" : ` ${cases === 1 ? "has" : "have"} come to `,
+    ...(ends ? [...typically, after ? ": " : ", ", ...parts.flatMap((part, at) => [...(at ? [at === parts.length - 1 ? " and " : ", "] : []), ...part])] : [{ b: `“${names[to]}”` }, ...typically]),
+    ...(open ? ["; ", { b: number(open) }, left ? ` ${open === 1 ? "has" : "have"} no end yet` : ` ${open === 1 ? "is" : "are"} still open`, ...(openFor > 0 ? [open === 1 ? `, for ${duration(openFor)}` : `, half of them for ${duration(openFor)} or longer`] : []), ...standText(over, names)] : []), "."];
+}
+/** Steps named of those the open cases stand at. */
+const STAND_NAMED = 3;
+/** ": 58 at “First response time” and 22 at “Resolved”", where more than one is open. */
+function standText({ open, stand }: NonNullable<OneWay["over"]>, names: readonly string[]): ComparisonText[] {
+  if (!stand) return [];
+  const named = stand.slice(0, stand.length > STAND_NAMED + 1 ? STAND_NAMED : STAND_NAMED + 1), rest = open - named.reduce((sum, { cases }) => sum + cases, 0), number = (value: number) => value.toLocaleString("en-US");
+  const parts = [...named.map(({ step, cases }) => `${number(cases)} at “${names[step]}”`), ...(rest ? [`${number(rest)} elsewhere`] : [])];
+  return [`: ${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`];
+}
+/** Round LM-C368: "Of those that are over 73% take the most common path (Received → Quoted → Repaired → Returned); the others all take the same other path." */
+export function overPathSentence({ paths, over }: LongList, pathText: (activities: readonly number[]) => string): ComparisonText[] {
+  const [top] = paths, number = (value: number) => value.toLocaleString("en-US");
+  if (paths.length === 1) return ["All of those that are over ", { b: "took the same path" }, ` (${pathText(top.activities)}).`];
+  let covering = 0, sum = 0;
+  while (sum < 0.8 * over.cases) sum += paths[covering++].cases;
+  return top.cases < 2 ? ["Of those that are over ", { b: "no two take the same path" }, "."] : ["Of those that are over, ", { b: shareText(top.cases, over.cases) }, ` take the most common path (${pathText(top.activities)})`,
+    paths.length === 2 ? "; the others all take the same other path." : covering === paths.length || covering === 1 ? `; the others take ${number(paths.length - 1)} different paths.` : `; ${number(covering)} of their ${number(paths.length)} different paths cover 80%.`];
 }
 /** "All stops together"-like: "The time from “Stopped” to “Running again” adds up to 1,905 hours: 28% of it with Reason “Planned maintenance” (4% of the cases), …" */
 export function timeGoesSentence(way: OneWay, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {

@@ -6,6 +6,7 @@
 
 import { WENT_WRONG } from "./verdict-words";
 import { hardlyAny } from "./least-gap";
+import { OPEN_ONES } from "./watched-span";
 import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
@@ -50,7 +51,7 @@ import { leftOutOverdueText, type OverdueRows } from "./overdue-rows";
 import { setDaysSentence, type SetDays } from "./set-days";
 import { farAheadCases, farAheadSentence, type FarAhead } from "./far-ahead";
 import { itsDaySentence, shortBeforeCases, shortBeforeSentence, type ItsDay, type ShortBefore } from "./before-date";
-import { comeToSentence, goesWithCases, goesWithSentence, timeGoesSentence, type OneWay } from "./one-way";
+import { comeToSentence, goesWithCases, goesWithSentence, overPathSentence, timeGoesSentence, type LongList, type OneWay } from "./one-way";
 import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "./on-plan";
 import { standstillCases, standstillSentence, withoutStandstillSpells, type Standstill } from "./standstills";
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
@@ -290,6 +291,8 @@ export interface ReportFindings {
   setDays?: readonly SetDays[];
   /** Round LM-C275: where the time of a log goes whose cases are all one thing that lasts, and what goes with how far ahead cases began. */
   oneWay?: OneWay | null;
+  /** Round LM-C368: how many of a list's tickets, applicants or purchase requests are over, and where the others stand. */
+  listed?: LongList | null;
   /** Round LM-C326: the column whose values have steps of their own (kind-ways.ts), and what the values that make cases longer go with (value-origins.ts). */
   kindWays?: KindWays | null;
   origins?: ValueOrigins;
@@ -779,12 +782,13 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const goal = along ? null : shopGoal(data);
   if (goal && !endsThere(data, goal.step)) tell({ view: "log", kind: "end" }, shopGoalSentence(goal, activityNames));
   // Round LM-C366: of tickets that are created and closed, how many are, with what, and how many are still open, in one line instead of what their paths and ends say.
-  const comeTo = !stand && f.oneWay ? comeToSentence(f.oneWay, activityNames, duration) : null;
-  const openCases = () => of(casesAt(f.oneWay!.over!.ids, f.oneWay!.over!.left ? "cases without an end yet" : "cases that are still open", total));
+  // Round LM-C368: and of those with more dates, where the open ones stand and which way the others went.
+  const long = stand || f.oneWay ? null : f.listed, way = f.oneWay ?? long, comeTo = !stand && way ? comeToSentence(way, activityNames, duration, long != null) : null;
+  const openCases = () => of(casesAt(way!.over!.ids, way!.over!.left ? "cases without an end yet" : "cases that are still open", total));
   let comeToTold = false;
   if (shownBoard) {
     const slight = slightInShort(shownBoard), strong = strongInShort(shownBoard), lines = endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name));
-    if (comeTo && f.oneWay!.ends && (lines[0]?.[0] === OVER_ONES || lines[0]?.[0] === "")) { if (lines[0][0]) lines[0] = comeTo; comeToTold = true; }
+    if (comeTo && way!.ends && (lines[0]?.[0] === OVER_ONES || lines[0]?.[0] === "")) { if (lines[0][0]) lines[0] = comeTo; comeToTold = true; }
     lines.forEach((line, at) => { if (at || !along) tell({ view: "compare", kind: slight[at] ? "slight" : "end", ...(at > 0 && { apart: true as const }), ...(strong[at] && { strong: true }) }, line); if (line === comeTo) openCases(); });
   }
   for (const item of f.standstills ?? []) { tell({ view: "timing", kind: "news", part: STANDSTILL_PART }, standstillSentence(item, activityNames, f.clock, duration)); of(casesAt(item.ids, standstillCases(item, activityNames, f.clock), total)); }
@@ -833,7 +837,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C218: calls that are one step each: "66% end with “Answered”" is all there is to say of their paths.
   const oneStep = shownBoard !== null && shownBoard !== undefined && !along && data.variants.every(({ activities }) => activities.length < 2);
   if (top && oneStep) { /* Told by how they end. */ }
-  else if (comeTo) { if (!comeToTold) { tell({ view: "log", kind: "path" }, comeTo); openCases(); } }
+  else if (comeTo) {
+    if (!comeToTold) { tell({ view: "log", kind: "path" }, comeTo); openCases(); }
+    if (long) { tell({ view: "log", kind: "minor" }, timeGoesSentence(long, activityNames, duration)); tell({ view: "dfg", kind: "path", part: "Variants" }, overPathSentence(long, (activities) => pathWords(activities.map((id) => activityNames[id] ?? "?"), 8, true))); }
+  }
   else if (top && f.wholePath) { if (f.wholePath !== "untold") {
     const { cases, count: taken, activities, paths, covering } = f.wholePath, every = covering === paths || covering === 1;
     tell({ view: "dfg", kind: "path", part: "Variants" }, taken > 1 ? [
@@ -1350,13 +1357,11 @@ export function besideTheRest({ comparison, duration, filters }: Pick<ReportFind
   // Round LM-C174: that a target is kept as often as by the others is no news, and how often it is kept has a line of its own.
   const shown = lines.filter((line) => !(typeof line.at(-1) === "string" && (line.at(-1) as string).endsWith(", no notable difference."))).slice(0, MOST_BESIDE);
   // Round LM-C367: whoever kept the open ones knows that all of them are open: what else sets them apart is told, if anything does.
-  const openKept = compared.ends.running[0] === compared.groups[0].cases && filters.some((text) => OPEN_KEPT.test(text));
+  // Round LM-C368: nor is it news to whoever left them out that none of the others is.
+  const openKept = [0, 1].some((side) => compared.ends.running[side] === compared.groups[side].cases) && filters.some((text) => OPEN_ONES.test(text));
   const told = openKept ? shown.slice(1).map((line, at) => at ? line : ofThese(line, names[0].words) ?? line) : differenceFirst(shown, names, compared.durationsApart || compared.meansApart);
   return told.map((text, index) => ({ at: { view: index === told.length - 1 ? "compare" : "log" }, text }));
 }
-
-/** Words of a filter that keeps the cases that are not over. */
-const OPEN_KEPT = /\b(?:still (?:open|running)|unfinished|without an end yet)\b/i;
 /** A line of Compare's with the cases it is about by name, where no line before it says whose it is. */
 function ofThese(line: SummaryItem["text"], ours: string): SummaryItem["text"] | null {
   const [run, next, ...others] = line;
@@ -1414,7 +1419,7 @@ function pickShort(f: ReportFindings, without: SummaryItem["text"] | null): { sh
   const plain = kinds("plain"), ends = kinds("end"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...ends.slice(0, 1), ...ends.slice(1).filter(({ at }) => at!.strong).slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...kinds("longer")];
   // Round LM-C288: that 12% do a step more than once, of nobody in particular, stood in the place of whose cases wait four times as long.
   const repeats = all.filter(({ at }) => at!.view === "dfg" && !at!.kind), redone = f.repeats?.by ? [] : repeats;
-  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], ranked = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && !redone.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...redone, ...again, ...kinds("slight")], most = MOST_IN_SHORT - beside.length, shown = ranked.slice(0, most);
+  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], ranked = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && !redone.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...redone, ...again, ...kinds("slight")], most = MOST_IN_SHORT + Number(beside.length === 0 && Boolean(f.listed)) - beside.length, shown = ranked.slice(0, most);
   shown.push(...kinds("longer").filter((item) => !shown.includes(item)).slice(0, BESIDES));
   // Round LM-C288: nor does the usual path, which says how the process goes and not what is amiss, take the place of whose cases differ: one line more for that.
   const figures = [...work, ...repeats, ...kinds("slight"), ...ends, ...waits], left = ranked.find((item) => !shown.includes(item) && !figures.includes(item));

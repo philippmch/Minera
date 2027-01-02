@@ -11,7 +11,7 @@ import { snapshotSlices } from "./csv-snapshots";
 import { unorderedStepsSlices } from "./csv-usual-order";
 import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
 import { showStillOpen } from "./still-open";
-import { showKeptFrom } from "./watched-span";
+import { showKeptFrom, showKeptOpen } from "./watched-span";
 import { showTimeColumns } from "./time-columns";
 import { ownersAsNamed } from "./owner-key";
 import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog, WhoElse } from "./finding-help";
@@ -112,7 +112,7 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     const are = given.get(settings)!;
     if (are.endMarks.join("\u0000") !== shownEndMarks().join("\u0000")) setEndMarks(MARKS, are.endMarks);
     showStillOpen(are.stillOpen ?? null);
-    showKeptFrom(are.keptFrom ?? null);
+    showKeptFrom(are.keptFrom ?? null); showKeptOpen(are.keptOpen ?? false);
     picksGiven(are.picks); showTimeColumns(are.timed);
     let made = prepared.get(settings);
     if (!made) prepared.set(settings, made = prepare(cases, are));

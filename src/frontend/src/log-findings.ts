@@ -3,7 +3,7 @@
 // comes of them), and each took half a minute's work on 860,000 events: a report opened from the Event log began it all
 // again.
 
-import { areUsualColumns, caseSpan, durationStandOutSlices, logStartSource, monthsOfStart, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
+import { areUsualColumns, attributeBreakdownSlices, caseSpan, durationStandOutSlices, logStartSource, monthsOfStart, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { itsDaySlices } from "./before-date";
 import { calendarSeconds } from "./calendar-seconds";
 import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
@@ -73,15 +73,26 @@ const byHelper = <T>(job: FindingJob, asked: FindingsAsked, own: () => Slices<T>
 
 const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), said = sharedSlices<SaidOutcome[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>(), late = sharedSlices<LateOutcome[]>(), atOwn = sharedSlices<OwnStandOut[]>();
 
+/**
+ * Round LM-C368: of a list of things to do, by the cases that are over alone. Who takes twice as long has most of the open tickets too, which are new and counted as done within
+ * no time: among all of them nothing was found of whose closed ones took 17 days, the others' 9.
+ */
+function* longerOfDoneSlices({ traces, breakdowns, activities, measure }: FindingsAsked, open: ReadonlySet<string>): Slices<DurationStandOut[]> {
+  const over = traces.filter(({ case_id }) => !open.has(case_id)), read = new Set(breakdowns.map(({ key, level }) => `${level}:${key}`));
+  return yield* durationStandOutSlices(over, (yield* attributeBreakdownSlices(over, { measure })).filter(({ key, level }) => read.has(`${level}:${key}`)), activities, TOLD, measure);
+}
+
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
   () => byHelper("longer", asked, function* () {
     // Round LM-C278: of cases that last until something ends them, longer ones only began earlier.
     if (casesLast(yield* endingsOf(asked))) return [];
-    const found = yield* withoutItsDate(asked, yield* durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return yield* andHalfway(asked, runningIds(yield* endingsOf(asked))); }, function* () { return leftOffIds(yield* endingsOf(asked)); })), source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
+    const { toDo } = yield* endingsOf(asked), source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
+    const found = yield* withoutItsDate(asked, toDo ? yield* longerOfDoneSlices(asked, new Set(toDo)) : yield* durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return yield* andHalfway(asked, runningIds(yield* endingsOf(asked))); }, function* () { return leftOffIds(yield* endingsOf(asked)); }));
+    const told = yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
     // Round LM-C367: of a list of things to do they are not those that get to the end but those that are over.
-    if ((yield* endingsOf(asked)).toDo) for (const item of found) if (item.reached) item.reached = "over";
-    return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
+    if (toDo) for (const item of told) if (item.step === null) item.reached = "over";
+    return told;
   }));
 
 /**

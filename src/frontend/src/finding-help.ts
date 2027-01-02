@@ -12,7 +12,7 @@ import { amountPicks, type AmountPick } from "./case-amounts";
 import { logClock, sameClock, type LogClock } from "./log-clock";
 import { shownEndMarks } from "./end-marks";
 import { openKey, shownStillOpen, type StillOpen } from "./still-open";
-import { shownKeptFrom } from "./watched-span";
+import { shownKeptFrom, shownKeptOpen } from "./watched-span";
 import { shownTimeColumns, type TimeColumns } from "./time-columns";
 import type { ColumnCount } from "./event-codes";
 import { calendarSeconds } from "./calendar-seconds";
@@ -41,6 +41,8 @@ export interface FindingSettings {
   stillOpen?: StillOpen | null;
   /** Round LM-C355: since when the cases must have been going on that a time frame keeps (watched-span.ts). */
   keptFrom?: number | null;
+  /** Round LM-C368: whether the filters keep nothing but cases that are not over. */
+  keptOpen?: boolean;
   /** What was picked to add up for each value of a column. */
   picks: readonly AmountPick[];
   /** Round LM-C235: the reader's own columns that are a time, or told by one: the same for all that is asked of a log read once. */
@@ -110,8 +112,8 @@ export const WHATEVER: Partial<Record<FindingJob, readonly ("hours" | "endMarks"
   cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], columns1: ["endMarks"], columns2: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"], own: ["endMarks"],
 };
 /** What the answer to a question depends on, as a text; the clock apart. */
-const goesBy = ({ names, logSpan, keptFrom, hours, endMarks, stillOpen, picks, who }: FindingSettings, job: FindingJob): string =>
-  JSON.stringify([names, logSpan, keptFrom ?? null, job === "ends" || picks, job === "hands" && (who ?? null), WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || [endMarks, openKey(stillOpen)]]);
+const goesBy = ({ names, logSpan, keptFrom, keptOpen, hours, endMarks, stillOpen, picks, who }: FindingSettings, job: FindingJob): string =>
+  JSON.stringify([names, logSpan, keptFrom ?? null, keptOpen ?? false, job === "ends" || picks, job === "hands" && (who ?? null), WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || [endMarks, openKey(stillOpen)]]);
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands", "skipped"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers", "own"];
@@ -189,7 +191,7 @@ class Crew {
 
   /** The number of these settings: helpers are told them once. */
   private settingsOf(are: FindingSettings): number {
-    const key = JSON.stringify([are.names, are.logSpan, are.keptFrom ?? null, are.hours, are.endMarks, openKey(are.stillOpen), are.picks, are.who ?? null]);
+    const key = JSON.stringify([are.names, are.logSpan, are.keptFrom ?? null, are.keptOpen ?? false, are.hours, are.endMarks, openKey(are.stillOpen), are.picks, are.who ?? null]);
     const place = this.known.findIndex((other) => other.key === key && sameClock(other.are.clock, are.clock));
     return place >= 0 ? place : this.known.push({ key, are, columns: undefined }) - 1;
   }
@@ -425,7 +427,7 @@ export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogC
   crews.set(traces, own);
   own.traces = traces;
   // What every view of the cases begins with, and the Event log's table.
-  const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), stillOpen: shownStillOpen(), keptFrom: shownKeptFrom(), picks: amountPicks(), timed: shownTimeColumns() };
+  const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), stillOpen: shownStillOpen(), keptFrom: shownKeptFrom(), keptOpen: shownKeptOpen(), picks: amountPicks(), timed: shownTimeColumns() };
   own.makeTable(traces, signal);
   own.expectEnds(traces);
   own.ask("cases", first);
@@ -458,7 +460,7 @@ const countedBy = (traces: readonly Trace[], measure: Measure) => measure === ca
 /** The settings of a question, or null where its time is counted by a function nobody can send. */
 function settingsFor({ traces, activities, logSpan, measure = calendarSeconds, who }: HelpWanted): FindingSettings | null {
   const by = countedBy(traces, measure);
-  return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), stillOpen: shownStillOpen(), keptFrom: shownKeptFrom(), picks: amountPicks(), timed: shownTimeColumns(), who: who ?? null };
+  return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), stillOpen: shownStillOpen(), keptFrom: shownKeptFrom(), keptOpen: shownKeptOpen(), picks: amountPicks(), timed: shownTimeColumns(), who: who ?? null };
 }
 
 /** Different steps up to which what stands out is looked for. */

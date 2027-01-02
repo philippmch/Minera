@@ -6,13 +6,15 @@ import { endsReached, howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED
 import { openWords } from "../still-open";
 import { durationCell, longDuration } from "../timing-overview";
 import { numberFormat } from "../types";
+import { saysItIsOver } from "../verdict-words";
+import { shownKeptOpen } from "../watched-span";
 import { FoldingNote } from "./FoldingNote";
 import { TableExport } from "./TableExport";
 
 const SHOWN_STEPS = 3;
 
 /** Round LM-C358: only its people know whether a file holds the open orders alone, where its times do not say so. */
-const AllOpen = () => <button type="button" className="btn-ghost" onClick={markAllOpen} title="For a list of open orders or tickets, which does not hold those already finished: every case then counts as still open, and nothing is said of how cases end. You can take it back here">All of these cases are still open</button>;
+const AllOpen = ({ inLine = false }: { inLine?: boolean }) => <button type="button" className={inLine ? "link-button" : "btn-ghost"} onClick={markAllOpen} title="For a list of open orders or tickets, which does not hold those already finished: every case then counts as still open, and nothing is said of how cases end. You can take it back here">All of these cases are still open</button>;
 
 /** The words that name the cases the log's time frame cuts short, as the filters say them. */
 export function openCasesText(open: Pick<OpenCases, "end" | "start">): string {
@@ -352,12 +354,14 @@ function AskedNoteLine({ note, duration, onDropSteps, busy }: { note: AskedNote;
 }
 
 /** Round LM-C367: of a list of tickets, tasks or requests "58 cases were probably still running when the log ends: without them a case typically takes 10 days" stood above the line that says how many are open, in a box. */
-function ToDoNote({ ids, onFilter, busy }: { ids: string[]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
+function ToDoNote({ ids, ends, onFilter, busy }: { ids: string[]; /** The steps cases end with. */ ends: readonly string[]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
   const one = ids.length === 1;
   return (
     <p className="end-marks-note" role="note" aria-label="Cases without an end yet">
       {numberFormat.format(ids.length)} case{one ? " has" : "s have"} no end yet and {one ? "does" : "do"} not count in how long cases take.
       {onFilter && <>{" "}<button type="button" className="link-button" disabled={busy} onClick={() => onFilter(ids, false, "cases without an end yet")}>Leave {one ? "it" : "them"} out</button></>}
+      {/* Round LM-C368: a list of open orders, the last step of some of which is "Invoiced", reads like one of orders that are done; one whose cases end with "Closed" does not. */}
+      {!ends.some(saysItIsOver) && <>{" "}<AllOpen inLine /></>}
     </p>
   );
 }
@@ -397,7 +401,8 @@ export function CaseEndNotes({ endings, unsaid, timeText, duration, onFilter, on
 }) {
   const marked = useShownEndMarks();
   // A visit still going on cannot be told from one that left off, as most do.
-  const { toDo } = endings, open = endings.open && !mostStop(endings.stopped) && !toDo ? endings.open : null, stopped = stoppedFiltered || toDo ? null : endings.stopped;
+  // Round LM-C368: nor is it news to whoever keeps the open cases alone that they probably still run, with how long they take "without them".
+  const { toDo } = endings, open = endings.open && !mostStop(endings.stopped) && !toDo && !shownKeptOpen() ? endings.open : null, stopped = stoppedFiltered || toDo ? null : endings.stopped;
   // Round LM-C126: 29 of 4,200 cases, with or without which half the cases take 5.9 days, stood in two boxes with seven
   // buttons before anything else. So few are a line, with all that was said of them behind it.
   const shown = duration ?? durationCell, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total
@@ -407,7 +412,7 @@ export function CaseEndNotes({ endings, unsaid, timeText, duration, onFilter, on
   const stoppedNote = stopped && <StoppedCasesNote unfolded={fewStopped} stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} fileBase={fileBase} />;
   return <>
     {unsaid && !open && !stopped && !toDo && !marked.length && <UnsaidNote unsaid={unsaid} />}
-    {toDo && !toDoTold && <ToDoNote ids={toDo} onFilter={onFilter} busy={busy} />}
+    {toDo && !toDoTold && <ToDoNote ids={toDo} ends={endings.open?.end?.usual ?? endings.stopped?.usual ?? []} onFilter={onFilter} busy={busy} />}
     {!fewOpen && openNote}
     {!fewStopped && stoppedNote}
     {said && <details className="few-case-ends"><summary>{said}</summary>{fewOpen && openNote}{fewStopped && stoppedNote}</details>}

@@ -19,7 +19,7 @@ import { alikeInSize, countsOfCases, onlyBySize } from "./case-counts";
 import { beyondLuck, errorsAmong } from "./chance";
 import { endBehind } from "./ended-otherwise";
 import { toDoSlices } from "./list-to-do";
-import { NO_VALUE } from "./case-columns";
+import { NO_VALUE, saysOutcome } from "./case-columns";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { SlowBeside } from "./slow-where";
 import type { FlatCases } from "./flat-cases";
@@ -44,9 +44,11 @@ import { partedTimesWalk } from "./step-spans";
 import { middleOf } from "./timing-overview";
 import { handsNextSentence, type HandsNext } from "./hands-next";
 import { followsWork, breaksRule, doesStep, doneBy, endsAt, goesOn, hasValue, stillRuns, worthKeeping, type SideCases } from "./side-cases";
+import { OPEN_ONES } from "./watched-span";
 import { whoDidParts, whoDidSlices, type HandShare } from "./who-did";
 import { ascending, inOrder, orderOf } from "./sorted";
 import { namedWithUnit, unitOf } from "./unit-words";
+import { saysItIsOpen, saysItIsOver } from "./verdict-words";
 import { valueByLogSentence, valueByLogTable, type KindsByLog } from "./value-by-log";
 
 /** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
@@ -883,11 +885,13 @@ export function comparisonLines(compared: Comparison, group: Pair<GroupName>, op
   // Round LM-C195: nor "None of them are cases with no Tags" of the cases kept for Tags holding “damp”.
   // Round LM-C269: nor "46% of them are cases with Country “India”, 16% of the cases the filters leave out" of the cases kept for Country “India”, “China” or “USA”.
   const picked = ({ label, value, cases, of, none }: KindShare) => keptBy.some((text) => keepsRange(text, label) || conditionOn(text, label) || !none && text.includes(`${label} “`) && text.includes(`“${value}”`)) || ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(`${label} “`) || text.includes(`${label} holding “`) || none && text.includes(`no ${label}`));
+  // Round LM-C368: nor "90% of them are cases with Status “Done”, 0% of the cases the filters leave out" once those still open are left out.
+  const byOpen = keptBy.some((text) => OPEN_ONES.test(text)), saysSo = ({ label, value, none }: KindShare) => byOpen && (none ? saysOutcome(label) : saysItIsOver(value) || saysItIsOpen(value));
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
     // Round LM-C252: "100% of them are cases with no vendor, 84% of the others" is that none of them waits for one.
     if (kind.none && compared.steps.some(({ step, notable, cases: through }) => notable && step !== options.given && through.every((count, side) => Math.abs(compared.groups[side].cases - count - cases[side]) <= 0.02 * compared.groups[side].cases + 1))) continue;
-    if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind) || ofNumber.has(kind.id)) continue;
+    if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind) || saysSo(kind) || ofNumber.has(kind.id)) continue;
     if (!kinds.some((other) => other.id === kind.id || other.cases[0] === cases[0] && other.cases[1] === cases[1])) kinds.push(kind);
   }
   // Round LM-C133: with the steps only these go through, which need no sentence of their own then.

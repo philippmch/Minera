@@ -393,7 +393,7 @@ import {
   type Tab,
 } from "./app-logic";
 import { dataClock, logSpan, rememberUnnamedZone, type LogClock, zoneUnnamed } from "./log-clock";
-import { keptFrom, showKeptFrom, watchedSpan } from "./watched-span";
+import { keepsOpenOnes, keptFrom, showKeptFrom, showKeptOpen, watchedSpan } from "./watched-span";
 
 /** The choices a file's steps were put together with, as the column picker starts from them. */
 /** How `sampleNotice` begins. */
@@ -573,7 +573,7 @@ export default function App() {
   const partShown = useMemo(() => filtersActive && appliedFilters !== null && leavesOut(appliedFilters), [filtersActive, appliedFilters]);
   const filterWords = useMemo(() => filtersActive && appliedFilters ? describeFilters(appliedFilters) : [], [filtersActive, appliedFilters]);
   // Round LM-C355: of cases cut at the edges of a time frame nothing later is known.
-  const wholeSpan = source?.nearSpan ?? source?.span, watched = useMemo(() => { showKeptFrom(filtersActive ? keptFrom(appliedFilters) : null); return filtersActive ? watchedSpan(wholeSpan, appliedFilters) : wholeSpan; }, [filtersActive, wholeSpan, appliedFilters]);
+  const wholeSpan = source?.nearSpan ?? source?.span, watched = useMemo(() => { showKeptFrom(filtersActive ? keptFrom(appliedFilters) : null); showKeptOpen(filtersActive && keepsOpenOnes(appliedFilters)); return filtersActive ? watchedSpan(wholeSpan, appliedFilters) : wholeSpan; }, [filtersActive, wholeSpan, appliedFilters]);
   const exportNames = useMemo(() => logExportNames(sourceHeader, source?.options), [sourceHeader, source?.options]);
   // Round LM-C14: the filters of the log open before this one, offered on it.
   const [carriedFilters, setCarriedFilters] = useState<CarriedFilters | null>(null);

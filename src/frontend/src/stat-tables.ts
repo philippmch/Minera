@@ -91,7 +91,7 @@ export function oncePathTable(data: MineraExport, { groups }: OncePaths): SheetT
 export function variantTable(data: MineraExport, startDurations?: readonly (DurationStats | null)[] | null): SheetTable {
   const coverage = cumulativeCoverage(data.variants, data.trace_count);
   const durationOf = (variant: MineraExport["variants"][number], index: number) => {
-    const duration = startDurations?.[index] ?? variant.duration;
+    const duration = startDurations?.[index] ?? (variant.activities.length > 1 ? variant.duration : undefined);
     return duration && duration.count > 0 ? duration : undefined;
   };
   const timed = data.variants.some((variant, index) => durationOf(variant, index) !== undefined);

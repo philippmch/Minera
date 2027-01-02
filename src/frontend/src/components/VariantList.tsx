@@ -64,7 +64,8 @@ export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, b
   const variantItem = (index: number) => {
     const variant = data.variants[index];
     const share = variant.count / data.trace_count;
-    const duration = startDurations?.[index] ?? variant.duration;
+    // Round LM-C368: nor "0s" of the tickets nobody has answered yet: one step alone takes no time that is known.
+    const duration = startDurations?.[index] ?? (variant.activities.length > 1 ? variant.duration : undefined);
     return (
       <li className={selected === index ? "variant active" : "variant"} key={index}>
         {/* A button, so the highlight can be toggled from the keyboard too. */}

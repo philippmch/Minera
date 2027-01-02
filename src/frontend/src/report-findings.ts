@@ -29,7 +29,7 @@ import { inHours } from "./where-longer";
 import { calledOffSlices, overdueSlices, ownDateSlices } from "./overdue";
 import { farAheadSlices } from "./far-ahead";
 import { itsDaySlices, shortBeforeSlices } from "./before-date";
-import { oneWaySlices } from "./one-way";
+import { listedSlices, oneWaySlices } from "./one-way";
 import { setDaySlices, withoutSetDays } from "./set-days";
 import { comparisonTables } from "./compare";
 import { ageSheets, duePlanSheets, reportAgeSlices } from "./open-ages";
@@ -387,7 +387,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   // Round LM-C274: where cases just leave off on the way nothing holds them up.
   const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);
   const setDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
-  const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), farAhead = yield* farAheadSlices(yield* seenWholeSlices(inWhole, true), onPlan);
+  const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), listed = oneWay || noProcess(traces) ? null : yield* listedSlices(cases, measure), farAhead = yield* farAheadSlices(yield* seenWholeSlices(inWhole, true), onPlan);
   const itsDays = noProcess(traces) ? [] : yield* itsDaySlices(cases.table, clock, measure), saidSteps = inWhole.table.dates?.size ? yield* withSaidSteps(traces, inWhole.table, inWhole.running, breakdowns) : null, shortBefore = yield* shortBeforeSlices(saidSteps ? { ...inWhole, table: { ...inWhole.table, ...saidSteps.table } } : inWhole, clock, farAhead, saidSteps?.said);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
@@ -423,7 +423,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const { readings, waits: readingWaits, also } = yield* readNumberSlices({ traces, breakdowns, activities: cases.table.names, logSpan: request.logSpan, measure });
   const found = {
     rules, ownApprovals, ownChecks, early, longTails, readings, readingWaits, also, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, ...(owed !== amount ? { owed: owed!.label } : {}), comesNext, openAges,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, listed, farAhead, itsDays, shortBefore, standing, ...(owed !== amount ? { owed: owed!.label } : {}), comesNext, openAges,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
 }
