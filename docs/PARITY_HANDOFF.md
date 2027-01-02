@@ -17502,6 +17502,50 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SW, the two-hundred-twenty-fifth usability round: what a step waits for is told with what only some cases need, and with whose cases wait for it longest; a permit's wait is counted from when it was asked for; nothing more is said of calls that come because a case is late, nor of reasons given as an order is cancelled
+(big logs/speed/memory line, on SV). Frontend only.
+
+Walked was a fibre company's new connections, where the city's permit, the router, the look at the house and, in blocks, the owner's consent go on side by side (90,000 orders, 1,008,741 events of a year; round-sw/gen_fib.py). Planted among others: permits for one part of the town take twice as long since mid April; no big routers for six weeks; customers who wait call, and some cancel; web customers book their appointment themselves since June; one contractor does not come in the afternoon; one technician's lines come back five times as often. And SV's loans, SU's returns, ST's laboratory and SS's claims.
+
+| | before | now |
+|---|---|---|
+| The slow permits | "They spend 1 day more between “Landlord agreed” and “Permit granted” and 1 day more between “Site surveyed” and “Permit granted”." | "They spend 4.7 days more between “Permit requested” and “Permit granted”." |
+| What the appointment waits for | on no page: only blocks need a consent | "“Appointment booked” waits for “Permit granted” and, in 37% of the cases, for “Landlord agreed” as well. Of these “Landlord agreed” is the last in 55%, typically 3.2 days after the other one: if it were there as soon, they would go on 2.4 days sooner on average." |
+| Whose loans wait for the appraisal | not said beside it | "With Appraiser “Norwood” it is in 75%, which costs them 3.8 days on average, the others 1.2 days." |
+| The technician | "After “Visit failed” by Linetec 4 …, “Fault repaired” comes later more often" | "After “Line installed” by Linetec 4 (15% of the cases), “Fault reported” comes later more often than after the others (3%)." |
+| Those who cancel | "Those that do take 13 days less" | not said: who gives up is done sooner |
+| The router that comes late | "4% of the cases go on to “Landlord agreed”, otherwise 37%" | not said: by then the owner had agreed |
+| Waits by column in the report | "from the step before to “Customer called”", on the loans "to “Rate lock extended”" | left out: nobody waits for these |
+| Two changes of different months (loans) | "44% of the cases with Appraiser “Norwood” and without “Income documents received” go through “Rate lock extended”" | not said |
+| On the first page of the whole log | "All cases with Reason “Too slow” go through “Order cancelled”, none of the others." | not said: the reason is asked for as it is cancelled |
+
+What changed:
+- step-spans.ts `Ties`: what comes between two steps is on the way to the second one only if the second comes later when it does. So "Permit requested" and "Permit granted" are a pair though the router and the look at the house always come between them.
+- step-spans.ts `StepJoin.some`: steps only some cases have (one in ten or more) may be waited for too. One the next step is not put off by is left out and the others are looked at again. And no step waits for others that comes when it comes, however late they were.
+- last-of-several.ts `mostOfAll`: the value whose cases lose at least twice as much by the last one as the others do. In the sentence and in two more columns of the workbook's sheet. The last column of the table is "Each case, on average", of those that wait for more than one.
+- late-by-then.ts `asLateWithout`, `onlyWhenLate`: a step is also one that comes because a case is late where cases without it that had waited as long take as long. attribute-breakdown.ts compares no waits to or from such a step. Not one whose cases end elsewhere than the others: a bed is asked for those who stay in hospital.
+- values-of-an-end.ts (new): a value given as a case ends is no part of the log to look for changes in (log-changes.ts), no reason for what came before (combined-causes.ts), nowhere for a difference to lie ("Above all with Reason “Too slow”", outcomes.ts) and nobody who leaves the usual way (usual-lines.ts). It is asked value by value, the reasons of one end together: who cancels says “Too slow” or “Too dear”.
+- share-changes.ts `endElsewhereSlices`, also in share-spells.ts: no "take N less" of cases that end with steps the others hardly end with.
+- same-months.ts `sharesOfSameMonths`: two things together are held against each other month by month, what they do and how long they wait.
+- late-outcomes.ts, hands-next.ts: see the table.
+
+Checked: "In short" and the report's sentences with SV's code and with SW's on a part of each of the five logs: the claims, the returns and the laboratory read as before; on the loans and the connections only what the table shows changed. As fast as before. The whole connections log in the browser: first page, Timing with its Keep button (16,265 cases), the report, and Timing at a phone's width; no stop above 0.4 s.
+usability-sw.test.ts holds 29 tests: a small fibre company, orders that are cancelled with a reason, loans of a slow valuer, and logs in which nothing may be told. Twenty rules were switched off one by one in copies (round-sw/mutsw.py): a test fails for sixteen. None does for two things of different months that go through a step together, for the reason as one of two things, for "take 13 days less" of a change for good (for some months alone there is one), nor for the reason on the first page: these were seen on the big logs, the last in the browser.
+The whole frontend test run on the final sources, four lanes, about ten minutes: 17,871 tests, all pass. An earlier run had found one mistake of the round (usability-lmc248: the bed of the patients who stay, see above). Type check clean.
+
+With the import/export line: tried in a copy on LM-C364 (d7589764, claude/project-thread-ihvi2v), from ST on as written under "Round SS" and "Round SV", each step committed. LM-C364 asks for the one answer in csv-column-guess.ts given under "Round SV" (both constants stay). SW then has one place each in log-changes.ts, broken-rules.ts and usual-lines.ts, which round-sw/resolve_sw.py settles: the import line has a check of its own for values that only write down a step (`writtenForStep`), and both are asked. Type check clean, 534 tests in 34 files of both lines pass. LM-C365 was not there yet.
+
+Not checked: no CI run for RO to SW, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SW changes no C++: ctest and the replay were last run on SM's code, which is the same there. The workbook was not opened in Excel. Safari, Firefox and a real phone were not tried.
+
+Lessons:
+- A rule by columns ("given at the end") must go value by value: "Reason" held those of three steps.
+- "Comes between" is not "on the way to". Ask whether the one is later when the other is.
+- The empty line on "Too slow" was only on the first page in the browser: that page has lines (usual-lines.ts) neither the report nor the harness has. And read it once "Looking for what else stands out" is gone: read too soon, the line seemed to be fixed.
+- Three of the new rules had no test that failed without them, and did nothing on any log: they are out again. The tests written for the others found four more wrong sentences.
+- A first version dropped every value of logs in which all cases end alike. The other logs showed it at once, the walked one never would have.
+
+Ideas for SX, biggest first: one contractor who does not come in the afternoon is not found, only that 1% of the cases with Contractor “Arges” do “Visit failed” more than once, under 1% of the others, as the Slot stands on the step and not on the case; what a step waits for last does not say since when; "87% of the cases with Tariff “Fibre 1000” started in Jan to Feb 2026 went through “Router delivered”, 95% of those before and after" would better say that more were cancelled; "Router ordered" and "Site surveyed" are told as a pair though both follow “Address checked”; waits "from the step before to “Order cancelled”" say when customers give up, not how long they wait for it; the brand whose shoes alone are too small is told of the brand, not of both (SU). Older ones are under "Round SV", "Round SU" and "Round ST".
+
 Round SV, the two-hundred-twenty-fourth usability round: what the next of several steps done side by side waits for is told; a step that only comes because a case is late is no longer called its reason; nobody is said to be stuck who is not
 (big logs/speed/memory line, on SU). Frontend only.
 
