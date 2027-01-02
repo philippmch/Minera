@@ -17502,6 +17502,43 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TB, the two-hundred-thirtieth usability round: the first page of a million events is complete in half the time; that more customers withdraw is told as that and not as their cases getting quicker; shares of those that come to a step count those that end there
+(big logs/speed/memory line, on TA). Frontend only.
+
+Walked was a power supplier's new customers who switch from another one (95,000 switches, 1,019,307 events of thirteen months; round-tb/gen_switch.py). Planted: more smart meters since June; wrong meter numbers from one portal's customers of one old supplier; withdrawals of contracts signed at the door since April; an old supplier that answers slowly since July; a grid operator's system change in February, another one that refuses smart meters; implausible readings of large customers; a wrong night tariff since September. And the nine logs of the rounds before, TA's 1,011,061 invoices above all.
+
+| | before | now |
+|---|---|---|
+| The first page of 1,011,061 invoices, all lines there (4 cores) | after 22 to 26 s | after 12.8 s, the same text; no stop above 0.15 s |
+| Other logs of a million events | not measured | after 10 to 16 s; 3.1 million claims events after 27 s |
+| Contracts signed at the door | first line: "Since Apr 2026 cases with sales channel “Door-to-door” take 3.9 days less … They spend 2.1 days less between “Registration confirmed” and “Supply starts”" | first line: "Since Apr 2026 more of the cases with sales channel “Door-to-door” go through “Withdrawal received” (20%, 6% before), so they take 3.9 days less: 28.1 days on average, 32 days before." |
+| Reminders | second line: "100% of the cases without “Bill disputed” that come to “First payment received” go on to “Payment reminder”, 1% of those with it." (4% do) | not said |
+| Permits in the old town (fib) | on no page | in the report: "Since May 2026 80% of the cases with Area “Old town” go through “Permit granted”, 93% before. Of the other cases 94% do, as before." (customers cancel while the permit takes twice as long) |
+
+The other eight logs read as before.
+
+What changed:
+- log-changes.ts `changesToSend`: what a helper thread finds to have changed never reached the page on a log with people or columns of the steps: since QD a group also carries the function `inEvent`, which cannot be sent, and the page silently found everything again itself, 5 to 7 s on a million events. All functions but `holds` are taken off now.
+- finding-jobs.ts: a helper that fails says so in the console ("A helper thread has no answer for …").
+- skipped-steps.ts: which of two steps comes after the other is counted once for all pairs, not by going through the whole log for each (2.8 to 0.85 s). hands-next.ts, kind-ways.ts: no list made for each event.
+- helping-steps.ts, skipped-steps.ts `branchAt`: cases that end at the step before count among those that come to it.
+- share-changes.ts `byItself`: once a change of all cases was told (fewer are asked for a reading), what changed in a part was asked only among the cases that did not do so, and nobody who withdraws is asked for a reading. A part's change stays when at least half of it is left after what the told one makes of it.
+
+Checked: "In short" and the report's sentences before and after on a part of each of the nine older logs, and on every switch. In the browser: the whole switch log opened as a person would (columns found by themselves), nine views of the invoices one after the other (each within 2 s, no stop above 0.23 s), a Keep button (23,639 cases: 6.4 s). Three small logs written otherwise (a firm that sells filters) read right. Each of the round's five rules that change a sentence or send an answer, switched off once (round-tb/muttb.py), makes a test fail; so do two of the eleven of TA's that had none (`meantToBe`, an order rarely both).
+
+The whole frontend test run, four lanes, 13 minutes: 17,981 tests, one failed: usability-rz's "a step left out" held 24 of 84 cases against the others where 2,000 more had ended at the step before, which is what `branchAt` no longer does; its log now has 60 of those, and the share that had done the step earlier is asked of the cases that go on. Since then 2,491 tests in the 170 files that read findings pass on the last state, the rest not run again, and all ten logs read the same. Type check clean.
+
+With the import/export line: tried in a copy, not pushed. On the merged state of LM-C372 (round-lm-c372/both.bundle, RO to TA with LM-C355 to LM-C372) TB goes without a conflict; type check clean, 191 tests in 13 files of both lines pass, never run as a whole. Kept as round-tb/both.bundle: fetch both lines' branches, then `git fetch both.bundle both`, and merge the next rounds into it.
+
+Not checked: no CI run for RO to TB, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TB changes no C++. Safari, Firefox and a real phone were not tried. Nine of TA's rules still have no test: on nine small logs switching them off changes no sentence, so each needs a log of its own.
+
+Lessons:
+- What falls back in silence is never noticed: everything was right, only slow, for dozens of rounds. Time each helper's job in the real browser (round-tb/open.js), not in node.
+- Where a line says a kind of case has become quicker, look first whether more of them leave.
+- Look a share up in the file by hand: "100%" was of 4%.
+
+Ideas for TC, biggest first: "In one process alone" comes 20 s after the first page where one process holds most of the log, as one helper does it alone; on a filtered log the page does it itself (round-tb: Keep button, 13.7 s); the long jobs of the helpers are "combined", "changes", "week", "waits", "outcomes", and a longest one sets the pace; then TA's: what waited long enough to get a further step leaves the wait before it short; goods taken in late are told as an order of two steps; "take 2.7 days less" where only the first step comes later; set times that changed during the log or hold for a part of the cases; what a step waits for last does not say since when; on Timing four steps in a row that wait for the same two; "with only the second none" where the step is impossible without it; waits "to “Order cancelled”".
+
 Round TA, the two-hundred-twenty-ninth usability round: what waits for a day the case names (an invoice for the day it is due) is told as such, and blamed on nobody; what happens to some comes before how the process is meant to go; months that were slow are told with the whole time, whatever was done meanwhile
 (big logs/speed/memory line, on SZ). Frontend only.
 
