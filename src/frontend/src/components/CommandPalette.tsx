@@ -39,12 +39,12 @@ export function filterCommands(commands: readonly PaletteCommand[], query: strin
   return commands.filter((command) => matchesQuery(query, command.title, command.section, command.detail, command.keywords));
 }
 
-export function CommandPalette({ commands, onClose }: { commands: readonly PaletteCommand[]; onClose: () => void }) {
+export function CommandPalette({ commands, ask, onClose }: { commands: readonly PaletteCommand[]; /** A command made of the words themselves, after all that match them. */ ask?: (query: string) => PaletteCommand | null; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement | null>(null);
   const list = useRef<HTMLUListElement | null>(null);
-  const results = useMemo(() => filterCommands(commands, query), [commands, query]);
+  const results = useMemo(() => { const own = ask?.(query); return [...filterCommands(commands, query), ...(own ? [own] : [])]; }, [commands, ask, query]);
   const baseId = useId();
   const optionId = (index: number) => `${baseId}-option-${index}`;
   // Focus the search on open and hand it back to the opener on close.
@@ -83,7 +83,7 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
         <input
           ref={input}
           className="palette-input"
-          placeholder="Search views and tools…"
+          placeholder={ask ? "Search views and tools, or say what to count…" : "Search views and tools…"}
           aria-label="Search views and tools"
           role="combobox"
           aria-expanded="true"

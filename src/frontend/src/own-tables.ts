@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import { MOST_FIGURES, type FigureSpec, type TableSpec } from "./cross-table";
-import { readStored, writeStored } from "./storage";
+import { readOfTab, readStored, writeOfTab, writeStored } from "./storage";
 
 export const MOST_TABLES = 12;
 const KEY = "minera.ownTables", OTHER_LOGS = 20;
@@ -48,7 +48,7 @@ export function setOwnTables(log: string, tables: readonly TableSpec[]): void {
   for (const listener of listeners) listener();
 }
 /** Forgets the tables read so far (tests start each case from storage). */
-export function resetOwnTables(): void { current = undefined; shown.clear(); }
+export function resetOwnTables(): void { current = undefined; shown.clear(); writeOfTab(TAB, null); }
 export const ownTablesOf = (log: string): readonly TableSpec[] => snapshot().find((other) => other.log === log)?.tables ?? NONE;
 /** The tables kept of `log` and their setter, the same in every view. */
 export function useOwnTables(log: string): [readonly TableSpec[], (next: readonly TableSpec[]) => void] {
@@ -63,7 +63,11 @@ export function followTables(tables: readonly TableSpec[], follow: (name: string
   return tables.some((table) => moved(table) || table.more?.some(moved) || one(table.only) !== table.only) ? tables.map((table) => ({ ...followed(table), ...(table.more ? { more: table.more.map(followed) } : {}), ...(table.only ? { only: one(table.only)! } : {}) })) : tables;
 }
 
-/** The table last looked at of each log while the page is open: there again on coming back to the view. */
-const shown = new Map<string, TableSpec>();
-export const lastTable = (log: string): TableSpec | undefined => shown.get(log);
-export const keepLastTable = (log: string, table: TableSpec): void => { shown.set(log, table); };
+/** The table last looked at of each log while the page is open: there again on coming back to the view. Round LM-C374: the latest after a reload too. */
+const shown = new Map<string, TableSpec>(), TAB = "minera.lastTable";
+export function lastTable(log: string): TableSpec | undefined {
+  const own = shown.get(log);
+  if (own) return own;
+  try { const held = JSON.parse(readOfTab(TAB) ?? "null") as Partial<{ log: string; table: unknown }> | null; return held?.log === log ? readTables([held.table])[0] : undefined; } catch { return undefined; }
+}
+export function keepLastTable(log: string, table: TableSpec): void { shown.set(log, table); writeOfTab(TAB, JSON.stringify({ log, table })); }

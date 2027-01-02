@@ -3817,6 +3817,13 @@ a.btn-ghost { text-decoration: none; }
   .compare-figures td.num { white-space: normal; }
   .compare-table :is(.compare-shares, .compare-gap, th[aria-label="Shares as bars"], th[aria-label="Difference as a bar"]) { display: none; }
 }
+/* Round LM-C374: a table asked for in words. */
+.table-words { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 10px; margin: 0 0 12px; }
+.table-words > .filters-field { flex: 1 1 320px; max-width: 720px; }
+.table-words input { width: 100%; }
+.table-words > .filters-hint { flex: 1 0 100%; margin: 0; }
+.table-words > .filters-hint p { margin: 0 0 4px; }
+.table-words .link-button { margin: 0 10px 0 4px; text-align: left; }
 /* Round LM-C230: tables of one's own. */
 .cross-swap { align-self: end; padding-inline: 12px; }
 .cross-kept .link-button { margin: 0 10px 0 4px; text-align: left; }

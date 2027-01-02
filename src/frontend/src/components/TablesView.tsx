@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { shareText } from "../share-words";
 import { crossChart, mainText } from "../cross-chart";
 import { changeText, changeWords, periodsBack, periodsIn } from "../cross-change";
@@ -10,10 +10,12 @@ import { firstStepTable, stepCaseWords, stepFigureChoices, stepMask, stepNumberC
 import { cellText, countsCases, crossSheets, dimensionName, fewIn, foldedRows, figureAt, figureChoices, figureColumns, figuresOf, figureSteps, numberChoices, valueDimensions, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, startTables, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
 import type { FlatCases } from "../flat-cases";
 import { axisName } from "../period-chart";
-import { exportBaseName } from "../log-csv";
+import { exportBaseName, type LogColumnNames } from "../log-csv";
 import { shownLogName } from "../opened-log-file";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { keepLastTable, lastTable, MOST_TABLES, sameTable, tableKey, useOwnTables } from "../own-tables";
+import { askTables, useTableAsk } from "../table-asks";
+import type { WordsKnown } from "../table-words";
 import type { MineraExport } from "../types";
 import { withUnits } from "../unit-words";
 import { useWorkingHours } from "../working-hours";
@@ -21,13 +23,16 @@ import { AmountSelect } from "./AmountSelect";
 import { CrossBars } from "./CrossBars";
 import { CrossChart } from "./CrossChart";
 import { TableExport } from "./TableExport";
-import { TargetControl } from "./TargetControl";
+import { dueTargetOffered, TargetControl } from "./TargetControl";
+import { TableWords, useWordsRead } from "./TableWords";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { AddColumnButton } from "./AddedColumns";
 import { useCrossTables, useTables } from "./useTables";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 
 const count = (value: number) => value.toLocaleString("en-US"), counted = (value: number) => `${count(value)} case${value === 1 ? "" : "s"}`;
+/** The questions whose table was shown, by log: coming back to the page does not take back what was changed since. */
+const ANSWERED = new Map<string, number>(), isAnswered = (log: string, turn: number) => turn === 0 || ANSWERED.get(log) === turn, markAnswered = (log: string, turn: number) => { ANSWERED.set(log, turn); };
 const HOURS_FIRST: TableSpec = { count: "steps", rows: "", columns: null, show: "booked" };
 /** Rows of the table before "Show all". */
 const SHOWN = 40;
@@ -41,8 +46,8 @@ function Dimensions({ dimensions: all, leaveOut = [], within = false }: { dimens
 }
 
 /** Round LM-C230: the cases counted by any two things at once, with the figure asked for: a pivot table that knows what cases are. Round LM-C231: or their steps counted, or several figures side by side. */
-export function TablesView({ data, filtered, wholeId, busy = false, onFilterCases, onCompareCases, onShowReport }: {
-  data: MineraExport; filtered: boolean; wholeId?: string; busy?: boolean;
+export function TablesView({ data, filtered, wholeId, names, busy = false, onFilterCases, onCompareCases, onShowReport }: {
+  data: MineraExport; filtered: boolean; wholeId?: string; names?: LogColumnNames | null; busy?: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   onCompareCases?: (cell: PickedCell) => void;
   onShowReport?: () => void;
@@ -53,7 +58,9 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   // Round LM-C270: of a time sheet the hours of each person come first, not how many matters were begun.
   const sheet = useMemo(() => Boolean(hoursColumn(traces)?.sheet), [traces]);
   const wanted = picked ?? kept[0] ?? (sheet ? HOURS_FIRST : undefined), bySteps = wanted?.count === "steps";
-  const state = useTables({ data, traces, ready, filtered, wholeId, needed: true, steps: bySteps }), { facts, duration, flat, amount, stepSides } = state, dimensions = bySteps ? stepSides?.dimensions ?? null : state.dimensions;
+  // Round LM-C374: a question in words can be about the steps as well as the cases.
+  const ask = useTableAsk(name), [asking, setAsking] = useState(false), worded = asking || ask !== undefined;
+  const state = useTables({ data, traces, ready, filtered, wholeId, needed: true, steps: bySteps || worded }), { facts, duration, flat, amount, stepSides } = state, dimensions = bySteps ? stepSides?.dimensions ?? null : state.dimensions;
   const firstOf = useCallback((from: readonly Dimension[]) => bySteps ? firstStepTable(from, wanted?.show) : firstTable(from), [bySteps, wanted?.show]);
   // Steps to be counted, and by what is not said yet: `rows` is empty.
   const spec = useMemo(() => wanted?.rows ? wanted : dimensions && firstOf(dimensions), [wanted, dimensions, firstOf]);
@@ -63,6 +70,19 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   const starts = useMemo(() => state.dimensions ? startTables(state.dimensions, { people: (data.resources?.resources.length ?? 0) > 0, steps: data.activities.length }) : [], [state.dimensions, data]);
   /** The table of cases while steps are counted, and the other way round, to go back to. */
   const others = useRef<readonly TableSpec[]>([]);
+  const path = useMemo(() => (data.variants[0]?.activities ?? []).map((id) => data.activities[id].name), [data]);
+  const due = useMemo(() => facts ? dueTargetOffered(facts.table, state.targetSettings) : null, [facts?.table, state.targetSettings]); // eslint-disable-line react-hooks/exhaustive-deps
+  const words = useMemo((): WordsKnown | null => {
+    if (!facts || !state.dimensions) return null;
+    const flatOf = (groups: readonly { items: readonly { id: string; label: string }[] }[]) => groups.flatMap(({ items }) => items), sides = stepSides?.dimensions ?? [];
+    return { dimensions: state.dimensions, stepDimensions: sides, steps: data.activities.map((activity) => activity.name), first: path[0], figures: flatOf(figureChoices(facts, false, state.dimensions)), stepFigures: flatOf(stepFigureChoices(facts, false, sides)),
+      numbers: numberChoices(facts.table.amounts), stepNumbers: stepNumberChoices(facts.table), called: { case: names?.case_id, who: names?.resource }, due: due?.label };
+    // `facts` is made anew each time the page is drawn; what it is made of is not.
+  }, [facts?.table, facts?.targets, facts?.rules, facts?.phases, amount?.label, state.dimensions, stepSides, data.activities, path, names, due]); // eslint-disable-line react-hooks/exhaustive-deps
+  const read = useWordsRead(ask?.text, stepSides ? words : null);
+  // The table of a question is shown once; what is then changed in the menus stays.
+  const answered = useRef(0);
+  useEffect(() => { if (!ask || !read || read.needsTarget || answered.current === ask.turn) return; answered.current = ask.turn; if (read.spec && !isAnswered(name, ask.turn)) { keepLastTable(name, read.spec); setPicked(read.spec); } markAnswered(name, ask.turn); }, [ask, read, name]);
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
   const show = (next: TableSpec) => { if (spec && spec.count !== next.count) others.current = [spec]; keepLastTable(name, next); setPicked(next); };
   const change = (part: Partial<TableSpec>) => {
@@ -115,6 +135,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   return (
     <>
       <section className="panel compare-controls reveal" aria-label="What the table shows">
+        <TableWords asked={ask?.text ?? ""} onAsk={(text) => askTables(name, text)} known={words} waiting={ask !== undefined && !read} read={read && (!read.spec || spec !== null && sameTable(read.spec, spec)) ? read : null} path={path} ids={flat?.ids ?? []} busy={busy} onFocus={() => setAsking(true)} onFilterCases={onFilterCases} onHold={due && ask ? () => { state.setTargets(due.add()); askTables(name, ask.text); } : undefined} />
         {starts.length > 1 && <p className="filters-hint cross-kept">Often asked: {starts.map(({ label, spec: own }) => <button key={label} type="button" className="link-button" aria-current={spec !== null && sameTable(own, spec) || undefined} onClick={() => show(own)}>{label}</button>)}</p>}
         <div className="compare-pick">
           <label className="filters-field"><span className="filters-label">What is counted</span>

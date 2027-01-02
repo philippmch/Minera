@@ -129,6 +129,7 @@ import { TooManySteps } from "./components/TooManySteps";
 import { tooManySteps } from "./finding-help";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
+import { askTables } from "./table-asks";
 import { NoCasesLeft } from "./components/NoCasesLeft";
 import { PanelPicture } from "./components/PanelPicture";
 import { PageSections } from "./components/PageSections";
@@ -2384,7 +2385,9 @@ export default function App() {
       { id: "action:home", title: "Go to start", section: "Navigate", detail: hasOpenData ? "Close the open data and return to the start page (asks first)." : "Return to the start page.", run: requestHome },
     ],
   });
-  const palette = paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />;
+  // Round LM-C374: words that name a step and a column are a table asked for.
+  const tableCommand = (query: string) => data && !mining && query.trim().split(/\s+/).length > 1 ? { id: "action:ask-table", title: `Show a table of “${query.trim()}”`, section: "Log · Tables", detail: "Counted from the steps, columns and values the words name.", run: () => { askTables(shownLogName(data.dataset), query.trim()); selectView("tables"); } } : null;
+  const palette = paletteOpen && <CommandPalette commands={commands} ask={data ? tableCommand : undefined} onClose={() => setPaletteOpen(false)} />;
   const homeConfirmation = confirmHome && (
     <ConfirmDialog
       title="Close the open data?"
@@ -3154,7 +3157,7 @@ export default function App() {
       )}
       {shownTab === "tables" && (
         <main className="layout-log">
-          <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onCompareCases={compareCell} onShowReport={() => selectView("report")} />
+          <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} names={exportNames} busy={mining} onFilterCases={source ? filterCases : undefined} onCompareCases={compareCell} onShowReport={() => selectView("report")} />
         </main>
       )}
       {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} filters={filterWords} onPhases={changePhases} onCondition={source ? addCondition : undefined} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}

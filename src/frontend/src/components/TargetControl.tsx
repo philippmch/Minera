@@ -32,6 +32,12 @@ function OwnLimits({ setting, column, onChange, working }: { setting: TargetSett
  * Round LM-C68: the time cases should finish within, the same on Timing and Compare; the report holds it too.
  * Round LM-C69: also from one step to another, and different by a column. Round LM-C70: or by a date of each case.
  */
+/** The deadline a log names that no target is set by yet, and the targets with it. */
+export function dueTargetOffered(table: FlatCases, settings: readonly TargetSetting[]): { label: string; add: () => readonly TargetSetting[] } | null {
+  const found = settings.length < MOST_TARGETS ? [...table.dates ?? []].find(([id, date]) => !date.begins && date.named && !settings.some((setting) => setting.due === id) && !onlyOfOpen(date)) : undefined;
+  return found ? { label: found[1].label, add: () => withDueTarget(settings, found[0], stepOfDate(found[1], table)) } : null;
+}
+
 export function TargetControl({ settings, onChange, working, steps, columns, table }: {
   /** The first is the whole case's. */
   settings: readonly TargetSetting[]; onChange: (next: readonly TargetSetting[]) => void;
@@ -64,7 +70,7 @@ export function TargetControl({ settings, onChange, working, steps, columns, tab
   const [picked, setPicked] = useState(false), usual = useMemo(() => table ? usualUnit(table) : NO_TARGET.unit, [table]);
   const whole = !picked && settings[0].amount === "" && !settings[0].by && settings[0].unit === NO_TARGET.unit ? { ...settings[0], unit: usual } : settings[0];
   // The log's deadlines no target is set by yet: the first is offered by its name.
-  const dates = [...table?.dates ?? []].filter(([id, { begins }]) => !begins || settings.some((setting) => setting.due === id)), offered = useMemo(() => dates.find(([id, date]) => date.named && !settings.some((setting) => setting.due === id) && !onlyOfOpen(date)), [table, settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dates = [...table?.dates ?? []].filter(([id, { begins }]) => !begins || settings.some((setting) => setting.due === id)), offered = useMemo(() => table ? dueTargetOffered(table, settings) : null, [table, settings]);
   const dueRow = (setting: TargetSetting, place: number) => {
     const { step: held, ...ends } = setting, label = columnLabel(setting.due!);
     return <div key={place} className="timing-working-hours target-control" role="group" aria-label={`${held || "The end of the case"} by ${label}`}>
@@ -100,8 +106,8 @@ export function TargetControl({ settings, onChange, working, steps, columns, tab
         {below(setting, place)}
       </div>;
     })}
-    {settings.length < MOST_TARGETS && offered && <button type="button" className="link-button target-add" title={`How many cases are done by their ${offered[1].label}, and how late the others are; also per month and group on Compare, and in the report`}
-      onClick={() => onChange(withDueTarget(settings, offered[0], stepOfDate(offered[1], table!)))}>Hold cases to their “{offered[1].label}”</button>}
+    {offered && <button type="button" className="link-button target-add" title={`How many cases are done by their ${offered.label}, and how late the others are; also per month and group on Compare, and in the report`}
+      onClick={() => onChange(offered.add())}>Hold cases to their “{offered.label}”</button>}
     {settings.length < MOST_TARGETS && names.length > 1 && <button type="button" className="link-button target-add" title="Such as a first reply within 4 hours: the time from the first time a case reaches one step to the first time it reaches another after it"
       onClick={() => onChange([...settings, { amount: "", unit: "hours", span: ["", ""] }])}>Add a target from one step to another</button>}
   </div>;

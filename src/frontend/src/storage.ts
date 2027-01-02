@@ -41,3 +41,13 @@ export function removeStored(key: string): boolean {
     return false;
   }
 }
+
+/** Round LM-C374: what this tab alone remembers, over a reload; null where the browser keeps nothing. */
+function tabStorage(): Storage | null {
+  try { return typeof sessionStorage === "undefined" ? null : sessionStorage; } catch { return null; }
+}
+export function readOfTab(key: string): string | null { try { return tabStorage()?.getItem(key) ?? null; } catch { return null; } }
+/** Null takes it away. */
+export function writeOfTab(key: string, value: string | null): void {
+  try { if (value === null) tabStorage()?.removeItem(key); else tabStorage()?.setItem(key, value); } catch { /* only a reload would miss it */ }
+}
