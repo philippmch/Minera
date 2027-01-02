@@ -38,13 +38,14 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   onDismiss: () => void;
 }) {
   const offer = useMemo(() => carriedFiltersOffer(carried, { activities, resources, columns, span, dataset, clock, caseIds }), [carried, activities, resources, columns, span, dataset, clock, caseIds]);
-  const same = carried.from === dataset, more = !!carried.setup && (carried.setup.targets.length > 0 || (carried.setup.rules?.length ?? 0) > 0 || (carried.setup.tables?.length ?? 0) > 0 || (carried.setup.phases?.length ?? 0) > 0 || (carried.setup.notes ?? 0) > 0 || carried.setup.compare !== null);
+  const same = carried.from === dataset, more = !!carried.setup && (carried.setup.targets.length > 0 || (carried.setup.rules?.length ?? 0) > 0 || (carried.setup.tables?.length ?? 0) > 0 || (carried.setup.phases?.length ?? 0) > 0 || (carried.setup.notes ?? 0) > 0 || (carried.setup.reviewed ?? 0) > 0 || carried.setup.compare !== null);
   // Round LM-C76: nothing to take over, only a log to compare this one with.
   const nothing = !!carried.setup && !more && !offer.phrases.length;
   // Round LM-C235: nothing but columns that were added.
   const added = offer.filters.addedColumns, onlyColumns = !more && !!added && Object.values(offer.filters).filter((value) => value !== undefined).length === 1;
   // Round LM-C371: or nothing but the notes written on its cases.
-  const onlyNotes = !!carried.setup?.notes && offer.phrases.length === 1 && setupPhrases(carried.setup).length === 1;
+  // Round LM-C373: and who looks into which of them.
+  const notes = carried.setup?.notes ?? 0, reviewed = carried.setup?.reviewed ?? 0, onlyNotes = notes + reviewed > 0 && offer.phrases.length === (notes ? 1 : 0) + (reviewed ? 1 : 0) && setupPhrases(carried.setup!).length === offer.phrases.length;
   const did = more ? "set up" : onlyColumns ? "given columns" : "filtered";
   const button = (label: string, filters: CarriedFilters["filters"], title: string) => (
     <button type="button" className="lifecycle-steps-action" onClick={() => onApply(filters)} title={title}>{label}</button>
@@ -57,7 +58,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   return (
     <div className="lifecycle-steps-notice carried-filters-notice" role="status">
       <p>
-        {nothing ? gone ? <>This is a later list of open cases than <strong>{carried.from}</strong>.</> : <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{onlyNotes ? `${carried.from} has` : same ? `${carried.from} was ${did} before it was opened again:` : `${carried.from} was ${did}:`}</strong>{" "}
+        {nothing ? gone ? <>This is a later list of open cases than <strong>{carried.from}</strong>.</> : <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{onlyNotes ? `${carried.from} ${!reviewed ? "has" : notes ? "was gone through:" : "says"}` : same ? `${carried.from} was ${did} before it was opened again:` : `${carried.from} was ${did}:`}</strong>{" "}
         {onlyColumns ? added.map(({ name }) => `“${name}”`).join(", ") : offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "its settings were changed"}.</>}
         {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : onlyColumns ? ", so cases may have nothing in them" : ""}.</>}
         {gone && <> {gone.gone ? <><strong>{gone.gone.toLocaleString("en-US")}</strong> of the {gone.cases.toLocaleString("en-US")} cases open then {gone.gone === 1 ? "is" : "are"} no longer in it.</> : <>All {gone.cases.toLocaleString("en-US")} cases open then are still in it.</>}</>}
@@ -68,7 +69,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
         {!nothing && moved}
         {nothing ? null : offer.withoutTimeFrame
           ? button(moved ? "Leave out the time frame" : "Apply them without the time frame", offer.withoutTimeFrame, `${as}, leaving out its time frame${shown}`)
-          : !(offer.keepsNothing && moved) && button(onlyNotes ? carried.setup!.notes === 1 ? "Bring it along" : "Bring them along" : more ? `Set this log up the same way${still}` : onlyColumns ? added.length === 1 ? "Add the same column" : "Add the same columns" : `Apply the same filters${still}`, offer.filters, onlyNotes ? `Show your notes on the cases ${dataset} has as well` : `${as}${shown}`)}
+          : !(offer.keepsNothing && moved) && button(onlyNotes ? notes + reviewed === 1 ? "Bring it along" : "Bring them along" : more ? `Set this log up the same way${still}` : onlyColumns ? added.length === 1 ? "Add the same column" : "Add the same columns" : `Apply the same filters${still}`, offer.filters, onlyNotes ? `Show ${[notes && "your notes on", reviewed && "who looks into"].filter(Boolean).join(" and ")} the cases ${dataset} has as well` : `${as}${shown}`)}
         {onKeep && held && held.against === carried.from && held.ids.length > 0 && <button type="button" className="lifecycle-steps-action" onClick={onKeep} title="Filter the log to these cases, on every view">Keep only {held.ids.length === 1 ? "this case" : "these cases"}</button>}
         {onHold && <button type="button" className="lifecycle-steps-action" onClick={onHold.go} title={`Which cases of ${onHold.later} do what no case of ${onHold.earlier} does, take far longer, or go against the rules and targets set on it`}>What is unusual in {onHold.later === dataset ? "this one" : onHold.later}?</button>}
         {onCompare && !gone && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}

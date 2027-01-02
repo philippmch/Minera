@@ -3915,12 +3915,30 @@ a.btn-ghost { text-decoration: none; }
 .case-list-all { font-size: 13px; color: var(--ink-70); }
 .case-list-ask { font-size: 13px; white-space: nowrap; }
 /* Round LM-C371: the reader's own note on a case. */
+.case-note-open { display: block; margin: 4px 0 8px 28px; }
 .case-note { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px 28px; max-width: 72ch; }
 .case-note label { font-size: 13px; color: var(--ink-70); }
 .case-note textarea { field-sizing: content; max-height: 12em; width: 100%; box-sizing: border-box; resize: vertical; padding: 7px 10px; font: inherit; font-size: 14px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
 .case-note textarea:focus { outline: none; border-color: var(--copper); }
 .case-note small { color: var(--copper-deep); }
 .case-noted { margin: 0; padding: 0 12px 9px 34px; font-size: 13px; color: var(--ink-70); white-space: pre-line; overflow-wrap: anywhere; cursor: pointer; }
+/* Round LM-C373: who looks into a case, whether it is settled, and sharing them out. */
+.case-review { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 8px 28px; font-size: 13px; }
+.case-review label { display: inline-flex; align-items: center; gap: 6px; }
+.case-review form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.case-review input[type="text"] { padding: 5px 8px; font: inherit; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.case-review small { color: var(--copper-deep); }
+.case-for { font-size: 12px; color: var(--ink-70); white-space: nowrap; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+.confirm-dialog.share-out { width: min(600px, 100%); }
+.share-out textarea { width: 100%; max-width: none; box-sizing: border-box; resize: vertical; }
+.share-out select { max-width: 100%; }
+.share-out-anew, .save-analysis-cases label { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; }
+.share-out-clear { margin-right: auto; }
+.save-analysis-cases { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.confirm-dialog.save-analysis input[type="radio"], .share-out-anew input { width: auto; flex: none; margin-top: 3px; }
+.save-analysis-cases > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.save-analysis-cases legend { padding: 0; margin-bottom: 8px; }
+.save-analysis-cases small { display: block; margin-top: 2px; font-size: 13px; color: var(--ink-70); }
 .case-notes-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; margin: 0 0 10px; }
 .added-column { white-space: nowrap; }
 .added-columns-line { overflow-wrap: anywhere; }

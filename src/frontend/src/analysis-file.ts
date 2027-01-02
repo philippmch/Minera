@@ -4,6 +4,8 @@
 // and opening that file anywhere shows the log as it was left. The log inside is the file as it was opened, so any
 // zip tool gets it out again.
 import { noteEntries, readCaseNotes, readNoteMarks, type CaseNotes, type NoteMarks } from "./case-notes";
+import { readReview, reviewEntries, type CaseReviews } from "./case-review";
+import { readPartOf, type PartOf } from "./part-analysis";
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
 import { LOGS, type CompareChoice } from "./case-groups";
 import { readRules, type CaseRule } from "./case-rules";
@@ -56,6 +58,9 @@ export interface AnalysisSetup {
   notes?: CaseNotes;
   /** Round LM-C372: when each was written, and by whom. */
   noteMarks?: NoteMarks;
+  /** Round LM-C373: whom its cases were given to and which are settled; and the log it holds only some cases of. */
+  review?: CaseReviews;
+  partOf?: PartOf;
   /** Round LM-C372: who saved it, what they say to whoever opens it, when, and the files it goes back to (itself the last). */
   by?: string;
   message?: string;
@@ -91,7 +96,7 @@ export interface Analysis extends AnalysisSetup { file: File; }
 export const analysisFileName = (base: string): string => `${base} - analysis.zip`;
 
 export async function analysisBlob(analysis: Analysis, now = new Date()): Promise<Blob> {
-  const { file, xesOptions, miningOptions, filters, compare, apart, table, notes, noteMarks, savedAt: _before, ...rest } = analysis;
+  const { file, xesOptions, miningOptions, filters, compare, apart, table, notes, noteMarks, review, savedAt: _before, ...rest } = analysis;
   // The file before it was read together lies in a folder of its own: the two often have one name.
   const before = apart && { ...apart, file: `${BEFORE}${apart.file.name}` };
   const from = table && { ...table, file: `${TABLE}${table.file.name}` };
@@ -100,7 +105,7 @@ export async function analysisBlob(analysis: Analysis, now = new Date()): Promis
     xesOptions: storableOptions(xesOptions), miningOptions: storableOptions(miningOptions), filters: storableOptions(filters ?? undefined) ?? null,
     // Another log beside this one is not in the file.
     compare: compare?.by === LOGS ? null : compare,
-    ...(before ? { apart: before } : {}), ...(from ? { table: from } : {}), ...(notes?.size ? { notes: noteEntries({ notes, marks: noteMarks ?? new Map() }) } : {}),
+    ...(before ? { apart: before } : {}), ...(from ? { table: from } : {}), ...(notes?.size ? { notes: noteEntries({ notes, marks: noteMarks ?? new Map() }) } : {}), ...(review?.size ? { review: reviewEntries(review) } : {}),
   };
   // A log beside a setup of the same name would be one entry over the other.
   const name = file.name === ANALYSIS_ENTRY ? `log-${file.name}` : file.name;
@@ -137,11 +142,11 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
   const made = Array.isArray(value.made) ? value.made.filter((note): note is string => typeof note === "string") : [];
   const columns = Array.isArray(value.columns) ? value.columns.filter((name): name is string => typeof name === "string") : [], chosen = readChosen(value.chosen);
   const zones = readKeptZones(value.zones), savedAt = Date.parse(text(value.saved) ?? ""), by = text(value.by)?.trim(), message = text(value.message)?.trim(), lineage = readSavedFiles(value.lineage), steps = Array.isArray(value.steps) ? value.steps.filter((name): name is string => typeof name === "string") : [];
-  const table = isPlain(value.table) ? value.table : {}, tablePath = text(table.file), tableChosen = readChosen(table.chosen);
+  const review = readReview(value.review), partOf = readPartOf(value.partOf), table = isPlain(value.table) ? value.table : {}, tablePath = text(table.file), tableChosen = readChosen(table.chosen);
   return {
     ...(tablePath?.startsWith(TABLE) && tableChosen ? { from: { path: tablePath, chosen: tableChosen } } : {}),
     ...(columns.length ? { columns, ...(chosen ? { chosen } : {}) } : {}),
-    ...(calendar ? { calendar } : {}), ...(by ? { by } : {}), ...(message ? { message } : {}), ...(Number.isNaN(savedAt) ? {} : { savedAt }), ...(lineage.length ? { lineage } : {}), ...(steps.length ? { steps } : {}),
+    ...(review.size ? { review } : {}), ...(partOf ? { partOf } : {}), ...(calendar ? { calendar } : {}), ...(by ? { by } : {}), ...(message ? { message } : {}), ...(Number.isNaN(savedAt) ? {} : { savedAt }), ...(lineage.length ? { lineage } : {}), ...(steps.length ? { steps } : {}),
     ...(pick ? { pick } : {}), ...(made.length ? { made } : {}), ...(zones ? { zones } : {}),
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),

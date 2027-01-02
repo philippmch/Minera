@@ -17,6 +17,7 @@ import { ownTablesSection, SLIDE_PERIODS, withOwnTables } from "../own-tables-re
 import { useOwnTables } from "../own-tables";
 import { noteAuthors, useCaseNotes, useNoteMarks } from "../case-notes";
 import { myName } from "../handover";
+import { useReview } from "../case-review";
 import { caseNotesSection } from "../case-notes-report";
 import { reportDocx } from "../report-docx";
 import { reportPptx } from "../report-pptx";
@@ -125,7 +126,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const usual = useUsualWay({ data, requests: many ? null : checks, traces, ready, logEnd: logSpan?.[1] ?? null, clock: findings?.clock ?? null, small });
   // Round QM: the groups of Clustering.
   const groups = useGroupsSection({ data, available: checks !== null && !many, traces, ready, small }), asking = [usual, groups];
-  const noted = useCaseNotes(shownLogName(data.dataset)), noteMarks = useNoteMarks(shownLogName(data.dataset)), notesPart = useMemo(() => ready ? caseNotesSection(noted, traces, tables.duration, tables.schedule?.measure, noteAuthors({ notes: noted, marks: noteMarks }, myName())) : null, [noted, noteMarks, ready, traces, tables.duration, tables.schedule]);
+  const noted = useCaseNotes(shownLogName(data.dataset)), noteMarks = useNoteMarks(shownLogName(data.dataset)), reviews = useReview(shownLogName(data.dataset)), notesPart = useMemo(() => ready ? caseNotesSection(noted, traces, tables.duration, tables.schedule?.measure, noteAuthors({ notes: noted, marks: noteMarks }, myName()), reviews) : null, [noted, noteMarks, reviews, ready, traces, tables.duration, tables.schedule]);
   const sections = useMemo(() => findings && !waiting ? withSection(withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null), notesPart) : null, [notesPart, held, findings, many, waiting, own, usual.section, groups.section]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,

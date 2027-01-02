@@ -51,6 +51,17 @@ export interface CaseTableOptions {
   notes?: ReadonlyMap<string, string>;
   /** Round LM-C372: who wrote each, where some came with somebody else's analysis: a column beside them. */
   notesBy?: ReadonlyMap<string, string> | null;
+  /** Round LM-C373: whom the cases were given to and which are settled (case-review.ts): a column each where there is any. */
+  reviews?: ReadonlyMap<string, { who?: string; done?: boolean }>;
+}
+export const WHO_HEADER = "Who looks into it", SETTLED_HEADER = "Settled";
+const reviewed = new WeakMap<object, readonly [given: boolean, settled: boolean]>();
+/** Whether any case was given to somebody, and any settled. */
+function reviewColumns(reviews: CaseTableOptions["reviews"]): readonly [boolean, boolean] {
+  if (!reviews?.size) return [false, false];
+  let known = reviewed.get(reviews);
+  if (!known) { const all = [...reviews.values()]; reviewed.set(reviews, known = [all.some(({ who }) => who), all.some(({ done }) => done)]); }
+  return known;
 }
 export const NOTE_HEADER = "Your note", NOTES_HEADER = "Note on the case", NOTE_BY_HEADER = "Note by";
 
@@ -241,7 +252,7 @@ function tableOf(traces: readonly Trace[], options: CaseTableOptions, found: Cas
   const { activities, clock, startSource, measure, endings } = options, { ownKeys, ids, hasResource } = found;
   const skip = new Set<string>(startSource?.kind === "column" ? [startSource.key, ...ownKeys] : ownKeys);
   const eventKeys = found.eventKeys.filter((key) => !skip.has(key));
-  const hasEndings = !!endings && endings.size > 0;
+  const hasEndings = !!endings && endings.size > 0, [given, settled] = reviewColumns(options.reviews);
   // Round LM-C54: the steps asked for that the log has, each with its first time and the hours from the case's start.
   const stepIndex = new Map(activities.map((name, index) => [name, index] as const));
   const steps = (options.steps ?? []).filter((step) => stepIndex.has(step));
@@ -257,6 +268,7 @@ function tableOf(traces: readonly Trace[], options: CaseTableOptions, found: Cas
     ...(hasEndings ? [{ header: "Cut short" }] : []),
     ...(options.amount ? [{ header: options.amount.header }] : []),
     ...(options.notes?.size ? options.notesBy ? [{ header: NOTES_HEADER }, { header: NOTE_BY_HEADER }] : [{ header: NOTE_HEADER }] : []),
+    ...(given ? [{ header: WHO_HEADER }] : []), ...(settled ? [{ header: SETTLED_HEADER }] : []),
     ...ownKeys.map((header) => ({ header })), ...eventKeys.map((header) => ({ header })),
   ];
   const hidden = options.hidden;
@@ -295,6 +307,8 @@ function tableOf(traces: readonly Trace[], options: CaseTableOptions, found: Cas
       if (hasEndings) { const ending = endings!.get(trace.case_id); row.push(ending ? CASE_ENDING_TEXT[ending] : null); }
       if (options.amount) row.push(amountCell(options.amount.of.get(trace) ?? NaN));
       if (options.notes?.size) { row.push(options.notes.get(trace.case_id) ?? null); if (options.notesBy) row.push(options.notesBy.get(trace.case_id) || null); }
+      if (given) row.push(options.reviews!.get(trace.case_id)?.who || null);
+      if (settled) row.push(options.reviews!.get(trace.case_id)?.done ? "yes" : "no");
       for (const key of ownKeys) row.push(attributeCell(trace.attributes?.[key], ids.has(key)));
       for (const key of eventKeys) row.push(attributeCell(firstCell(trace, key), ids.has(key)));
       yield allKept ? row : row.filter((_, index) => kept[index]);

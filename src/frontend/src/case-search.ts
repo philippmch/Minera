@@ -25,6 +25,8 @@ export type QueryColumn =
   | { kind: "case-id" } | { kind: "activity" } | { kind: "resource" } | { kind: "duration" } | { kind: "events" }
   | { kind: "started" } | { kind: "ended" }
   | { kind: "attribute"; key: string }
+  /** Round LM-C373: what the reader and colleagues wrote on the case, whom it was given to, and whether it is settled. */
+  | { kind: "note" } | { kind: "for" } | { kind: "settled" }
   /** Round LM-C55: the time from one step to another ("Triage → Resolved > 2d"), the steps lower-cased. */
   | { kind: "between"; from: string; to: string };
 
@@ -57,12 +59,19 @@ const BUILT_IN: ReadonlyArray<QueryColumnName> = [
   { name: "Started", column: { kind: "started" } }, { name: "Ended", column: { kind: "ended" } },
 ];
 
+/** Round LM-C373: what people say of the cases beside the log (case-notes.ts, case-review.ts). */
+export interface BesideCases { notes: ReadonlyMap<string, string>; reviews: ReadonlyMap<string, { who?: string; done?: boolean }>; }
+/** Their names; the second where the log has a column of the first. */
+const BESIDE: ReadonlyArray<readonly [kind: "note" | "for" | "settled", ...names: string[]]> = [["note", "Note", "Note on the case"], ["for", "For", "Given to"], ["settled", "Settled", "Settled here"]];
+/** What the search calls one of them in this log. */
+export const besideName = (columns: readonly QueryColumnName[], kind: "note" | "for" | "settled"): string => columns.find(({ column }) => column.kind === kind)?.name ?? BESIDE.find(([own]) => own === kind)![1];
+
 /**
  * The names the search reads before a colon: the log's case and event columns (first), the file's own names of its
  * case, activity and resource columns ("Ticket ID", "Action", "Agent"), then Case ID, Activity / Step, Resource,
  * Duration and Events.
  */
-export function queryColumnNames(traces: readonly Trace[], names?: LogColumnNames | null): QueryColumnName[] {
+export function queryColumnNames(traces: readonly Trace[], names?: LogColumnNames | null, beside = false): QueryColumnName[] {
   const out: QueryColumnName[] = [], seen = new Set<string>();
   const add = (name: string, column: QueryColumn) => {
     const lower = name.trim().toLowerCase();
@@ -82,6 +91,7 @@ export function queryColumnNames(traces: readonly Trace[], names?: LogColumnName
   if (names?.activity) add(names.activity, { kind: "activity" });
   if (names?.resource) add(names.resource, { kind: "resource" });
   for (const entry of BUILT_IN) add(entry.name, entry.column);
+  if (beside) for (const [kind, ...own] of BESIDE) { const name = own.find((candidate) => !seen.has(candidate.toLowerCase())); if (name) add(name, { kind }); }
   return out;
 }
 
@@ -111,7 +121,7 @@ function tellValues(traces: readonly Trace[], column: QueryColumn, tell: (value:
 }
 
 /** Every value of `column` in `traces`, lower-cased. */
-export function columnValues(traces: readonly Trace[], activities: readonly string[]): ColumnValues {
+export function columnValues(traces: readonly Trace[], activities: readonly string[], beside?: BesideCases): ColumnValues {
   const cache = new Map<string, Set<string>>();
   return (column) => {
     const id = column.kind === "attribute" ? `a:${column.key}` : column.kind;
@@ -120,6 +130,7 @@ export function columnValues(traces: readonly Trace[], activities: readonly stri
     values = new Set<string>();
     if (column.kind === "activity") for (const name of activities) values.add(name.toLowerCase());
     else if (column.kind === "case-id") for (const trace of traces) values.add(trace.case_id.toLowerCase());
+    else if (column.kind === "for") { for (const { who } of beside?.reviews.values() ?? []) if (who) values.add(who.toLowerCase()); }
     else tellValues(traces, column, (value) => values!.add(value.toLowerCase()));
     cache.set(id, values);
     return values;
@@ -384,7 +395,12 @@ export interface CaseQueryContext {
   measure?: (start: number, end: number) => number;
   /** The log's clock: Started / Ended compare the case's times as the log writes them. */
   clock?: LogClock;
+  /** Round LM-C373: the notes on the cases and who looks into them. */
+  beside?: BesideCases;
 }
+
+/** "Settled: no" and "Settled: open" ask for those that are not. */
+const asksSettled = ({ value, op }: { value: string; op: QueryOp }): boolean => /^(?:no|n|false|0|open|not.*|nein|non)$/i.test(value.trim()) === (op === "!=");
 
 function compare(value: number, op: QueryOp, bound: number): boolean {
   switch (op) {
@@ -454,7 +470,9 @@ export function latestWall(traces: readonly Trace[], clock?: LogClock, startSour
 
 /** Whether a case meets one term. `text` is its search text (see caseSearchIndex). */
 export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: CaseQueryContext): boolean {
-  if (term.kind === "text") return text.includes(term.text) !== term.not;
+  const beside = context.beside;
+  // Round LM-C373: and a word of the note on it.
+  if (term.kind === "text") return (text.includes(term.text) || (beside?.notes.get(trace.case_id)?.toLowerCase().includes(term.text) ?? false)) !== term.not;
   let met: boolean;
   if (term.column.kind === "started" || term.column.kind === "ended") {
     const span = caseSpan(trace, context.startSource), period = term.period;
@@ -485,6 +503,10 @@ export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: 
       // "Duration: 5d" reads as at least 5 days.
       met = seconds !== null && compare(seconds, term.op === ":" || term.op === "=" ? ">=" : term.op, term.number);
     }
+  } else if (term.column.kind === "settled") met = (beside?.reviews.get(trace.case_id)?.done ?? false) === asksSettled(term);
+  else if (term.column.kind === "note" || term.column.kind === "for") {
+    const own = term.column.kind === "note" ? beside?.notes.get(trace.case_id) : beside?.reviews.get(trace.case_id)?.who;
+    met = (!!own && valueMeets(own, term)) !== (term.op === "!=");
   } else met = anyMeets(trace, term, context.activities) !== (term.op === "!=");
   return met !== term.not;
 }
@@ -523,6 +545,9 @@ export function queryReading(parsed: ParsedCaseQuery): string {
     let phrase: string;
     if (kind === "duration") phrase = `taking ${term.op === ":" || term.op === "=" ? "at least" : op} ${term.value}`;
     else if (kind === "between") phrase = `${term.name} taking ${term.op === ":" || term.op === "=" ? "at least" : op} ${term.value}`;
+    else if (kind === "settled") phrase = asksSettled(term) ? "settled" : "not settled yet";
+    else if (kind === "note") phrase = `with “${term.value}” in the note`;
+    else if (kind === "for") phrase = `${term.op === "!=" ? "not " : ""}given to “${term.value}”`;
     else if (kind === "events") phrase = `${term.op === ":" || term.op === "=" ? "" : `${op} `}${term.value} events`;
     else phrase = `${term.name} ${op} “${term.value}”`;
     return term.not ? `not (${phrase})` : phrase;

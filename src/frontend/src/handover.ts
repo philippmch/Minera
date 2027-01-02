@@ -8,6 +8,7 @@ import { ruleWords } from "./case-rules";
 import { caseTarget, targetInLine, type TargetSetting } from "./case-target";
 import { LONGEST_NAME, LONGEST_NOTE, type MarkedNotes, type NoteMark } from "./case-notes";
 import type { AnalysisSetup } from "./analysis-file";
+import { readPartOf, type PartOf } from "./part-analysis";
 import type { ReportWords } from "./report-words";
 import { readStored, removeStored, writeStored } from "./storage";
 
@@ -15,6 +16,12 @@ const NAME_KEY = "minera.myName", FILES_KEY = "minera.analysisFiles", HANDED_KEY
 /** Logs remembered, and files of one. */
 const MOST_LOGS = 50, MOST_FILES = 20;
 export const LONGEST_MESSAGE = 1_000;
+
+/** Round LM-C373: the logs here that hold only some cases of another one: their files say so too when they are saved again. */
+const PARTS_KEY = "minera.partsOf", MOST_PARTS = 50;
+const partsKept = (): { part: string; of: PartOf }[] => { try { const value = JSON.parse(readStored(PARTS_KEY) ?? "[]") as unknown; return (Array.isArray(value) ? value : []).flatMap((item: { part?: unknown; of?: unknown } | null) => { const of = readPartOf(item?.of); return typeof item?.part === "string" && of ? [{ part: item.part, of }] : []; }); } catch { return []; } };
+export const partOf = (log: string): PartOf | undefined => partsKept().find(({ part }) => part === log)?.of;
+export const keepPartOf = (log: string, of: PartOf): void => { writeStored(PARTS_KEY, JSON.stringify([{ part: log, of }, ...partsKept().filter(({ part }) => part !== log)].slice(0, MOST_PARTS))); };
 
 /** What the reader calls themselves in the files they save, "" for no name given. */
 export const myName = (): string => (readStored(NAME_KEY) ?? "").slice(0, LONGEST_NAME);
@@ -109,11 +116,12 @@ export function gaveWayWords({ targets, rules, tables, phases, ends, systems, re
 }
 
 /** What is told of the saved analysis that is open, until it is closed. */
-export interface Handed { log: string; own: boolean; at: number | null; by: string; message: string; taken: readonly string[]; both: readonly string[]; lost: GaveWay | null; /** Whether there were notes here before. */ had: boolean; /** The files of the same log opened with it. */ with?: readonly HandedFile[]; }
+export interface Handed { log: string; own: boolean; at: number | null; by: string; message: string; taken: readonly string[]; both: readonly string[]; lost: GaveWay | null; /** Round LM-C373: the cases settled in it that were open here, and how many it gives to somebody. */ settled?: readonly string[]; given?: number; /** The log it holds only some cases of, and whether its notes were taken into that one, as this browser has it (then `log` is the whole). */ part?: { log: string; cases: number; of: number; back?: true }; /** Whether there were notes here before. */ had: boolean; /** The files of the same log opened with it. */ with?: readonly HandedFile[]; }
 interface HandedFile { by: string; at: number | null; message: string; }
 const readWith = (value: unknown): HandedFile[] => (Array.isArray(value) ? value as Partial<HandedFile>[] : []).filter((file) => typeof file?.by === "string").map(({ by, at, message }) => ({ by: by!, at: typeof at === "number" ? at : null, message: typeof message === "string" ? message : "" }));
+const readPart = (value: unknown): Handed["part"] => { const { log, cases, of, back } = (typeof value === "object" && value !== null ? value : {}) as Partial<NonNullable<Handed["part"]>>; return typeof log === "string" && typeof cases === "number" && typeof of === "number" ? { log, cases, of, ...(back ? { back: true as const } : {}) } : undefined; };
 /** Nothing to tell of one's own file that changed nothing. */
-export const worthTelling = ({ own, by, at, message, taken, both, lost, with: others }: Handed): boolean => (others?.length ?? 0) > 0 || taken.length > 0 || both.length > 0 || lost !== null || !own && (by !== "" || at !== null || message !== "");
+export const worthTelling = ({ own, by, at, message, taken, both, lost, settled, given, part, with: others }: Handed): boolean => (others?.length ?? 0) > 0 || (settled?.length ?? 0) > 0 || (given ?? 0) > 0 || part !== undefined || taken.length > 0 || both.length > 0 || lost !== null || !own && (by !== "" || at !== null || message !== "");
 
 const texts = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 let current: Handed | null | undefined;
@@ -123,7 +131,7 @@ function snapshot(): Handed | null {
   if (current !== undefined) return current;
   try {
     const value = JSON.parse(readStored(HANDED_KEY) ?? "null") as Partial<Handed> | null;
-    current = value && typeof value.log === "string" ? { log: value.log, own: value.own === true, at: typeof value.at === "number" ? value.at : null, by: typeof value.by === "string" ? value.by : "", message: typeof value.message === "string" ? value.message : "", taken: texts(value.taken), both: texts(value.both), lost: typeof value.lost === "object" ? value.lost ?? null : null, had: value.had === true, ...(readWith(value.with).length ? { with: readWith(value.with) } : {}) } : null;
+    current = value && typeof value.log === "string" ? { log: value.log, own: value.own === true, at: typeof value.at === "number" ? value.at : null, by: typeof value.by === "string" ? value.by : "", message: typeof value.message === "string" ? value.message : "", taken: texts(value.taken), both: texts(value.both), lost: typeof value.lost === "object" ? value.lost ?? null : null, had: value.had === true, ...(texts(value.settled).length ? { settled: texts(value.settled) } : {}), ...(typeof value.given === "number" ? { given: value.given } : {}), ...(readPart(value.part) ? { part: readPart(value.part) } : {}), ...(readWith(value.with).length ? { with: readWith(value.with) } : {}) } : null;
   } catch { current = null; }
   return current;
 }

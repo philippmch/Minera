@@ -4,10 +4,11 @@ import { InShort } from "./InShort";
 import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
 import { type CSSProperties, Fragment, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { readStored, writeStored } from "../storage";
 import { csvBlob, csvBlobInTurns, downloadBlob, fileSafe } from "../download";
 import { caseRowEntries, caseSearchIndex } from "../app-logic";
-import { columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
+import { besideName, columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
 import type { FilterOptions, TimeFilterMode } from "../api";
 import { farDateSlices } from "../far-dates";
 import { describeFilters } from "../filter-summary";
@@ -59,6 +60,8 @@ import { xlsxBlob, type SheetTable } from "../sheet-export";
 import { noteAuthors, noteHead, useCaseNotes, useNoteMarks } from "../case-notes";
 import { myName } from "../handover";
 import { CaseNote } from "./CaseNote";
+import { CaseReviewControl, CaseReviewLine, ShareOutDialog } from "./CaseReview";
+import { useReview } from "../case-review";
 import { caseTableHeaders, caseTableSlices, spanHeader, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
 import { CaseBeside } from "./CaseBeside";
@@ -244,7 +247,7 @@ export function CaseRow({
   const details = open && showAttributes && trace.events.some((event) => event.attributes && Object.keys(event.attributes).some((key) => !once.has(key)));
   const gapWords = (gap: number) => Number.isNaN(gap) ? "" : gap <= 0 ? dateOnly ? "same day" : "at once" : working ? workingDuration(gap, working.schedule.dayHours) : dateOnly ? dayDuration(gap) : longDuration(gap);
   // Round LM-C238: the phases of the process this case went through.
-  const logName = shownLogName(data.dataset ?? ""), note = useCaseNotes(logName).get(trace.case_id), noteMark = useNoteMarks(logName).get(trace.case_id);
+  const logName = shownLogName(data.dataset ?? ""), note = useCaseNotes(logName).get(trace.case_id), noteMark = useNoteMarks(logName).get(trace.case_id), review = useReview(logName).get(trace.case_id);
   const phases = usePhases(logName), walked = useMemo(() => open && phases.length ? caseStays(trace, data.activities.map(({ name }) => name), phases, measure ?? calendarSeconds, startSource) : null, [open, phases, trace, data, measure, startSource]);
   const stayWords = (seconds: number) => seconds <= 0 ? "" : ` ${working ? workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds)}`;
   const inWords = (entries: readonly (readonly [string, unknown])[]) => entries.map(([key, value]) => `${key}: ${value}`).join(" · ");
@@ -269,6 +272,8 @@ export function CaseRow({
           ? "Probably still running when the log ends: its last step has not ended, or it stopped at one most cases go on from, less than its usual wait before the end, so its duration is cut short"
           : running === "start" ? "Probably already running when the log begins: it starts at a step most cases come to from an earlier one, less than its usual wait after the start, so its duration is cut short"
           : "Stops early: it ends at a step most cases go on from, long before the log ends (closed outside the log, cancelled or left unfinished)"}>{running === "end" ? "running at the end" : running === "start" ? "running at the start" : "stopped early"}</span>}
+        {review?.who && !review.done && <span className="case-for" title={`Given to ${review.who} to look into`}>for {review.who}</span>}
+        {review?.done && <span className="case-running case-settled" title={review.who ? `Settled; it was given to ${review.who}` : "Somebody looked into it and marked it as settled"}>settled</span>}
         <span className="case-seq">
           {trace.events.slice(0, CASE_STRIP_STEPS).map((event, i) => (
             <i
@@ -285,6 +290,7 @@ export function CaseRow({
       )}
       {open && among && <CaseBeside data={data} traces={among.traces} id={trace.case_id} logEnd={among.logEnd} />}
       {open && data.dataset && <CaseNote log={logName} id={trace.case_id} />}
+      {open && data.dataset && <CaseReviewControl log={logName} id={trace.case_id} />}
       {open && (showOnChart || showAlike || address) && (
         <div className="case-actions">
           {showOnChart && <button type="button" className="btn-ghost" onClick={() => showOnChart(trace.case_id)} title="Mark this case on the dotted chart, among the other cases">Show on the dotted chart</button>}
@@ -655,13 +661,15 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
  * Round LM-C53: above the case list, the cases it shows as a table (Copy / Excel, one row per case), and with a
  * search, Keep the cases it found or Leave them out.
  */
-function CaseTableLine({ shown, total, query, order, orders, worth, busy, tables, file, onFilter, picker, lasting }: {
+function CaseTableLine({ shown, total, query, order, orders, worth, busy, tables, file, onFilter, picker, lasting, onShareOut }: {
   shown: readonly unknown[]; total: number; query: string; order: CaseOrder; busy: boolean;
   /** Round LM-C95: the orders the list offers, and what the cases a search found are worth, in words. */
   orders: ReadonlyArray<{ value: CaseOrder; label: string }>; worth?: string | null;
   tables: () => Slices<SheetTable[]>; file: string; onFilter?: (keep: boolean) => void; picker?: ReactNode;
   /** Round LM-C55: the filter Keep / Leave out set, in words, when the search is one the filters say themselves. */
   lasting?: { keep: string | null; leave: string | null };
+  /** Round LM-C373: asks who looks into which of them. */
+  onShareOut?: () => void;
 }) {
   const how = (phrase: string | null | undefined) => phrase ? `the filter “${phrase}”, which you can change in Filters, save, or use on another log` : "a filter of these cases by their ID, which you can remove";
   const count = shown.length, all = !query || count === total;
@@ -673,6 +681,7 @@ function CaseTableLine({ shown, total, query, order, orders, worth, busy, tables
       <TableExport tables={tables} file={file} label={`${all ? "the cases" : `the ${numberFormat.format(count)} cases found`}, one row per case`} shows={all ? undefined : `${what} by a search for “${query}”.`}
         names={{ copy: "Copy cases", excel: "Cases as Excel" }} />
       {picker}
+      {onShareOut && count > 1 && <button type="button" className="btn-ghost" title="Who looks into which of these cases: each gets a name, and can be marked as settled" onClick={onShareOut}>Share out…</button>}
       {!all && onFilter && (
         <>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(true)}
@@ -887,13 +896,21 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
   // Round LM-C39: a log with a start column (see findStartSource) measures its cases from the first step's start.
   const startSource = useMemo(() => load.status === "ready" ? logStartSource(traces) : null, [load.status, traces]);
   // Round LM-C54: several words, "a phrase", -word, and a column's value ("Category: VPN", "Duration > 5d").
-  const queryColumns = useMemo(() => queryColumnNames(traces, columnNames), [traces, columnNames]);
-  const valuesOf = useMemo(() => columnValues(traces, activityNames), [traces, activityNames]);
+  const queryColumns = useMemo(() => queryColumnNames(traces, columnNames, true), [traces, columnNames]);
+  // Round LM-C371: what the reader wrote on cases.
+  const notes = useCaseNotes(shownLogName(data.dataset)), reviews = useReview(shownLogName(data.dataset));
+  // Round LM-C373: a case stays in what a search found while it is settled or written about there, until the next search.
+  const [searched, setSearched] = useState(0), besideNow = useRef({ notes, reviews });
+  besideNow.current = { notes, reviews };
+  const beside = useMemo(() => besideNow.current, [deferredQuery, searched, traces]); // eslint-disable-line react-hooks/exhaustive-deps
+  const search = (text: string) => { setQuery(text); setSearched((serial) => serial + 1); setPinned(null); setLimit(PAGE_SIZE); };
+  const [sharing, setSharing] = useState(false), shownIds = useMemo(() => traces.map(({ case_id }) => case_id), [traces]);
+  const valuesOf = useMemo(() => columnValues(traces, activityNames, beside), [traces, activityNames, beside]);
   // Round LM-C57: "Started: February" reads the last February the log reached.
   const latest = useMemo(() => latestOf(traces, [clock, startSource], () => latestWall(traces, clock, startSource)), [traces, clock, startSource]);
   const parsedQuery = useMemo(() => parseCaseQuery(deferredQuery, queryColumns, valuesOf, { latest }), [deferredQuery, queryColumns, valuesOf, latest]);
-  const found = useMemo(() => findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock }),
-    [index, parsedQuery, activityNames, startSource, working, clock]);
+  const found = useMemo(() => findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock, beside }),
+    [index, parsedQuery, activityNames, startSource, working, clock, beside]);
   const reading = queryReading(parsedQuery);
   // Round LM-C55: a search of column terms kept or left out as the filters themselves ("Category: VPN"), not by id.
   const searchFilterFor = useCallback((keep: boolean) => onApplyFilters && deferredQuery.trim()
@@ -918,8 +935,7 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
   // Round LM-C54: the case table's columns and step times, as chosen last.
   const [tableChoice, setTableChoice] = useState(readCaseTableChoice);
   const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };
-  // Round LM-C371: what the reader wrote on cases.
-  const notes = useCaseNotes(shownLogName(data.dataset)), noteMarks = useNoteMarks(shownLogName(data.dataset)), notesBy = useMemo(() => noteAuthors({ notes, marks: noteMarks }, myName()), [notes, noteMarks]), noted = useMemo(() => notes.size ? traces.filter(({ case_id }) => notes.has(case_id)).map(({ case_id }) => case_id) : [], [notes, traces]);
+  const noteMarks = useNoteMarks(shownLogName(data.dataset)), notesBy = useMemo(() => noteAuthors({ notes, marks: noteMarks }, myName()), [notes, noteMarks]), noted = useMemo(() => notes.size ? traces.filter(({ case_id }) => notes.has(case_id)).map(({ case_id }) => case_id) : [], [notes, traces]);
   const keepNoted = (ids: string[], text: string) => onFilterAttribute?.({ key: "", level: "case", keep: true, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
   const writers = useMemo(() => {
     const found = new Map<string | undefined, string[]>();
@@ -927,7 +943,7 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
     return found.size > 1 ? [...found].map(([by, ids]) => ({ by, ids })).sort((a, b) => b.ids.length - a.ids.length).slice(0, 4) : [];
   }, [noted, notesBy, noteMarks]);
   const tableHeaders = useCallback(() => caseTableHeaders(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
-    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes, notesBy }), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount, notes, notesBy]);
+    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes, notesBy, reviews }), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount, notes, notesBy, reviews]);
   // Round QQ: every case put in order once, not again for each search; until a big log's are, they stay as they were.
   const inOrder = useSlicedKept(() => orderCaseSlices(index, order, working?.schedule.measure, startSource, worths), [index, order, working, startSource, worths], [index], small || order === "log");
   const ordered = useMemo(() => {
@@ -1031,7 +1047,7 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
           type="search"
           placeholder="Find cases: VPN high · Category: VPN · Duration > 5d"
           aria-label="Find cases by ID, activity, resource or a column's value"
-          title={"Every word must be found (in the ID, steps, resources or values). \"Two words\" is one phrase, -word leaves out cases with it.\nA column's name and a colon reads that column alone: Category: VPN, Priority: P1, Amount > 1000, Step: Reopened, Resource: Dan Evans.\nDuration > 5d (or 12h, 2w) and Events >= 10 compare each case; Started: 2025-02, Ended < 2025-03-01 its dates.\nTriage → Resolved > 2d: the time from one step to the next (also \"Triage to Resolved\").\nKeep these cases turns column searches into filters you can save and use on another log."}
+          title={"Every word must be found (in the ID, steps, resources or values). \"Two words\" is one phrase, -word leaves out cases with it.\nA column's name and a colon reads that column alone: Category: VPN, Priority: P1, Amount > 1000, Step: Reopened, Resource: Dan Evans.\nNote: phoned finds the word in the notes on cases; Settled: no the cases not settled yet; For: Ana those given to Ana.\nDuration > 5d (or 12h, 2w) and Events >= 10 compare each case; Started: 2025-02, Ended < 2025-03-01 its dates.\nTriage → Resolved > 2d: the time from one step to the next (also \"Triage to Resolved\").\nKeep these cases turns column searches into filters you can save and use on another log."}
           value={query}
           onPaste={(event) => {
             // A field of one line would run the lines of a list together, and then look for a case with all of them.
@@ -1076,7 +1092,8 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
         <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={orders.some((entry) => entry.value === order) ? order : "log"} orders={orders} busy={busy}
           worth={foundWorth && foundWorth.cases ? `${namedWithUnit(amount!.label).name} ${namedWithUnit(amount!.label).say(amountTextOf(amount!.label)(foundWorth.total))} in all` : null}
           tables={function* () { return [yield* caseTableSlices(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
-            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes, notesBy })]; }}
+            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount, notes, notesBy, reviews })]; }}
+          onShareOut={data.dataset ? () => setSharing(true) : undefined}
           picker={<CaseColumnsPicker small={small} headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
           file={`${fileBase ?? exportBaseName(data.dataset, logFiltered)} - cases${deferredQuery.trim() ? ` with ${fileSafe(deferredQuery.trim())}` : ""}`}
           lasting={lasting}
@@ -1098,6 +1115,8 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
           {onFilterAttribute && writers.map(({ by, ids }) => <button key={by ?? "\u0000"} type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the cases with a note ${by === undefined ? "of yours" : by ? `by ${by}` : "whose writer gave no name"}, on every view`}
             onClick={() => keepNoted(ids, by === undefined ? "cases with your note" : by ? `cases with a note by ${by}` : "cases with a note by somebody else")}>{by === undefined ? "Yours" : by || "Somebody else’s"} ({numberFormat.format(ids.length)})</button>)}</p>
       )}
+      {load.status === "ready" && !pinned && <CaseReviewLine log={shownLogName(data.dataset)} ids={shownIds} words={{ who: besideName(queryColumns, "for"), settled: besideName(queryColumns, "settled") }} onFind={search} />}
+      {sharing && createPortal(<ShareOutDialog log={shownLogName(data.dataset)} traces={deferredQuery.trim() ? filtered.map((row) => row.trace) : traces} all={!deferredQuery.trim()} onDone={() => setSharing(false)} onCancel={() => setSharing(false)} />, document.body)}
       {pinned && !waiting && (
         <div className="case-pinned" role="status">
           <span>{pinnedRows?.length

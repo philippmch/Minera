@@ -20,7 +20,7 @@ export function CaseNote({ log, id }: { log: string; id: string }) {
   }, [text, log, id]); // eslint-disable-line react-hooks/exhaustive-deps
   // What was written last is kept too when the case is closed at once.
   useEffect(() => () => { keep(); }, [log, id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!open) return <button type="button" className="btn-ghost" title="What you found out about this case; it goes with the table of cases, the report and a saved analysis" onClick={() => setOpen(true)}>Write a note</button>;
+  if (!open) return <button type="button" className="btn-ghost case-note-open" title="What you found out about this case; it goes with the table of cases, the report and a saved analysis" onClick={() => setOpen(true)}>Write a note</button>;
   return <div className="case-note">
     <label htmlFor={field}>{text.trim() === note && mark?.by ? `Note by ${noteHead(mark)}` : text.trim() === note ? noteHead(mark) : "Your note"}</label>
     <textarea id={field} rows={Math.min(6, text.split("\n").reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / LINE)), 0))} maxLength={LONGEST_NOTE} value={text} autoFocus={note === ""} placeholder="What you found out about this case" onChange={(event) => setText(event.target.value)} />
