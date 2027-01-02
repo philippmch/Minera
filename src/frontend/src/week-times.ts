@@ -624,12 +624,20 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   }
   found.sort((a, b) => b.weight - a.weight);
   const kinds = found.length ? kindsOfCases() : [], told: Candidate[] = [];
+  yield;
   for (const item of found) {
     if (told.length === TOLD) break;
     if (byStep(item) && told.filter(byStep).length === TOLD_BY_STEP) continue;
     // Round LM-C276: nor by when the step before was done what comes instead of the next one at an hour of its own.
     if (item.what.kind === "step" && item.what.next && found.some(({ what, weight }) => what.kind === "step" && what.instead !== undefined && what.instead === (item.what as { at?: number }).at && what.step === (item.what as { step: number }).step && weight >= 0.5 * item.weight)) continue;
-    if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of)) || byWay(item) || byPace(item)) continue;
+    if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item)) continue;
+    // Round TD: a pause before each that is looked at, not only after one that is told: of a million events those turned down held the page for a third of a second.
+    yield;
+    if (!everyMonth(item) || !comesAgain(item)) continue;
+    yield;
+    if (!kinds.every(({ count, of }) => stands(item, count, of))) continue;
+    yield;
+    if (byWay(item) || byPace(item)) continue;
     told.push(item);
     yield;
   }

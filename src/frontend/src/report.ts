@@ -952,8 +952,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const farMoreOften = ({ less, people: [first], others }: NonNullable<typeof next>) => !less && farApart({ held: first.times, cases: first.of, othersHeld: others.times, others: others.of });
   // Round LM-C262: at three in ten of one driver's stops nobody is at home, at one in ten of the others': thousands of times, and it stood below six lines.
   const manyTimes = ({ each, less, people: [first], others }: NonNullable<typeof next>) => each && !less && first.times / first.of - others.times / others.of >= MANY_TIMES_GAP && first.times / first.of >= 2 * others.times / others.of;
+  // Round TD: a third of the tickets one engineer solves are opened again, 9% of the others': that stood below which cases go to a printer's vendor.
+  const comesFarMoreOften = ({ people: [first], others }: NonNullable<typeof next>) => first.times / first.of >= TIMES_AS_OFTEN * others.times / others.of;
   // Round LM-C192: that nobody approves an order after the last of its approvers is their part in the process, and for the report.
-  if (next) { tell({ view: "resources", ...(next.less && !next.rather && next.people.every(({ times }) => times === 0) ? { kind: "minor" } as const : manyTimes(next) ? { kind: "plain" } as const : farMoreOften(next) ? { kind: "longer", ...(next.group ? { most: true } as const : {}) } as const : {}) }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames)); theirs([next]);
+  if (next) { tell({ view: "resources", ...(next.less && !next.rather && next.people.every(({ times }) => times === 0) ? { kind: "minor" } as const : manyTimes(next) ? { kind: "plain" } as const : farMoreOften(next) || !next.less && comesFarMoreOften(next) ? { kind: "longer", ...(next.group || comesFarMoreOften(next) ? { most: true } as const : {}) } as const : {}) }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames)); theirs([next]);
     // Round LM-C255: the offers that went out without it are what somebody has to look at again.
     if (next.ids) of(casesAt(next.ids, next.group ? `cases with ${next.among} and ${next.people[0].name} without “${activityNames[next.skips!]}”` : `cases without “${activityNames[next.skips!]}” by ${(data.resources?.resources ?? []).find(({ name }) => sameName(name, next.people[0].name))?.name ?? next.people[0].name}, with ${next.among}`, total));
   }
@@ -1326,6 +1328,8 @@ const FEW_CASES = 0.02;
 const FEW_ASKED = 0.1;
 /** Round LM-C255: the part of the cases that wait for a step which rests from some hour of one weekday on, for a line there. */
 const RESTS_CASES = 0.03;
+/** Round TD: how many times as often as after the others a step comes after somebody's work for that to come first of what tells cases apart. */
+const TIMES_AS_OFTEN = 3;
 /** Round LM-C171: of what goes with one kind of cases before how the process goes and where it waits. */
 const MOST_PLAIN = 3;
 /** Round LM-C252: where the cases kept stand is told where (nearly) all are unfinished, naming so many steps. */
@@ -1400,7 +1404,8 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const repeats = all.filter(({ at }) => at!.view === "dfg" && !at!.kind), redone = f.repeats?.by ? [] : repeats;
   const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], rest = changes.filter((item) => !first.includes(item) && !again.includes(item)), ranked = [...first, ...rest, ...all.filter((item) => !first.includes(item) && !rest.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && !redone.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...redone, ...again, ...kinds("slight")], most = MOST_IN_SHORT - beside.length, shown = ranked.slice(0, most);
   // Round SS: and the next of what has changed: that a workshop takes twice as long since October was left for the report by what has always been so.
-  shown.push(...[...rest.filter((item) => !shown.includes(item)).filter((item, place) => place < (changes.length > 1 && !isOver(item) ? BESIDES : 1)), ...kinds("longer")].filter((item) => !shown.includes(item)).slice(0, BESIDES));
+  // Round TD: and one line more for whose work is followed by a step several times as often as the others': it is to take no place from whose refunds wait for a Tuesday.
+  shown.push(...[...rest.filter((item) => !shown.includes(item)).filter((item, place) => place < (changes.length > 1 && !isOver(item) ? BESIDES : 1)), ...kinds("longer")].filter((item) => !shown.includes(item)).slice(0, BESIDES + Number(kinds("longer").some(({ at }) => at!.most && at!.view === "resources"))));
   // Round LM-C288: nor does the usual path, which says how the process goes and not what is amiss, take the place of whose cases differ: one line more for that.
   const figures = [...work, ...repeats, ...kinds("slight"), ...ends, ...waits, ...joined], left = ranked.find((item) => !shown.includes(item) && !figures.includes(item));
   if (left && shown.length < most + BESIDES && shown.some(({ at }) => at!.kind === "path")) shown.push(left);

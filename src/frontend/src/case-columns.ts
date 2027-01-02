@@ -15,7 +15,7 @@ import { cellAt, columnsOf, leanLog, namedColumns, type LeanCases, type LeanColu
 import { codedColumn } from "./event-codes";
 import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
-import { IS_NOT_SO, IS_SO, repeatsStepsSlices } from "./done-flags";
+import { countsSteps, IS_NOT_SO, IS_SO, repeatsStepsSlices } from "./done-flags";
 import { namesKinds } from "./kind-names";
 import { DONE_WITH, isGivenUp, NOT_DONE, STILL_OPEN, VERDICT, WENT_RIGHT, WENT_WRONG } from "./verdict-words";
 import type { Trace } from "./types";
@@ -36,6 +36,8 @@ export interface CaseColumn {
   late?: true;
   /** Round LM-C303: some cases have another value in their last row than in their first ("app version"): `of` is where they are now. */
   changes?: true;
+  /** Round TD: it only counts how often a step was done ("reopen_count"). */
+  counts?: true;
   /** Round SH: its values are names that do a step as well, but only one or two of many: an insurer or a handling company, not whoever has the case in hand. */
   firm?: true;
 }
@@ -159,7 +161,7 @@ export const verdicts = (values: readonly { value: string }[] | undefined): bool
  */
 export function kindColumns(columns: CaseColumns | undefined, people: readonly string[], firms = false): CaseColumn[] {
   const known = new Set(people);
-  return [...columns?.values() ?? []].filter(({ label, values, firm }) => values.length > 1 && !saysOutcome(label) && !saysWhether(label, values) && (firms && firm || 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length));
+  return [...columns?.values() ?? []].filter(({ label, values, firm, counts }) => values.length > 1 && !counts && !saysOutcome(label) && !saysWhether(label, values) && (firms && firm || 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length));
 }
 
 /** The part of the steps of its cases a firm does at most, and the part others do at least. */
@@ -284,6 +286,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
   // Round LM-C227: a number whose word stands in another column says nothing by itself, nor does the variant a process mining tool wrote down.
   for (const [id, column] of columns) {
     const level = id.startsWith("case:") ? "case" : "event";
+    if (countsSteps(traces, level, column.label)) { column.tells = false; column.counts = true; }
     if (!column.tells) continue;
     if (namesVariants(traces, level, column.label)) column.tells = false;
     // Round LM-C301: "Is Closed Won" says again who came to "Closed won".

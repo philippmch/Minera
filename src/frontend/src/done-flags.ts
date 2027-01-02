@@ -3,7 +3,10 @@
 // HubSpot's "Is Closed Won" is true of the deals that came to "Closed won", and a shop's "Returned" is "Yes" of the orders that came
 // back. As a kind of case it was the first line of a sales pipeline: "Since Nov 2025 cases with Is Closed Won “false” make up 89% of
 // all, 56% before", of deals that had only not been won yet; and "cases with Returned “Yes” take longer" beside the step that says it.
-import { stepsIn } from "./lean-cases";
+//
+// Round TD: nor does the count of how often something was done. A ticket tool's "reopen_count" is 1 of the tickets that were opened again: held against others with
+// the same count, one engineer's tickets came back no more often than anybody's, and that a third of them did, 9% of the others', was told nowhere.
+import { cellIn, stepsIn } from "./lean-cases";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -22,6 +25,45 @@ const FEWEST = 10;
 const STAGE = /(?:^|\s)(?:stage|phase|step|milestone|stadium|fase|étape|etapa|stufe)(?:\s+(?:name|label|now))?$/iu;
 /** Different values a stage may have. */
 const STAGES = 20;
+
+/** "reopen_count", "Anzahl Weiterleitungen", "Number of reassignments", "# of retries". */
+const COUNTED = /(?:^|[^\p{L}])(?:count|cnt|counter|number of|no\.? of|nr\.? of|num|times|anzahl|anz|zähler|nombre|nb|número|numero|cantidad|quantidade|aantal|antal|liczba|počet)(?:[^\p{L}]|$)|#|(?:reopens|reopenings|reassignments|retries|attempts|repeats|escalations|returns)$/iu;
+/** Cases looked at, those of them that must have another number than none, and rows of them that must have the very number of times. */
+const SAMPLED = 3_000, COUNTED_CASES = 10, THE_SAME = 0.97, MOST_TIMES = 1_000;
+const counting = new WeakMap<readonly Trace[], Map<string, boolean>>();
+/** Round TD: whether a column counts how often its cases have done one of the steps: so far, in each row, or in all. */
+export function countsSteps(traces: readonly Trace[], level: "case" | "event", key: string): boolean {
+  if (!COUNTED.test(plain(key)) && !COUNTED.test(key)) return false;
+  let known = counting.get(traces);
+  if (!known) counting.set(traces, known = new Map());
+  const id = `${level}:${key}`;
+  let found = known.get(id);
+  if (found === undefined) known.set(id, found = countsOne(traces, level, key));
+  return found;
+}
+
+function countsOne(traces: readonly Trace[], level: "case" | "event", key: string): boolean {
+  // By step: the rows (or cases) in which either the column or the step says there was one, and those in which both say as many; so far, and by the end.
+  const either = [[], []] as number[][], same = [[], []] as number[][], cases: number[] = [], every = Math.max(1, Math.ceil(traces.length / SAMPLED));
+  let some = 0, none = 0;
+  for (let index = 0; index < traces.length; index += every) {
+    const steps = stepsIn(traces[index]), rows: { at: number; number: number }[] = [];
+    const add = (text: string | null | undefined, at: number) => { if (!text?.trim()) return true; const number = Number(text); if (!Number.isInteger(number) || number < 0 || number > MOST_TIMES) return false; rows.push({ at, number }); return true; };
+    if (level === "case" ? !add(traces[index].attributes?.[key], steps.length - 1) : Array.from({ length: steps.length }, (_, at) => add(cellIn(traces[index], at, key), at)).includes(false)) return false;
+    if (!rows.length) continue;
+    const all = new Map<number, number>(), sofar = new Map<number, number>();
+    for (let at = 0; at < steps.length; at++) all.set(steps[at], (all.get(steps[at]) ?? 0) + 1);
+    if (rows.some(({ number }) => number > 0)) some++; else none++;
+    for (const step of all.keys()) cases[step] = (cases[step] ?? 0) + 1;
+    let next = 0;
+    for (const { at, number } of rows) {
+      while (next <= at) { sofar.set(steps[next], (sofar.get(steps[next]) ?? 0) + 1); next++; }
+      for (const step of all.keys()) [sofar, all].forEach((times, way) => { const done = times.get(step) ?? 0; if (!done && !number) return; either[way][step] = (either[way][step] ?? 0) + 1; if (done === number) same[way][step] = (same[way][step] ?? 0) + 1; });
+    }
+  }
+  // Nearly all that were opened again have a count, and the cases with one are as many. Which attempt it is, 1 to 4, is no such count: all begin with the first.
+  return some >= COUNTED_CASES && none >= COUNTED_CASES && cases.some((held, step) => held >= THE_SAME * some && held * THE_SAME <= some && [0, 1].some((way) => (same[way][step] ?? 0) >= THE_SAME * (either[way][step] ?? Infinity)));
+}
 
 /** Whether a column says no more than which steps its cases went through. `valueOf`: a case's value; `distinct`: how many different ones there are. */
 export function* repeatsStepsSlices(traces: readonly Trace[], label: string, distinct: number, valueOf: (index: number) => string | null | undefined): Slices<boolean> {

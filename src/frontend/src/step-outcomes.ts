@@ -8,11 +8,15 @@
 // Round PF: and what comes next. Level 12 of a game is failed three times as often as the others: a level begins ("level_start") and
 // ends as "level_fail" or "level_complete", and no column says how it went but the next step does. Which way on a step takes was told
 // of whole cases ("cases with os_version “Android 9”") and of whoever did it (hands-next.ts), not of what changes within a case.
+//
+// Round TD: nor of what a step itself came to. A ticket solved by a workaround is opened again three times as often as one solved for good: the close code is known when it
+// is solved, before anybody can open it again. As a column that says what came of a case it was asked nowhere what comes of that.
 import { rowTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { cameOfCases, NOT_DONE, saysBilled, saysInTime, saysOpinion, saysOutcome, verdicts, WENT_WRONG } from "./case-columns";
 import { errorsAmong } from "./chance";
 import { sharesApart } from "./compare";
 import { caseStarts, codedColumn } from "./event-codes";
+import { cameLater, givenWith } from "./given-late";
 import { RUNNING } from "./case-target";
 import { cellAt, doerIn, leanLog, stepsIn } from "./lean-cases";
 import { labelOf } from "./outcomes";
@@ -63,7 +67,7 @@ const holdsOutcome = (entry: AttributeBreakdown): boolean => entry.level === "ev
   && (saysOutcome(entry.key) || verdicts(entry.values)) && !saysOpinion(entry.key) && !saysBilled(entry.key);
 
 /** What an outcome may go with: each event's place among `rows`, -1 without a value. */
-interface Reason { /** Round PF: each number by itself, not in ranges. */ single?: true; entry: AttributeBreakdown | null; key: string; labels: readonly string[]; /** Whether it is the same for all of a case's steps. */ ofCase: boolean; at: (event: number, index: number) => number; }
+interface Reason { /** Round TD: it is what came of a step: whether the values are given with that one. Of no other step it is asked what comes next. */ with?: (step: number) => boolean; /** Round PF: each number by itself, not in ranges. */ single?: true; entry: AttributeBreakdown | null; key: string; labels: readonly string[]; /** Whether it is the same for all of a case's steps. */ ofCase: boolean; at: (event: number, index: number) => number; }
 
 /** The places of a column's values, by their texts: its ranges where it has some, else each value by itself. */
 function placesOf(entry: AttributeBreakdown, single = false): { labels: string[]; of: (text: string | null | undefined) => number } {
@@ -165,10 +169,12 @@ export function* stepOutcomeSlices(traces: readonly Trace[], { names }: Pick<Fla
   const changing = telling.filter((entry) => entry.level === "event" && !entry.perCase && !says.includes(entry) && !eachNumber(entry) && !NEXT_NAMED.test(entry.key));
   // A number that climbs from step to step is asked too: which of a game's levels is failed is just that.
   const counted = breakdowns.filter((entry) => entry.numeric && entry.level === "event" && !entry.perCase && asIs(entry) && entry.distinct > 2 && entry.distinct <= MOST_NUMBERS && (!entry.restates || entry.restates === "step"));
-  if (!changing.length && !counted.length) return outcomes;
+  const results = telling.filter((entry) => entry.level === "event" && entry.perCase && !entry.numeric && entry.distinct <= MOST_VALUES && !changing.includes(entry) && cameLater(traces, entry));
+  if (!changing.length && !counted.length && !results.length) return outcomes;
   const { counts, thens } = yield* nextSteps(log, running);
   const next = yield* clearestSlices(log, { ...counts, values: MOST_VALUES - 1, wrong: (step, value) => WENT_WRONG.test(names[thens[step][value]] ?? ""), next: { beside: (step, value) => besideEachOther(log, step, thens[step][value]) } }, function* () {
     for (const entry of counted) yield () => readerOf(traces, entry, starts, true);
+    for (const entry of results) yield () => { const reason = readerOf(traces, entry, starts); return reason && { ...reason, with: (step: number) => givenWith(traces, entry.key, step) }; };
     for (const entry of [...changing, ...columns.filter((entry) => !changing.includes(entry) && (entry.level === "case" || entry.perCase))]) yield () => readerOf(traces, entry, starts);
   });
   const further = next.filter(({ item }) => !outcomes.some((other) => other.step === item.step && other.key === item.reason.key)).slice(0, NEXT_TOLD);
@@ -282,6 +288,7 @@ function* clearestSlices({ traces, starts, steps, names }: EventLog, { came, all
   for (const { reason, own, of, inCases } of reasons) {
     yield;
     asked.forEach((step, place) => {
+      if (reason.with && !reason.with(step)) return;
       const every = total(of, place * MOST_VALUES), lines: Found[] = [];
       const shareOf = (row: number, value: number) => { const times = total(own, row * count + place * MOST_VALUES); return times >= FEWEST ? own[row * count + place * MOST_VALUES + value] / times : NaN; };
       for (let row = 0; row < reason.labels.length; row++) {
@@ -305,7 +312,7 @@ function* clearestSlices({ traces, starts, steps, names }: EventLog, { came, all
     });
   }
   found.sort((a, b) => b.weight - a.weight);
-  const kept: Kept[] = [], silent = ({ item: { reason } }: Kept) => next !== undefined && reason.ofCase;
+  const kept: Kept[] = [], silent = ({ item: { reason } }: Kept) => next !== undefined && reason.ofCase && !reason.with;
   for (const item of found.slice(0, SHORTLIST)) {
     yield;
     const same = kept.filter(({ item: other }) => other.step === item.step && (other.value === item.value || values > 2 || other.reason === item.reason));

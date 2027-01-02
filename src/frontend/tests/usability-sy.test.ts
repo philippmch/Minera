@@ -172,7 +172,8 @@ describe("round SY: a set time between two steps", () => {
   });
   it("is not told where cases take far longer, where the two often come the other way round, or where the one comes every month", () => {
     const told = (rows: (begun: number, roll: () => number) => Row[], days = 300) => { const { roll } = rolls(3); return named(tableOf(logOf(600, (one) => ({ columns: {}, rows: rows(START + (one % days) * DAY / 2 + 9 * HOUR, roll) })))); };
-    expect(told((begun, roll) => [["Ordered", begun, null], ["Sent", begun + DAY, null], ["Arrived", begun + 26 * DAY, null], ["Money passed on", begun + (31 + 4 * roll() * roll()) * DAY, null], ["Warranty over", begun + 330 * DAY, null]], 60)).toEqual([]);
+    // Round TD: their other steps come after a time of their own each: what always comes 25 days later waits for these days.
+    expect(told((begun, roll) => [["Ordered", begun, null], ["Sent", begun + DAY, null], ["Arrived", begun + (30 - 22 * roll() ** 4) * DAY, null], ["Money passed on", begun + (31 + 4 * roll() * roll()) * DAY, null], ["Warranty over", begun + (200 + 130 * roll()) * DAY, null]], 60)).toEqual([]);
     expect(told((begun, roll) => roll() < 0.1 ? [["Ordered", begun, null], ["Money passed on", begun + DAY / 2, null], ["Arrived", begun + 3 * DAY, null], ["Sent", begun + 40 * DAY, null]] : paid(begun, roll))).toEqual([]);
     expect(told((begun, roll) => [["Opened", begun, null], ...[30, 60, 90, 120].map((day): Row => ["Billed", begun + day * DAY, null]), ["Closed", begun + (121 + 60 * roll()) * DAY, null]])).toEqual([]);
   });

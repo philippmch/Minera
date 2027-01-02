@@ -50,7 +50,7 @@ import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBa
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { tellsWhenStarted } from "./when-started";
-import { repeatsStepsSlices } from "./done-flags";
+import { countsSteps, repeatsStepsSlices } from "./done-flags";
 import { stepValues } from "./step-values";
 import { namesMonths } from "./period-values";
 import { zeroIsUnset } from "./zero-unset";
@@ -1326,6 +1326,7 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   // A filter's few cases may not tell; what the column holds is known of the whole log then.
   for (const entry of result) { noteKinds(entry, entry.kinds === true); if (namesKinds(entry.key)) { entry.kinds = true; delete entry.howFar; } }
   // Round LM-C301: nor a yes or no to what a step says already ("Is Closed Won"), nor the stage a case has come to.
+  for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && countsSteps(traces, entry.level, entry.key)) entry.restates = "path";
   for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && (entry.level === "case" || entry.perCase) && (yield* repeatsStepsSlices(traces, entry.key, entry.distinct, valueOf(entry)))) entry.restates = "path";
   // Round LM-C92: a step's time on hold is part of how long its case took.
   // Round LM-C239: and the waits between its steps are all of it; how often a step was done so far says which way it went.

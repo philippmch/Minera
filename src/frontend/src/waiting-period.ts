@@ -5,6 +5,9 @@
 // the neighbours' two weeks, and a quicker fire department would have got them nothing. It shows in the times alone: in no case, or hardly any, does the one step come sooner than so many
 // days after the other, and from that very day on it does in many. Told is how often nothing else was waited for by then, and for how long.
 //
+// Round TD: a ticket closes by itself seven days after it was solved, whatever day that was. All of them came a whole number of weeks later, which was taken for two steps of one weekday,
+// and "“Closed” comes 7 days after “Reopened” at the earliest" was said in its place. So it is asked whether the first step is done on one or two weekdays at all.
+//
 // The days are those of the calendar: what is sent on a Monday at four may be decided on the Monday two weeks later at nine.
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ComparisonText } from "./compare";
@@ -47,6 +50,8 @@ const FEWEST = 60, PART = 0.03, ALWAYS = 0.95, GO_ON = 0.5;
 const SOONER = 0.01, AT_ONCE = 0.2, WITHIN = 2, WITHIN_PART = 0.1, OF_FULLEST = 1 / 4;
 /** Of steps that are both done on one weekday nearly all are a whole number of weeks apart. */
 const A_WEEK = 7, OFF_WEEKS = 0.1;
+/** Round TD: the part of the times a step is done that may lie on its two fullest weekdays for it to be done on any. */
+const ANY_DAY = 0.6;
 /** The part of how long cases take that they must wait for nothing but these days for it to be told. */
 const WORTH = 0.03;
 /** Of a pair looked at on a part of the cases first: how many of these, and the part of them that may come sooner there. */
@@ -61,7 +66,7 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
   if (size < FEWEST || width < 3 || width > MOST_STEPS) return [];
   const dayOf = (time: number) => Math.floor((time + 60_000 * clockOffset(clock, time)) / DAY);
   // A part of the cases says which pairs are so far apart at all: in most logs none is.
-  const last = new Float64Array(width), seen = new Int32Array(width).fill(-1), first = new Int32Array(width).fill(-1), both = new Int32Array(width * width), sooner = new Int32Array(width * width), held = new Int32Array(width);
+  const last = new Float64Array(width), seen = new Int32Array(width).fill(-1), first = new Int32Array(width).fill(-1), both = new Int32Array(width * width), sooner = new Int32Array(width * width), held = new Int32Array(width), times = new Int32Array(width), again = new Int32Array(width);
   let looked = 0;
   /** Calls `visit` with each step a case comes to for the first time, and its place. `last` and `seen` are of the steps before it then. */
   const walk = (index: number, visit: (to: number, at: number) => void) => {
@@ -74,6 +79,8 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
   };
   yield* spreadCases(size, steps.length / size, LOOKED_AT, (index) => {
     looked++;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (++times[steps[at]] === 2) again[steps[at]]++;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) times[steps[at]] = 0;
     walk(index, (to, at) => {
       held[to]++;
       const day = dayOf(ends[at]);
@@ -81,21 +88,22 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
     });
   });
   const pairs: { from: number; to: number }[] = [];
-  for (let to = 0; to < width; to++) for (let from = 0; from < width; from++) {
+  // Round TD: what most cases do again and again comes round, as a bill does every thirty days: nobody waits for the first of them.
+  for (let to = 0; to < width; to++) if (2 * again[to] <= held[to]) for (let from = 0; from < width; from++) {
     const cell = from * width + to;
     if (both[cell] >= Math.max(FEWEST / 3, PART * looked) && sooner[cell] <= AT_FIRST * both[cell] && both[cell] >= GO_ON * held[from] && both[cell] > both[to * width + from]) pairs.push({ from, to });
   }
   if (!pairs.length) return [];
   yield;
-  const from = pairs.map((pair) => pair.from), into = names.map((_, to) => pairs.map((_, at) => at).filter((at) => pairs[at].to === to)), counts = pairs.map(() => new Int32Array(LONGEST + 1)), turned = new Int32Array(pairs.length), back = names.map((_, step) => pairs.map((_, at) => at).filter((at) => pairs[at].from === step));
+  const from = pairs.map((pair) => pair.from), into = names.map((_, to) => pairs.map((_, at) => at).filter((at) => pairs[at].to === to)), counts = pairs.map(() => new Int32Array(LONGEST + 1)), turned = new Int32Array(pairs.length), weekdays = pairs.map(() => new Int32Array(A_WEEK)), back = names.map((_, step) => pairs.map((_, at) => at).filter((at) => pairs[at].from === step));
   first.fill(-1); seen.fill(-1);
   yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) walk(index, (to, at) => {
-    for (const pair of into[to]) if (seen[from[pair]] === index) counts[pair][Math.min(LONGEST, Math.max(0, dayOf(ends[at]) - dayOf(last[from[pair]])))]++;
+    for (const pair of into[to]) if (seen[from[pair]] === index) { const began = dayOf(last[from[pair]]); counts[pair][Math.min(LONGEST, Math.max(0, dayOf(ends[at]) - began))]++; weekdays[pair][((began % A_WEEK) + A_WEEK) % A_WEEK]++; }
     for (const pair of back[to]) if (seen[pairs[pair].to] === index) turned[pair]++;
   }); });
   /** Whether a step mostly comes right after the same one. */
   const rightAfter = (to: number) => { const prior = new Int32Array(width); let all = 0; for (let at = 1; at < steps.length; at++) if (steps[at] === to) { prior[steps[at - 1]]++; all++; } return Math.max(...prior) >= RIGHT_AFTER * all; };
-  const answers = new Set((yield* stepPairSlices(table)).map(({ to }) => to)), found = pairs.flatMap((pair, at) => { const cases = counts[at].reduce((sum, count) => sum + count, 0), days = turned[at] <= (1 - ALWAYS) * cases && cases >= Math.max(FEWEST, PART * size) ? firstDay(counts[at], cases) : 0; return days && (days >= AN_ANSWER || !answers.has(pair.to) && !rightAfter(pair.to)) ? [{ ...pair, days, cases, sooner: counts[at].subarray(0, days).reduce((sum, count) => sum + count, 0) }] : []; });
+  const answers = new Set((yield* stepPairSlices(table)).map(({ to }) => to)), found = pairs.flatMap((pair, at) => { const cases = counts[at].reduce((sum, count) => sum + count, 0), days = turned[at] <= (1 - ALWAYS) * cases && cases >= Math.max(FEWEST, PART * size) ? firstDay(counts[at], cases, onAnyDay(weekdays[at], cases)) : 0; return days && (days >= AN_ANSWER || !answers.has(pair.to) && !rightAfter(pair.to)) ? [{ ...pair, days, cases, sooner: counts[at].subarray(0, days).reduce((sum, count) => sum + count, 0) }] : []; });
   if (!found.length) return [];
   // Of a row of steps before it the last is the one it is counted from, and of a row after it the first one is the one that waits.
   const order = (one: number, other: number) => both[one * width + other] > both[other * width + one];
@@ -107,9 +115,15 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
     while (day < LONGEST && past + between[day] <= SOONER * cases) past += between[day++];
     return day;
   };
+  /** Round TD: whether the one step is mostly done before the other one the last times they come before `to`: what was opened again was solved before that, and once more after it. */
+  const before = (one: number, other: number, to: number) => {
+    let cases = 0, sooner = 0;
+    for (let index = 0; index < size; index++) { let [first, second] = [-1, -1]; for (let at = offsets[index]; at < offsets[index + 1] && steps[at] !== to; at++) if (steps[at] === one) first = at; else if (steps[at] === other) second = at; if (first >= 0 && second >= 0) { cases++; if (first < second) sooner++; } }
+    return 2 * sooner > cases;
+  };
   // So many days after the step before it are they only as those days and the way from there on come to as much.
   const nearest: typeof found = [];
-  for (const item of found) { yield; if (!found.some((other) => other !== item && (other.to === item.to && order(item.from, other.from) && other.days + atLeast(item.from, other.from) >= item.days || other.from === item.from && order(other.to, item.to) && other.days + atLeast(other.to, item.to) >= item.days))) nearest.push(item); }
+  for (const item of found) { yield; if (!found.some((other) => other !== item && (other.to === item.to && before(item.from, other.from, item.to) && other.days + atLeast(item.from, other.from) >= item.days || other.from === item.from && order(other.to, item.to) && other.days + atLeast(other.to, item.to) >= item.days))) nearest.push(item); }
   const told = nearest.map((item) => ({ ...item, waits: numberList(), ids: placeList(), sum: 0, took: 0 }));
   seen.fill(-1);
   yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) for (const item of told) {
@@ -130,15 +144,17 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
   return told.filter(({ sum, took, ids }) => ids.length >= FEWEST && sum >= WORTH * took).map(({ waits, ids, sum, took, ...item }) => ({ ...item, idle: ids.length, waited: middleOf(ascending(waits.all())), each: sum / item.cases, took: took / item.cases, ids: ids.all() })).sort((a, b) => b.each * b.cases - a.each * a.cases).slice(0, MOST);
 }
 
-/** The day from which on the second step comes, and hardly ever before; 0 where there is none: it comes little by little, or a whole number of weeks later as both are done on one weekday. */
-export function firstDay(counts: ArrayLike<number>, cases: number): number {
+const onAnyDay = (weekdays: Int32Array, cases: number): boolean => { const [first, second] = [...weekdays].sort((a, b) => b - a); return first + second <= ANY_DAY * cases; };
+
+/** The day from which on the second step comes, and hardly ever before; 0 where there is none: it comes little by little, or a whole number of weeks later as both are done on one weekday (not where the first is done on `anyDay`). */
+export function firstDay(counts: ArrayLike<number>, cases: number, anyDay = false): number {
   let before = 0, day = 0;
   while (day < LONGEST && before + counts[day] <= SOONER * cases) before += counts[day++];
   if (day < SHORTEST || day >= LONGEST) return 0;
   const part = (from: number, to: number) => { let sum = 0; for (let at = from; at <= Math.min(to, LONGEST); at++) sum += counts[at] ?? 0; return sum; };
   let fullest = 0, offWeeks = 0;
   for (let at = 0; at <= LONGEST; at++) { fullest = Math.max(fullest, counts[at] ?? 0); if ((at - day) % A_WEEK) offWeeks += counts[at] ?? 0; }
-  return part(day, day + Math.max(WITHIN, Math.round(WITHIN_PART * day))) >= AT_ONCE * cases && counts[day] >= OF_FULLEST * fullest && offWeeks >= OFF_WEEKS * cases ? day : 0;
+  return part(day, day + Math.max(WITHIN, Math.round(WITHIN_PART * day))) >= AT_ONCE * cases && counts[day] >= OF_FULLEST * fullest && (anyDay || offWeeks >= OFF_WEEKS * cases) ? day : 0;
 }
 
 export const PERIOD_PART = "Set times between steps";

@@ -88,7 +88,7 @@ interface Measured { id: string; label: string; result: boolean; score: boolean;
 /** Those of single steps: whose each is, at which place among the case's events, and of which step. */
 interface OfSteps extends Measured { cases: Int32Array; events: Int32Array; steps: Int32Array; }
 
-interface Group { column: string; kind: "value" | "through"; /** By value: its words. */ labels: readonly string[]; /** Of each number: which value (-1: not compared). */ of: Int32Array; }
+export interface Group { column: string; kind: "value" | "through"; /** By value: its words. */ labels: readonly string[]; /** Of each number: which value (-1: not compared). */ of: Int32Array; }
 
 /** Round LM-C202: how much was made or ordered of each case, and the other numbers it is given: "Damaged pallets" beside "Pallets". */
 interface Size { id: string; label: string; column: AmountColumn; values: Float64Array }
@@ -197,7 +197,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
       let left: Int32Array | null = null;
       // The value furthest from the others, and one more of the column that stands out without it as well.
       for (let turn = 0; turn < OF_COLUMN; turn++) {
-        const of: Int32Array = left ?? group.of, [best] = furthest(of, group, places, caseOf, size, errors, fewest);
+        const of: Int32Array = left ?? group.of, [best] = furthest(of, group, places, caseOf, errors, fewest);
         if (!best) break;
         // Round LM-C207: that horses weigh more than dogs, and a truck carries more than a van, is what those are. What accidents cost beside other claims is not known by their name.
         if (item.result || group.kind !== "value" || amountKind(item.label) === 2 || !setsApart(item.values, of.map((value) => value < 0 ? -1 : Number(value === best.value)), OF_ITSELF)) found.push({ group, ...best });
@@ -247,7 +247,7 @@ const roundsOf = (times: readonly StepTimes[], activities: readonly string[]): M
  * and a half times as much: Compare told of a number only once it was picked to be added up. Every number of the two groups
  * (`sides`: 1 and 2) side by side, those that come of the work first; `by` is the column the groups are told apart by.
  */
-export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, "amounts" | "columns" | "ids">, sides: Uint8Array, by: string | null, rounds: readonly StepTimes[] = [], names: readonly string[] = []): Slices<NumberBeside[]> {
+export function* numbersBesideSlices({ amounts, columns }: Pick<FlatCases, "amounts" | "columns" | "ids">, sides: Uint8Array, by: string | null, rounds: readonly StepTimes[] = [], names: readonly string[] = []): Slices<NumberBeside[]> {
   const looked: Measured[] = [], sizes = quantitiesOf(amounts);
   for (const column of amounts?.columns ?? []) {
     const kind = amountKind(column.label), result = comesOfWork(column.label);
@@ -263,7 +263,7 @@ export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, 
   // Then amounts and quantities, then the other numbers ("Seats"), as they come.
   looked.sort((a, b) => Number(b.result) - Number(a.result) || (amountKind(b.label) ? 1 : 0) - (amountKind(a.label) ? 1 : 0));
   looked.push(...roundsOf(rounds, names));
-  const size = ids.length, group: Group = { column: "", kind: "through", labels: ["", ""], of: Int32Array.from(sides, (side) => side === 1 ? 1 : side === 2 ? 0 : -1) };
+  const group: Group = { column: "", kind: "through", labels: ["", ""], of: Int32Array.from(sides, (side) => side === 1 ? 1 : side === 2 ? 0 : -1) };
   const counts = [0, 0], errors = errorsAmong(looked.length), out: (NumberBeside & { from: Measured })[] = [];
   for (const side of sides) if (side) counts[side - 1]++;
   const fewest = fewestOf(counts[0] + counts[1]);
@@ -272,7 +272,7 @@ export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, 
     // The groups' own cases only: of three plants the third has no place among the two compared.
     const values = item.values.map((value, index) => sides[index] ? value : NaN), figures = figuresBeside({ ...item, values }, group.of, 1);
     if (!figures.times || !figures.others) continue;
-    const [found] = figures.telling ? furthest(group.of, group, placesOf(values, null), null, size, errors, fewest) : [];
+    const [found] = figures.telling ? furthest(group.of, group, placesOf(values, null), null, errors, fewest) : [];
     const notable = found !== undefined && Math.sign(found.gap) === Math.sign(figures.figure - figures.othersFigure);
     // The waste in kilograms and in euros is one finding.
     out.push({ id: item.id, name: item.label, result: item.result, mean: figures.mean, ...(item.by ? { per: item.by.per } : {}), cases: [figures.times, figures.others], figures: [figures.figure, figures.othersFigure], notable: notable && !out.some((other) => other.notable && alike(other.from.values, item.values)), ...(item.rounds === undefined ? {} : { rounds: item.rounds, round: item.round }), from: item });
@@ -368,24 +368,45 @@ function compared({ of, labels, kind }: Group, places: Float64Array, fewest: num
  * The value whose numbers lie furthest from the others', first; none where all lie within chance. What several steps of one
  * case carry goes together: the error is that of the cases, not of so many numbers.
  */
-function furthest(of: Int32Array, { labels, kind }: Group, places: Float64Array, caseOf: Int32Array | null, size: number, errors: number, fewest: number): { value: number; gap: number }[] {
+export function furthest(of: Int32Array, { labels, kind }: Group, places: Float64Array, caseOf: Int32Array | null, errors: number, fewest: number): { value: number; gap: number }[] {
   const values = labels.length, counts = new Float64Array(values + 1), sums = new Float64Array(values + 1), found: { value: number; gap: number; count: number }[] = [];
   let all = 0, total = 0;
   for (let at = 0; at < of.length; at++) { const value = of[at]; if (value < 0 || Number.isNaN(places[at])) continue; const own = Math.min(value, values); counts[own]++; sums[own] += places[at]; all++; total += places[at]; }
-  let spread = 0;
-  for (let at = 0; at < of.length; at++) if (of[at] >= 0 && !Number.isNaN(places[at])) spread += (places[at] - total / all) ** 2 / all;
+  const middle = total / all, variances = new Float64Array(values + 1), asked = new Uint8Array(values + 1);
   for (let value = 0; value < values; value++) {
     const count = counts[value], rest = all - count;
     // Of cases with and without a step those with it are named, whichever are the rarer.
     if (count < fewest || rest < fewest || kind === "through" && value !== 1) continue;
-    const mean = sums[value] / count, others = (total - sums[value]) / rest, gap = mean - others;
+    const gap = sums[value] / count - (total - sums[value]) / rest;
     if (Math.abs(gap) < PLACES || Math.abs(gap) < errors * 0.2 / Math.sqrt(Math.min(count, rest))) continue;
-    const off = new Float64Array(size), offOthers = new Float64Array(size);
-    for (let at = 0; at < of.length; at++) { if (of[at] < 0 || Number.isNaN(places[at])) continue; const index = caseOf ? caseOf[at] : at; if (of[at] === value) off[index] += places[at] - mean; else offOthers[index] += places[at] - others; }
-    let variance = 0;
-    for (let index = 0; index < size; index++) variance += (off[index] / count - offOthers[index] / rest) ** 2;
+    asked[value] = 1;
+  }
+  if (!asked.includes(1)) return [];
+  // Round TD: how far each case is off, for all values in one pass: a pass through a million rows for each of them was a quarter of what a helper thread did for a wide export. Most cases
+  // have none of a value, and are off it by what they sum up to alone: so all are taken together first, and those with the value put right.
+  const ownTimes = new Float64Array(values + 1), ownSums = new Float64Array(values + 1), met: number[] = [], means = sums.map((sum, value) => sum / counts[value] - middle), others = sums.map((sum, value) => (total - sum) / (all - counts[value]) - middle);
+  let spread = 0, squares = 0, mixed = 0, sizes = 0, times = 0, sum = 0;
+  const close = () => {
+    squares += sum * sum; mixed += sum * times; sizes += times * times;
+    for (const value of met) {
+      if (asked[value]) { const count = counts[value], rest = all - count, alone = (sum - times * others[value]) / rest; variances[value] += ((ownSums[value] - ownTimes[value] * means[value]) / count - (sum - ownSums[value] - (times - ownTimes[value]) * others[value]) / rest) ** 2 - alone * alone; }
+      ownTimes[value] = ownSums[value] = 0;
+    }
+    met.length = times = sum = 0;
+  };
+  for (let at = 0, index = -1; at < of.length; at++) {
+    if (of[at] < 0 || Number.isNaN(places[at])) continue;
+    const own = Math.min(of[at], values), off = places[at] - middle, next = caseOf ? caseOf[at] : at;
+    // The rows of a case stand together.
+    if (next !== index) { close(); index = next; }
+    if (!ownTimes[own]) met.push(own);
+    ownTimes[own]++; ownSums[own] += off; times++; sum += off; spread += off * off / all;
+  }
+  close();
+  for (let value = 0; value < values; value++) if (asked[value]) {
+    const count = counts[value], rest = all - count, gap = means[value] - others[value];
     // A dozen that happen to lie close together say little of how far such a dozen strays: no less than as many of all would.
-    variance = Math.max(variance, spread * (1 / count + 1 / rest));
+    const variance = Math.max(variances[value] + (squares - 2 * others[value] * mixed + others[value] ** 2 * sizes) / rest ** 2, spread * (1 / count + 1 / rest));
     if (variance > 0 && Math.abs(gap) >= errors * Math.sqrt(variance)) found.push({ value, gap, count });
   }
   // Of two that lie as far apart (night and day), the rarer one is told.
