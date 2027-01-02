@@ -35,7 +35,7 @@ export function withoutOwnFilters(name: string, carried: CarriedFilters | null):
 /** Round OD: what is offered on a log cut out of the one it comes from: what that one was held to, not its filters nor that the two are alike. */
 export function withoutFilters(carried: CarriedFilters | null): CarriedFilters | null {
   const setup = carried?.setup;
-  return carried && setup && (setup.targets.length > 0 || (setup.rules?.length ?? 0) > 0 || setup.compare !== null) ? { ...carried, filters: {} } : null;
+  return carried && setup && (setup.targets.length > 0 || (setup.rules?.length ?? 0) > 0 || (setup.notes ?? 0) > 0 || setup.compare !== null) ? { ...carried, filters: {} } : null;
 }
 
 export interface CarriedFiltersOffer {

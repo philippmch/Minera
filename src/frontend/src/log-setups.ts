@@ -216,7 +216,7 @@ const sameProcess = (setup: LogSetup, log: { columns: readonly string[]; steps: 
   && Math.max(share(setup.steps, log.steps), share(log.steps, setup.steps)) >= SHARED_STEPS;
 
 /** What was set up on a log, to offer on another. */
-export interface CarriedSetup { targets: readonly TargetSetting[]; /** Round LM-C109. */ rules?: readonly CaseRule[]; /** Round LM-C230: the tables of its report. */ tables?: readonly TableSpec[]; /** Round LM-C236. */ phases?: readonly Phase[]; compare: CompareChoice | null; }
+export interface CarriedSetup { targets: readonly TargetSetting[]; /** Round LM-C109. */ rules?: readonly CaseRule[]; /** Round LM-C230: the tables of its report. */ tables?: readonly TableSpec[]; /** Round LM-C236. */ phases?: readonly Phase[]; /** Round LM-C371: how many notes on cases it has that this log has none for. */ notes?: number; compare: CompareChoice | null; }
 
 /**
  * The setup of the latest log of the same process: about the same columns and steps. The log itself, opened again under
@@ -231,12 +231,13 @@ export const logsLike = (log: { columns: readonly string[]; steps: readonly stri
   logSetups().filter((setup) => setup.log !== name && sameProcess(setup, log)).map((setup) => setup.log);
 
 /** "a target of 5 days", "comparing Region “North” with “South”": what beside the filters was set up, in words. */
-export function setupPhrases({ targets, rules = [], tables = [], phases = [], compare }: CarriedSetup): string[] {
+export function setupPhrases({ targets, rules = [], tables = [], phases = [], notes = 0, compare }: CarriedSetup): string[] {
   const set = targets.map((target) => caseTarget(target, null)).filter((target) => target !== null).map(targetInLine);
   const phrases = set.length ? [`${set.length === 1 ? "target" : "targets"}: ${set.join(", ")}`] : [];
   if (rules.length) phrases.push(rules.length > 2 ? `${rules.length} rules` : `${rules.length === 1 ? "rule" : "rules"}: ${rules.map(ruleWords).join("; ")}`);
   if (tables.length) phrases.push(tables.length === 1 ? "a table of your own" : `${tables.length} tables of your own`);
   if (phases.length) phrases.push(`the phases ${phases.map(({ name }) => `“${name}”`).join(", ")}`);
+  if (notes) phrases.push(notes === 1 ? "your note on a case" : `your notes on ${notes.toLocaleString("en-US")} cases`);
   if (compare?.by === "start") phrases.push("the months compared");
   else if (compare?.by) {
     const name = compare.by.slice(compare.by.indexOf(":") + 1), value = (text: string) => `“${text}”`;

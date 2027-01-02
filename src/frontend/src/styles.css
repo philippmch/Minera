@@ -3900,6 +3900,28 @@ a.btn-ghost { text-decoration: none; }
 .add-column-result { padding: 9px 12px; border-radius: 6px; background: var(--copper-soft); font-size: 14px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .confirm-dialog .add-column-result { color: var(--ink); }
 .confirm-dialog .add-column-wrong { color: var(--copper-deep); font-weight: 600; }
+/* Round LM-C371: the cases of a list from elsewhere. */
+.confirm-dialog.case-list-dialog { width: min(740px, 100%); }
+.case-list-dialog > p { font-size: 14px; }
+.case-list-text { width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; padding: 9px 11px; font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.case-list-text:focus { outline: none; border-color: var(--copper); }
+.case-list-file { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; overflow-wrap: anywhere; }
+.confirm-dialog .add-column-result p { margin: 0; color: var(--ink); }
+.confirm-dialog .add-column-result p + p, .case-list-as { margin-top: 8px; }
+.case-list-as { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.case-list-dialog .confirm-actions { flex-wrap: wrap; align-items: center; }
+.case-list-draw { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; }
+.case-list-draw input { width: 72px; padding: 5px 7px; font: inherit; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.case-list-all { font-size: 13px; color: var(--ink-70); }
+.case-list-ask { font-size: 13px; white-space: nowrap; }
+/* Round LM-C371: the reader's own note on a case. */
+.case-note { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px 28px; max-width: 72ch; }
+.case-note label { font-size: 13px; color: var(--ink-70); }
+.case-note textarea { field-sizing: content; max-height: 12em; width: 100%; box-sizing: border-box; resize: vertical; padding: 7px 10px; font: inherit; font-size: 14px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.case-note textarea:focus { outline: none; border-color: var(--copper); }
+.case-note small { color: var(--copper-deep); }
+.case-noted { margin: 0; padding: 0 12px 9px 34px; font-size: 13px; color: var(--ink-70); white-space: pre-line; overflow-wrap: anywhere; cursor: pointer; }
+.case-notes-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; margin: 0 0 10px; }
 .added-column { white-space: nowrap; }
 .added-columns-line { overflow-wrap: anywhere; }
 @media (max-width: 600px) { .palette-veil.add-column-veil { padding: 8px; } .confirm-dialog.add-column { max-height: calc(100dvh - 16px); padding: 14px 14px 0; } .add-column-choices { grid-template-columns: 1fr 1fr; } .add-column-choices span { display: none; } }

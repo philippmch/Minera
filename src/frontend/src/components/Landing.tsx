@@ -142,13 +142,13 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
                 <span className="landing-sample-detail">{reopen.detail}</span>
                 <span className="landing-sample-action">Open it again, with its filters and view →</span>
               </button>
-              <button className="btn-ghost landing-reopen-forget" onClick={reopen.onForget} title="Remove the copy this browser keeps">Forget</button>
+              <button className="btn-ghost landing-reopen-forget" onClick={reopen.onForget} title="Remove the copy this browser keeps, and your notes on its cases">Forget</button>
             </div>}
             {earlier.length > 0 && <ul className="landing-earlier" aria-label="Logs opened before">
               {earlier.map((log) => <li key={log.id}>
                 <button type="button" className="link-button" onClick={() => onReopenEarlier?.(log.id)} title={`Open ${log.name} again, with its filters and view`}>{log.name}</button>
                 <span>{log.detail}</span>
-                <button type="button" className="btn-ghost landing-reopen-forget" aria-label={`Forget ${log.name}`} onClick={() => onForgetEarlier?.(log.id)} title="Remove the copy this browser keeps">Forget</button>
+                <button type="button" className="btn-ghost landing-reopen-forget" aria-label={`Forget ${log.name}`} onClick={() => onForgetEarlier?.(log.id)} title="Remove the copy this browser keeps, and your notes on its cases">Forget</button>
               </li>)}
             </ul>}
           </div>

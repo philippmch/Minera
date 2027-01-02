@@ -54,6 +54,8 @@ export interface AddedColumn {
   among?: string;
   /** Round LM-C239, "taken" for every step: what `key` holds at the step right before or after it ("concept:name": which step that is). */
   beside?: "before" | "after";
+  /** Round LM-C371: the list it was brought from (case-list.ts), which its rules only repeat. */
+  list?: string;
 }
 
 /** The columns as the server reads them (parse_mine_params). */
@@ -101,7 +103,8 @@ const previousWords = (key: string | undefined, last: string): string => key ===
 
 /** How a column is worked out, in words. */
 export function columnWords(column: AddedColumn): string {
-  const { kind, each, rules = [], otherwise, terms = [], key, step, first, beside, among } = column;
+  const { kind, each, rules = [], otherwise, terms = [], key, step, first, beside, among, list } = column;
+  if (list) return `What ${list} says of each case`;
   if (kind === "previous") return step ? `Whether the last case with the same ${shown(among)} had come to “${step}” when it began` : previousWords(key, `the last case with the same ${shown(among)}`);
   if (beside) return key === "concept:name" ? `Which step comes right ${beside} it` : `${sentence(shown(key))} at the step ${beside}`;
   if (kind === "taken") return `${sentence(`${first ? "the first " : ""}${shown(key)}`)}${step ? ` at “${step}”` : ""}`;

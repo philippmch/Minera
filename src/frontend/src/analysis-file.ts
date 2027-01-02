@@ -3,6 +3,7 @@
 // colleague got the log and a list of things to click. "Save analysis" writes the log and all of it into one .zip,
 // and opening that file anywhere shows the log as it was left. The log inside is the file as it was opened, so any
 // zip tool gets it out again.
+import { readCaseNotes, type CaseNotes } from "./case-notes";
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
 import { LOGS, type CompareChoice } from "./case-groups";
 import { readRules, type CaseRule } from "./case-rules";
@@ -50,6 +51,8 @@ export interface AnalysisSetup {
   systems?: SystemMarks;
   /** Round LM-C118: the steps marked as an end of the process. */
   ends?: readonly string[];
+  /** Round LM-C371: the notes on its cases, [case, note] each. */
+  notes?: CaseNotes;
   workingHours: WorkingSetting | null;
   /** Round LM-C128: the hours the log is worked in and its days off, which a filtered log cannot tell. */
   calendar?: KeptCalendar;
@@ -78,7 +81,7 @@ export interface Analysis extends AnalysisSetup { file: File; }
 export const analysisFileName = (base: string): string => `${base} - analysis.zip`;
 
 export async function analysisBlob(analysis: Analysis, now = new Date()): Promise<Blob> {
-  const { file, xesOptions, miningOptions, filters, compare, apart, table, ...rest } = analysis;
+  const { file, xesOptions, miningOptions, filters, compare, apart, table, notes, ...rest } = analysis;
   // The file before it was read together lies in a folder of its own: the two often have one name.
   const before = apart && { ...apart, file: `${BEFORE}${apart.file.name}` };
   const from = table && { ...table, file: `${TABLE}${table.file.name}` };
@@ -87,7 +90,7 @@ export async function analysisBlob(analysis: Analysis, now = new Date()): Promis
     xesOptions: storableOptions(xesOptions), miningOptions: storableOptions(miningOptions), filters: storableOptions(filters ?? undefined) ?? null,
     // Another log beside this one is not in the file.
     compare: compare?.by === LOGS ? null : compare,
-    ...(before ? { apart: before } : {}), ...(from ? { table: from } : {}),
+    ...(before ? { apart: before } : {}), ...(from ? { table: from } : {}), ...(notes?.size ? { notes: [...notes] } : {}),
   };
   // A log beside a setup of the same name would be one entry over the other.
   const name = file.name === ANALYSIS_ENTRY ? `log-${file.name}` : file.name;
@@ -133,7 +136,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
-    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), phases: readPhases(value.phases), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), workingHours: hours, compare: readCompare(value.compare), report: words, unusual: readHeld(value.unusual),
+    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), phases: readPhases(value.phases), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), notes: readCaseNotes(value.notes), workingHours: hours, compare: readCompare(value.compare), report: words, unusual: readHeld(value.unusual),
   };
 }
 

@@ -33,6 +33,6 @@ export function AddedColumnsLine() {
   const { columns, busy, onForm, onRemove } = actions;
   if (!columns.length) return <p className="log-columns-line">Missing something, such as late or not, a margin or a region? <AddColumnButton className="link-button" /></p>;
   return <p className="log-columns-line added-columns-line">{columns.length === 1 ? "Your column" : "Your columns"}: {columns.map((column, at) => <Fragment key={column.name}>{at > 0 && " · "}
-    <span className="added-column"><button type="button" className="link-button" disabled={busy} title={`${columnWords(column)}. Click to change it`} aria-label={`Change the column ${column.name}`} onClick={() => onForm(column)}>{column.name}</button>
+    <span className="added-column">{column.list ? <span title={columnWords(column)}>{column.name}</span> : <button type="button" className="link-button" disabled={busy} title={`${columnWords(column)}. Click to change it`} aria-label={`Change the column ${column.name}`} onClick={() => onForm(column)}>{column.name}</button>}
       <button type="button" className="case-condition-off" disabled={busy} aria-label={`Take off the column ${column.name}`} title="Take this column off, with the filters that ask about it" onClick={() => onRemove(column)}>×</button></span></Fragment>)} · <AddColumnButton className="link-button" /></p>;
 }

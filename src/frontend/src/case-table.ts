@@ -47,7 +47,10 @@ export interface CaseTableOptions {
   spans?: ReadonlyArray<readonly [string, string]>;
   /** Round LM-C95: what each case is worth, where the amount changes on the way or is added up: no column of its own then. */
   amount?: { header: string; of: ReadonlyMap<unknown, number> } | null;
+  /** Round LM-C371: what the reader wrote on cases, by ID (case-notes.ts): a column of its own where there is any. */
+  notes?: ReadonlyMap<string, string>;
 }
+export const NOTE_HEADER = "Your note";
 
 /** Round LM-C55: the header of the column of the time between two steps. */
 export function spanHeader(from: string, to: string, working: boolean): string {
@@ -251,6 +254,7 @@ function tableOf(traces: readonly Trace[], options: CaseTableOptions, found: Cas
     ...(hasResource ? [{ header: "Resources" }] : []),
     ...(hasEndings ? [{ header: "Cut short" }] : []),
     ...(options.amount ? [{ header: options.amount.header }] : []),
+    ...(options.notes?.size ? [{ header: NOTE_HEADER }] : []),
     ...ownKeys.map((header) => ({ header })), ...eventKeys.map((header) => ({ header })),
   ];
   const hidden = options.hidden;
@@ -288,6 +292,7 @@ function tableOf(traces: readonly Trace[], options: CaseTableOptions, found: Cas
       if (hasResource) row.push([...doers(trace)].join(", ") || null);
       if (hasEndings) { const ending = endings!.get(trace.case_id); row.push(ending ? CASE_ENDING_TEXT[ending] : null); }
       if (options.amount) row.push(amountCell(options.amount.of.get(trace) ?? NaN));
+      if (options.notes?.size) row.push(options.notes.get(trace.case_id) ?? null);
       for (const key of ownKeys) row.push(attributeCell(trace.attributes?.[key], ids.has(key)));
       for (const key of eventKeys) row.push(attributeCell(firstCell(trace, key), ids.has(key)));
       yield allKept ? row : row.filter((_, index) => kept[index]);

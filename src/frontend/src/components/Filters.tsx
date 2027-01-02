@@ -219,6 +219,8 @@ interface FiltersProps {
   summary?: { shown: number; total: number; phrases: string[]; parts?: FilterPart[] };
   /** Round LM-C72: puts these filters in place of the applied ones (one of them taken off). */
   onPut?: (options: FilterOptions & MinerOptions) => void;
+  /** Round LM-C371: asks about a list of cases from elsewhere. */
+  onCaseList?: () => void;
   /** Round LM-C72: the filters the last change replaced, and those the last undo took back. */
   undoTo?: FilterOptions & MinerOptions;
   redoTo?: FilterOptions & MinerOptions;
@@ -851,6 +853,7 @@ export function Filters({
   summary,
   onCompare,
   onPut,
+  onCaseList,
   undoTo,
   redoTo,
   onStep,
@@ -2974,6 +2977,7 @@ export function Filters({
           {(columns.length > 0 || numberFieldsUsed || conditions.length > 0) && <div className="filters-subhead">Cases with certain values</div>}
           <ColumnValueFilter look={look} columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
           <ConditionFilterList conditions={conditions} onChange={setConditions} />
+          {onCaseList && <p className="filters-hint">Have the cases on a list, such as an auditor's sample? <button type="button" className="link-button" aria-haspopup="dialog" aria-expanded={false} onClick={onCaseList}>Keep or leave out the cases of a list</button>, or draw some at random there.</p>}
           {numberFieldsUsed && numberFields}
 
           <div className="filters-subhead">Conditions combined</div>
