@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SY, the two-hundred-twenty-seventh usability round: a set time that must go by before the next step is told as what cases wait for; what was slow for some months is told of these months though cases are still open at the end; no waits between steps that go on side by side; a change that is only other cases is not told
+(big logs/speed/memory line, on SX). Frontend only.
+
+Walked was a town's building permits, where the fire department, the structural engineers, the monument office and the neighbours are asked at once (110,000 applications, 1,110,797 events of thirteen months; round-sy/gen_perm.py). Planted among others: neighbours have fourteen days to object; one office's fire officer took 17 days instead of six in July and August; a committee meets every second Thursday, not in August; shops in the old town that somebody objects to are refused more often; since June the website checks the plans; one of two in the monument office left; from half a million on a second signature since May. And SX's parcels, SW's connections, SV's loans, SU's returns, ST's laboratory and SS's claims.
+
+| | before | now |
+|---|---|---|
+| What most permits wait for | "“Assessment written” waits for “Fire safety approved” and “Structure checked” … if it were there as soon as they are, cases would go on 3.3 days sooner on average" | "“Assessment written” comes 14 days after “Neighbours notified” at the earliest. In 82% of the cases all else was done by then, typically 7.4 days before: they waited for nothing but these days." On the first page, on Timing with a Keep button, in the report and the workbook. And the fire department is the last in 7%, which costs 9 hours on average |
+| The fire officer | on no page; "Since Jul 2026 cases with District “Harbour” typically spend 3.9 days between “Fire safety approved” and “Assessment written”, 8.2 days before" | "Cases with District “Harbour” started in Jul to Aug 2026 typically spent 12.7 days between “Fire safety asked” and “Fire safety approved”, 6.2 days before and after." |
+| Who is refused | "100% of the cases with “Objection received” before “Assessment written” go on to “Committee decided”, 21% of those without it" | "19% of the cases with “Objection received” before “Assessment written” go on to “Permit refused”, 5% of those without it." |
+| The committee | "done on Thursdays only", and in the report a second time as "on 20 days in 86% of the cases, typically 14 days apart" | "done every second Thursday only", once |
+| Those who were asked for papers | "Since Jun 2026 cases “Applicant” worked on typically spend 5.7 days between “Application received” and “Fee paid”, 55 minutes before" | not said: there are fewer web applications among them, each is as quick as ever |
+| Garages | "After “Application checked” it is “Neighbours notified” instead of “Fire safety asked” in 20% of the cases with Listed building “No” between 9:00 and 19:00" | not said: both are done, garages need no fire department |
+| The second signature | "Since Feb 2026 53% of the cases … that come to “Complaint received” go straight on to “Second signature”, none before" | not said beside "Since April 2026 “Second signature” is for cases with Estimated cost of 500,000 or more" |
+| Waits between steps side by side | "From “Fire safety approved” to “Structure checked” … 18 working hours where … Tuesday to Thursday"; "“Structure checked” to “Permit sent”" of 103 cases; on the parcels "“Arrived at depot” to “Delivery announced”", on the loans "“Title report received” to “Customer called”" | left out |
+
+What changed:
+- waiting-period.ts (new), components/SetTimes.tsx (new): the one step comes so many calendar days after the other at the earliest, in all but one case in a hundred, and from that day on many do. Not where both are done on one weekday, not where few of those with the first step come to the second, not under a week where somebody was asked and answers. Of several steps before it the one that says it by itself. Counted are the cases in which all else was done a day before at least.
+- last-of-several.ts: what comes before such a time is over is not waited for; the sentence says "and until N days after “X” are over".
+- wait-spells.ts: a wait found to be longer "since" some month that is as before again at the end of the log is told of its months; cases still open there count as the slowest ones, up to half of a month's. log-changes.ts `madeUpFor`: a wait that is shorter only because the one before it is longer is no news.
+- log-changes.ts: a changed wait of a part of the cases is asked, like the slow months before, whether it is only other cases (`onlyOtherCases`). onward-changes.ts: no way to a step that is told as new.
+- step-spans.ts: a step that always follows at once cuts nothing off a wait ("Neighbours notified" a quarter of an hour after "Fire safety asked"); a shared word makes a pair only where the one leads to the other.
+- side-by-side.ts (new): of two steps now the one, now the other comes first, or hardly a case goes straight from one to the other. week-times.ts and attribute-breakdown.ts compare no waits between such.
+- either-step.ts: no "instead" where the second is mostly done after the first as well.
+- skipped-steps.ts: what (nearly) all cases go on to after a step is told last; and one step further ahead is asked too: a board nobody else comes to refuses most. late-outcomes.ts `keptFromIt`: fewer go on to a step after a long wait only because those it came to meanwhile are left out.
+- week-times.ts: "every second Thursday"; one step instead of another by weekday is asked of those that come after the same step.
+
+Checked: "In short" and the report's sentences with SX's code and with SY's on a part of each of the seven logs: on the permits only what the table shows changed, on the parcels and the loans three lines of the last row went away, the connections, the returns and the laboratory read as before, on the claims one "17.8 days, not 17.7 days" became "17.8 days as ever". As fast as before. The whole permit log in the browser: the first page complete after 30 to 47 s, Timing, the Keep button (72,686 cases), the report saved as a web page, its workbook, and a phone's width; no stop above 0.3 s.
+usability-sy.test.ts holds 29 tests: a small office whose neighbours have three weeks, the same office in other years, and logs in which nothing may be told. The round's rules were switched off one by one in copies (round-sy/mutsy.py): three that no test and none of the seven logs noticed came out again, for each of the other twenty-eight a test fails.
+The whole frontend test run, four lanes, eleven minutes: 17,923 tests, one failed (usability-lmc292: the workbook's new sheet had no line of its own on the cover), fixed. After that the last two rules were added in log-changes.ts and onward-changes.ts: 4,046 tests in 280 files near them pass, the rest not run again. Type check clean.
+
+With the import/export line: tried in a copy, not pushed. On SX's merged state (RO to SX with LM-C355 to LM-C366) SY has three places, two in report-findings.ts and one in report.ts, which round-sy/resolve_sy.py settles. LM-C367 (9e723983, claude/project-thread-3eymde) on top of that has six in five files, most with older rounds of this line: round-sy/resolve_367.py. Type check clean, 2,030 tests in 132 files of both lines pass. The merged state is kept as round-sy/both.bundle: fetch both lines' branches first, then `git fetch both.bundle both`.
+
+Not checked: no CI run for RO to SY, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SY changes no C++: ctest and the replay were last run on SM's code, which is the same there. The workbook was not opened in Excel. Safari, Firefox and a real phone were not tried.
+
+Lessons:
+- The small log for the tests, written otherwise than the big one, again found what the walked log had hidden: five wrong or missing lines, among them the same set time told twice, counted from two steps.
+- Read the whole log in the browser, not only a part of it: two false sentences were there alone, and one came up only after another had made room for it.
+- "Longer after one step, shorter after the next" is one wait, not two changes.
+- Where a part of the cases is made by what was done ("cases “Applicant” worked on"), its members change with the process. Ask whether they are the same kind of cases before calling them slower.
+
+Ideas for SZ, biggest first: "Type of work “Shop”, from the step before to “Permit sent”: typically 1.2 days, the others 1.1 days" is nothing to tell, while "Also longer from “Assessment written” to “Permit refused” (10.2 days, the others 1.3 days)" stands behind it; "Estimated cost in 43,000 – 99,999: 97% … go on to “Neighbours notified”" stands for the type of work; a set time is not told where its days changed during the log, nor of one part of the cases only; what a step waits for last does not say since when; "87% … went through “Router delivered”, 95% of those before and after" would better say that more were cancelled; "Router ordered" and "Site surveyed" are told as a pair; waits "from the step before to “Order cancelled”"; the brand whose shoes alone are too small (SU). Older ones are under "Round SX", "Round SW" and "Round SV".
+
 Round SX, the two-hundred-twenty-sixth usability round: what a step turns out to be is told by who did it, where and when; a wait that became longer at night only is told; a step that came to lie in a wait no longer makes it look shorter; two steps are no pair because they share a word
 (big logs/speed/memory line, on SW). Frontend only.
 
