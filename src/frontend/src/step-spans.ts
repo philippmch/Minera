@@ -196,7 +196,7 @@ const NOTICED = 0.1, PUT_OFF = 0.5;
 function* ofTheLast(table: FlatCases, joins: readonly StepJoin[]): Slices<StepJoin[]> {
   const { steps, ends } = table, size = table.ids.length, seen = new Int32Array(table.names.length).fill(-1), own: number[] = [], time = new Float64Array(table.names.length), ties = new Ties(joins.length);
   // Of each join all cases, how long after the last one it comes and how much later that is than the others; of each step of it the cases it is last in, how long after it `to` comes there, and the same of the other cases.
-  const found = joins.map(({ from }) => ({ after: 0, later: 0, each: from.map(() => ({ last: [0, 0], not: [0, 0], lag: 0 })) }));
+  const found = joins.map(({ from }) => ({ after: 0, later: 0, each: from.map(() => ({ last: [0, 0], not: [0, 0], lag: 0 })), /** Round TC: cases in which the one of each two of them (row) comes before the other. */ order: new Int32Array(from.length * from.length) }));
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     firstOnes(table, index, seen, own);
     for (const at of own) time[steps[at]] = ends[at];
@@ -207,16 +207,18 @@ function* ofTheLast(table: FlatCases, joins: readonly StepJoin[]): Slices<StepJo
       if (cases < 2) return;
       const began = ends[table.offsets[index]];
       if (last > began) ties.add(join, last - began, time[to] - began);
-      const { each } = found[join], [is, lag] = [time[to] - last, (cases * last - sum) / (cases - 1)];
+      const { each, order } = found[join], [is, lag] = [time[to] - last, (cases * last - sum) / (cases - 1)];
       found[join].after += is; found[join].later += lag;
-      from.forEach((step, place) => { if (seen[step] !== index || time[step] > time[to]) return; const side = time[step] === last ? each[place].last : each[place].not; side[0]++; side[1] += time[to] - time[step]; each[place].lag += last - time[step]; });
+      from.forEach((step, place) => { if (seen[step] !== index || time[step] > time[to]) return; from.forEach((other, at) => { if (seen[other] === index && time[other] <= time[to] && time[step] < time[other]) order[place * from.length + at]++; }); const side = time[step] === last ? each[place].last : each[place].not; side[0]++; side[1] += time[to] - time[step]; each[place].lag += last - time[step]; });
     });
   } });
   const waitedFor = ({ last, not, lag }: (typeof found)[number]["each"][number]) => last[0] < FEWEST || not[0] < FEWEST || not[1] / not[0] - last[1] / last[0] >= PUT_OFF * lag / not[0];
   // Round SW: what only some have and the next step does not wait for is left out, and the others are looked at without it.
   const kept: StepJoin[] = [], again: StepJoin[] = [];
   for (const [join, { to, from, some = [] }] of joins.entries()) {
-    const { each, after, later } = found[join], idle = new Set<number>();
+    const { each, after, later, order } = found[join], idle = new Set<number>(), count = from.length;
+    // Round TC: a lift is repaired once the parts are there and the technician has come, in this order: the technician waited for the parts. That on a planned visit the parts come after the technician made the two go on side by side, in all cases together.
+    from.forEach((step, one) => { if (from.some((_, other) => order[one * count + other] > 0 && order[other * count + one] < EITHER_WAY * (order[one * count + other] + order[other * count + one]))) idle.add(step); });
     each.forEach((one, place) => {
       if (!some.includes(from[place])) return;
       if (one.last[0] < FEWEST || !waitedFor(one)) idle.add(from[place]);

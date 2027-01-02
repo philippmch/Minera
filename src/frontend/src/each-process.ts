@@ -7,7 +7,7 @@
 // Round SQ: by the helper threads of the log, where it has any (finding-help.ts): the page did it alone, ten to twenty seconds for each of them on a
 // million events, one after the other.
 import { shownEndMarks } from "./end-marks";
-import { askOfProcesses, type ProcessSettings } from "./finding-help";
+import { askOfProcesses, shareWithHelpers, type ProcessSettings } from "./finding-help";
 import { casesOfLogSlices, flatSpan, type FlatCases } from "./flat-cases";
 import { eventsIn } from "./lean-cases";
 import { processSlices, type Processes } from "./process-switch";
@@ -109,9 +109,19 @@ function* processesLooked({ data, traces }: Pick<ReportRequest, "data" | "traces
   const column = processes && table.columns?.get(processes.key.startsWith("case:") ? processes.key : `event:${processes.key}`);
   return processes && column ? { table, column, label: processes.label, key: processes.key, of: processes.of.slice(0, MOST) } : null;
 }
-/** What stands out in one of them, by its place among them. */
-function* lookAtOne(request: ReportRequest, { table, column, of }: NonNullable<Finished<typeof processesLooked>>, at: number): Slices<OneProcess> {
-  const { data, traces } = request, { value, cases } = of[at], place = column.values.indexOf(value), its = traces.filter((_, index) => column.of[index] === place);
+/** The cases of one of them, by its place among them. */
+function casesOfOne(traces: readonly Trace[], { column, of }: NonNullable<Finished<typeof processesLooked>>, at: number): readonly Trace[] {
+  const place = column.values.indexOf(of[at].value);
+  return traces.filter((_, index) => column.of[index] === place);
+}
+/** Round TC: the same for a helper thread that finds a part of what stands out there. */
+export function* processCasesSlices(traces: readonly Trace[], names: readonly string[], at: number): Slices<readonly Trace[]> { return casesOfOne(traces, (yield* processesLooked(namedLog(traces, names)))!, at); }
+const namedLog = (traces: readonly Trace[], names: readonly string[], dataset = "") => ({ traces, data: { dataset, activities: names.map((name) => ({ name })) } as unknown as MineraExport });
+
+/** What stands out in one of them, by its place among them; `share` lets other threads help with it. */
+function* lookAtOne(request: ReportRequest, looked: NonNullable<Finished<typeof processesLooked>>, at: number, share: (its: readonly Trace[], at: number) => void): Slices<OneProcess> {
+  const { data, traces } = request, { table, of } = looked, { value, cases } = of[at], its = casesOfOne(traces, looked, at);
+  share(its, at);
   yield;
   const findings = yield* reportFindingSlices({
     ...request, data: yield* processLogSlices(data, its), traces: its, logSpan: request.logSpan ?? flatSpan(table), allCases: request.allCases ?? traces.length, whole: request.whole ?? table, allAmounts: request.allAmounts ?? table.amounts, filters: [], map: null, mapNote: null,
@@ -132,9 +142,9 @@ export function* askForProcessesSlices(request: ReportRequest): Slices<void> {
   if (found) askedOf(request, found.of.length);
 }
 /** What a helper thread does of it. */
-export function* oneProcessSlices({ dataset, ...asked }: ProcessSettings, traces: readonly Trace[], names: readonly string[], logSpan: readonly [number, number] | null, at: number): Slices<OneProcess> {
-  const request = { ...asked, data: { dataset, activities: names.map((name) => ({ name })) } as unknown as MineraExport, traces, logSpan, map: null, mapNote: null };
-  return yield* lookAtOne(request, (yield* processesLooked(request))!, at);
+export function* oneProcessSlices({ dataset, ...asked }: ProcessSettings, traces: readonly Trace[], names: readonly string[], logSpan: readonly [number, number] | null, at: number, share: (its: readonly Trace[], at: number) => void): Slices<OneProcess> {
+  const request = { ...asked, ...namedLog(traces, names, dataset), logSpan, map: null, mapNote: null };
+  return yield* lookAtOne(request, (yield* processesLooked(request))!, at, share);
 }
 
 function* lookAtEach(request: ReportRequest): Slices<EachProcess | null> {
@@ -143,7 +153,7 @@ function* lookAtEach(request: ReportRequest): Slices<EachProcess | null> {
   const { label, key, of } = found, each: OneProcess[] = [], asked = askedOf(request, of.length);
   soFar.set(traces, { label, key, each: [] });
   for (const at of of.keys()) {
-    each.push((asked && (yield* asked[at]())) ?? (yield* lookAtOne(request, found, at)));
+    each.push((asked && (yield* asked[at]())) ?? (yield* lookAtOne(request, found, at, (its) => shareWithHelpers(traces, its, at))));
     soFar.set(traces, { label, key, each: [...each] });
   }
   return { label, key, each };

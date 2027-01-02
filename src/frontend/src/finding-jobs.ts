@@ -13,8 +13,8 @@ import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
 import { showStillOpen } from "./still-open";
 import { showTimeColumns } from "./time-columns";
 import { ownersAsNamed } from "./owner-key";
-import { oneProcessSlices } from "./each-process";
-import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog, ProcessJob, ProcessSettings, WhoElse } from "./finding-help";
+import { oneProcessSlices, processCasesSlices } from "./each-process";
+import { shareFindings, type FindingJob, type FindingSettings, type HelpAnswered, type HelpAsked, type HelpedLog, type ProcessJob, type ProcessSettings, type WhoElse } from "./finding-help";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseEndingSlices } from "./open-cases";
 import { lateOutcomeSlices } from "./late-outcomes";
@@ -103,10 +103,13 @@ async function read({ names, run_id, counts, owner, ...log }: HelpedLog, body?: 
 }
 
 const isProcess = (job: FindingJob): job is ProcessJob => job.startsWith("process");
-const processOf = ({ asked: { traces, activities, logSpan }, report }: Prepared, job: ProcessJob) => oneProcessSlices(report!, traces, activities, logSpan ?? null, Number(job.slice("process".length)));
+type Share = Parameters<typeof oneProcessSlices>[5];
+const processOf = ({ asked: { traces, activities, logSpan }, report }: Prepared, job: ProcessJob, share: Share) => oneProcessSlices(report!, traces, activities, logSpan ?? null, Number(job.slice("process".length)), share);
 /** How long a helper is at a process before it looks for a message (ms). */
 const LOOKS_UP = 100;
 
+/** The number of what answers no question. */
+const OFFERED = -2;
 const MARKS = "helped";
 /** What a helper does with each message, one after another; `reply` sends an answer back. */
 export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = read): (asked: unknown) => void {
@@ -121,33 +124,48 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     if (!made) prepared.set(settings, made = prepare(cases, are));
     return made;
   };
+  // Round TC: what this helper has for others with nothing to do, by its number, and the process whose findings it takes from another one.
+  let offers = 0, its: { settings: number; prepared: Prepared } | null = null;
+  const offered = new Map<number, (found: { value: unknown } | null) => void>();
+  const share: Share = (cases, at) => shareFindings(cases, at, (job, are, answer) => {
+    const offer = offers++;
+    offered.set(offer, answer);
+    reply({ ask: OFFERED, offered: { offer, job, are } });
+    return () => { if (offered.has(offer)) reply({ ask: OFFERED, offered: { back: offer } }); };
+  });
+  function* partOf(all: readonly Trace[], job: Exclude<FindingJob, ProcessJob>, settings: number): Slices<unknown> {
+    const are = given.get(settings)!;
+    if (its?.settings !== settings) its = { settings, prepared: prepare(yield* processCasesSlices(all, are.names, are.process!), are) };
+    return yield* jobs[job](its.prepared);
+  }
   showEndMarksOf(MARKS);
-  // Round SQ: the processes begun, by what was asked: one is left where it is for whatever else there is to do. Only the page's last settings count.
-  let begun: { settings: number; works: Map<ProcessJob, Slices<unknown>> } | null = null, stop: { ask: number; by: AbortController } | null = null;
+  // Round SQ: the processes begun, by what was asked: one is left where it is for whatever else there is to do. Only the page's last settings count. Round TC: and the same for the parts of one.
+  const begun: Record<"whole" | "part", { settings: number; works: Map<FindingJob, Slices<unknown>> } | null> = { whole: null, part: null };
+  let stop: { ask: number; by: AbortController } | null = null;
   /** Told before it was begun. */
   const stopped = new Set<number>();
-  const process = async (cases: readonly Trace[], ask: number, job: ProcessJob, settings: number): Promise<void> => {
-    const by = new AbortController();
+  const process = async (cases: readonly Trace[], ask: number, job: FindingJob, settings: number): Promise<void> => {
+    const by = new AbortController(), kind = isProcess(job) ? "whole" : "part";
     stop = { ask, by };
     if (stopped.delete(ask)) by.abort();
     try {
       const own = ready(cases, settings);
-      if (begun?.settings !== settings) begun = { settings, works: new Map() };
-      const { works } = begun, work = works.get(job) ?? processOf(own, job);
+      if (begun[kind]?.settings !== settings) begun[kind] = { settings, works: new Map() };
+      const { works } = begun[kind]!, work = works.get(job) ?? (isProcess(job) ? processOf(own, job, share) : partOf(cases, job, settings));
       works.set(job, work);
       const value = await inSlices(work, by.signal, LOOKS_UP);
       works.delete(job);
       reply({ ask, answer: { value } });
     } catch (error) {
       if (error instanceof SlicesStopped) { reply({ ask, stopped: true }); return; }
-      begun?.works.delete(job);
+      begun[kind]?.works.delete(job);
       reply({ ask });
     } finally { stop = null; }
   };
   // Round NP: what the page hands on of the server's answer, as the answer itself.
   let pieces: ReadableStreamDefaultController<Uint8Array> | null = null;
   const handedOn = () => new ReadableStream<Uint8Array>({ start: (controller) => { pieces = controller; } });
-  const answer = async (asked: Exclude<HelpAsked, { piece: unknown } | { stop: number }>, body?: ReadableStream<Uint8Array>) => {
+  const answer = async (asked: Exclude<HelpAsked, { piece: unknown } | { stop: number } | { given: number }>, body?: ReadableStream<Uint8Array>) => {
     if ("log" in asked) {
       traces = readLog(asked.log, body).catch(() => null);
       if (!await traces) reply({ ask: -1 });
@@ -160,7 +178,7 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     else if ("table" in asked) wholly(takeTable({ traces: cases, names: given.get(asked.settings)!.names }, asked.table));
     else if ("endings" in asked) { const { activities, logSpan, measure } = ready(cases, asked.settings).asked; wholly(takeEndings({ traces: cases, names: activities, logSpan: logSpan ?? null, measure: measure! }, asked.endings)); }
     else if ("columns" in asked) takeColumns(cases, columnsSent(cases, asked.columns as SentColumns), ready(cases, asked.settings).asked.measure!);
-    else if (isProcess(asked.job)) await process(cases, asked.ask, asked.job, asked.settings);
+    else if (isProcess(asked.job) || given.get(asked.settings)!.process !== undefined) await process(cases, asked.ask, asked.job, asked.settings);
     else {
       let value: unknown;
       // What goes wrong here goes wrong on the page too, which says it. Round TB: but for an answer that cannot be sent, which took the page as long once more and nobody saw.
@@ -171,6 +189,7 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     const asked = message as HelpAsked;
     if ("piece" in asked) { if (asked.piece) pieces?.enqueue(new Uint8Array(asked.piece)); else { pieces?.close(); pieces = null; } return; }
     if ("stop" in asked) { if (stop?.ask === asked.stop) stop.by.abort(); else stopped.add(asked.stop); return; }
+    if ("given" in asked) { offered.get(asked.given)?.(asked.answer ?? null); offered.delete(asked.given); return; }
     const body = "log" in asked && asked.follows ? handedOn() : undefined;
     turn = turn.then(() => answer(asked, body));
   };

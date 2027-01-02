@@ -191,7 +191,7 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   const byRule = ({ causes, comes }: CombinedCause) => comes !== undefined && causes.length > 1 && !comes.again && [comes.step, comes.twin].some((step) => step !== undefined && ruled.has(step)) && comes.held * comes.others > comes.othersHeld * comes.cases;
   // Round SJ: a step that saves cases: 15% of the orders whose payment failed are abandoned with a reminder, 60% without.
   const helped = (yield* helpingStepSlices(table, read.over, read.periods)).map(({ gate, step, end, passing, cases, held, others, othersHeld, side }): CombinedCause => ({ causes: [{ kind: "undone", step }], ids: idsOf((index) => side[index] === 1, side.length), comes: { step: end, after: gate, ...(!passing && { last: true as const }), cases, held, others, othersHeld } }));
-  const either = yield* eitherCauseSlices(traces, table, breakdowns, columns, clock, measure);
+  const either = yield* eitherCauseSlices(traces, { table, running }, breakdowns, columns, clock, measure);
   return [...either, ...gaps, ...helped, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byOneNumber(pair, kinds, read, table) && !byWay(pair, kinds, table, read.over) && !byDayWaited(pair, table, read, clock)).filter((pair, place, kept) => !kept.slice(0, place).some((other) => sameHours(pair, other))), ...again.filter((item) => !either.some((told) => failsMoreOften(told, item)))];
 }
 
@@ -205,9 +205,9 @@ const sameCause = (a: Cause, b: Cause): boolean => "words" in a && "words" in b 
 /** Round SX: what is told of the steps that are one of two: of each, and of all of them. */
 const TOLD_EITHER = 1, TOLD_OF_EITHER = 2;
 /** Round SX: who, where and when it is the rarer one of two steps that are done by the same people (either-step.ts). */
-function* eitherCauseSlices(traces: readonly Trace[], table: LogCases["table"], breakdowns: readonly AttributeBreakdown[], columns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
+function* eitherCauseSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], columns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
   const inEvents = tellingColumns(breakdowns).filter(({ level }) => level === "event"), told: CombinedCause[] = [];
-  for (const either of yield* eitherSteps(traces, table, inEvents.filter(({ perCase }) => !perCase).map(({ key }) => key))) {
+  for (const either of yield* eitherSteps(traces, table, inEvents.filter(({ perCase }) => !perCase).map(({ key }) => key), yield* kindStepsSlices({ table, running }))) {
     if (told.length >= TOLD_OF_EITHER) break;
     const own = yield* eitherLog(traces, table, either, inEvents.map(({ key }) => key)), read = { ...yield* readCases({ table: own.table, running: new Uint8Array(traces.length) }, measure), ways: [] };
     if (!read.steps.length) continue;

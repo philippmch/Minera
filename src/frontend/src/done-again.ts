@@ -96,6 +96,31 @@ function* amongDoers({ offsets, steps }: LogCases["table"], running: Uint8Array,
   return did[0] > 0 && did[1] > 0 && (again[1] / did[1] - again[0] / did[0]) * Math.sign(gap) >= LEFT * Math.abs(gap) && sharesApart(again[1], did[1], again[0], did[0], SURE);
 }
 
+/**
+ * Round TC: whether another step, after which (nearly) all do this one again, is what sets these cases apart: lifts with one controller are called out again after an update, 27% of them, 6% of the others. "40% of them
+ * do “Technician on site” more than once, 29% of the others" only says that somebody comes then, as somebody does after a part was ordered: of those nobody called out again it is as many as of the others.
+ */
+function* byAnotherStep({ names, offsets, steps }: LogCases["table"], running: Uint8Array, { ids, comes }: CombinedCause): Slices<boolean> {
+  // For each step those with it and those without, of these cases and of the others: that do the step at all, and that do it again.
+  const size = offsets.length - 1, width = names.length, own = new Uint8Array(size), seen = new Int32Array(width), did = [0, 0], again = [0, 0], with_ = [new Int32Array(width), new Int32Array(width)], withAgain = [new Int32Array(width), new Int32Array(width)], step = comes!.step;
+  for (const index of ids) own[index] = 1;
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    if (running[index] === OPEN) continue;
+    let times = 0;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) times++;
+    if (!times) continue;
+    const side = own[index], twice = Number(times > 1);
+    did[side]++; again[side] += twice;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index + 1) { seen[steps[at]] = index + 1; with_[side][steps[at]]++; withAgain[side][steps[at]] += twice; }
+  } });
+  const gap = again[1] / did[1] - again[0] / did[0];
+  return names.some((_, other) => {
+    const all = with_[0][other] + with_[1][other], [rest, others] = [did[1] - with_[1][other], did[0] - with_[0][other]];
+    if (other === step || all < FEWEST || withAgain[0][other] + withAgain[1][other] < ALIKE * all || rest < FEWEST || others < FEWEST) return false;
+    return ((again[1] - withAgain[1][other]) / rest - (again[0] - withAgain[0][other]) / others) * Math.sign(gap) < LEFT * Math.abs(gap);
+  });
+}
+
 /** Of all cases that are over, those with the value and the others: outcomes.ts leaves other values that do it as often out of "the others" and names them, "also with “9” (12%)", which is not said here. */
 function* sharesAgain({ offsets, steps }: AgainTable, running: Uint8Array, ids: readonly number[], step: number): Slices<{ cases: number; held: number; others: number; othersHeld: number }> {
   const size = offsets.length - 1, own = new Uint8Array(size), all = [0, 0], held = [0, 0];
@@ -128,7 +153,7 @@ export function* againCauseSlices(traces: readonly Trace[], { table, running, la
   }
   if (told.length < TOLD) for (const item of yield* amongThoseSlices(traces, { table, running, later }, breakdowns, asked.filter((step) => !told.some(({ comes }) => comes!.step === step)))) if (told.length < TOLD) told.push(item);
   const kept: CombinedCause[] = [];
-  for (const item of told) if (yield* amongDoers(table, running, item, kept.filter(({ comes }) => comes!.step === item.comes!.step))) kept.push(item);
+  for (const item of told) if ((yield* amongDoers(table, running, item, kept.filter(({ comes }) => comes!.step === item.comes!.step))) && !(yield* byAnotherStep(table, running, item))) kept.push(item);
   return kept.slice(0, TOLD);
 }
 

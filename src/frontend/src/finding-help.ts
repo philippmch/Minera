@@ -50,6 +50,8 @@ export interface FindingSettings {
   who?: WhoElse | null;
   /** Round SQ: what else a report on one process is asked with, for those alone. */
   report?: ProcessSettings;
+  /** Round TC: a finding among the cases of one process alone, by its place (each-process.ts). */
+  process?: number;
 }
 /** Round SQ: the targets and rules cases should keep, and what else of a ReportRequest can be sent. */
 export type ProcessSettings = Pick<ReportRequest, "working" | "targets" | "rules" | "systemMarks" | "stoppedFiltered" | "allCases"> & { dataset: string };
@@ -71,10 +73,14 @@ export type HelpAsked =
   | { settings: number; table: SentTable }
   | { settings: number; endings: SentEndings }
   /** Round SQ: to leave off with the process it is at, as there is something else to do. */
-  | { stop: number };
+  | { stop: number }
+  /** Round TC: the answer to what this helper offered (HelpOffered), by its number; none where it has to find it itself. */
+  | { given: number; answer?: { value: unknown } };
 /** `ask` -1: the cases could not be read. No answer: the page does it. */
 /** Round SQ: `stopped`: it left off, as it was told to, and goes on from there when it is asked again. */
-export interface HelpAnswered { ask: number; answer?: { value: unknown }; stopped?: true }
+export interface HelpAnswered { ask: number; answer?: { value: unknown }; stopped?: true; offered?: HelpOffered }
+/** Round TC: a finding of the process a helper is at, for another one with nothing else to do; `back`: it has nothing else left itself, and takes it back unless it is begun. */
+export type HelpOffered = { offer: number; job: FindingJob; are: FindingSettings } | { back: number };
 
 /** A smaller log is done before the helpers have read it. */
 const FEWEST_EVENTS = 150_000;
@@ -99,7 +105,7 @@ export function useFindingHelpers(starter: (() => HelperThread) | null, { cores,
 
 /** One finding asked for: `over` settles once it is answered or given up. */
 interface Ask { job: FindingJob; settings: number; answer: { value: unknown } | null; settled: boolean; over: Promise<void>; settle: (answer: { value: unknown } | null) => void; }
-interface Helper { thread: HelperThread; doing: { number: number; ask: Ask; /** Round SQ: whether it was told to leave off. */ stopping?: true } | null; told: Set<number>; columns: Set<number>; /** Round PC: whether it has the case table, and by which settings the cases' ends. */ table: boolean; endings: Set<number>; }
+interface Helper { thread: HelperThread; doing: { number: number; ask: Ask; /** Round SQ: whether it was told to leave off. */ stopping?: true } | null; told: Set<number>; columns: Set<number>; /** Round PC: whether it has the case table, and by which settings the cases' ends. */ table: boolean; endings: Set<number>; /** Round TC: what it offered, by its number. */ offers: Map<number, Ask>; }
 
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
 /** Round OV: a log of this many events has its columns counted in two halves, by two helpers at once (halfOfColumnsSlices); a smaller one is done before that is worth its messages. */
@@ -118,8 +124,8 @@ export const WHATEVER: Partial<Record<FindingJob, readonly ("hours" | "endMarks"
   cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], columns1: ["endMarks"], columns2: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"], own: ["endMarks"],
 };
 /** What the answer to a question depends on, as a text; the clock apart. */
-const goesBy = ({ names, logSpan, hours, endMarks, stillOpen, picks, who, report }: FindingSettings, job: FindingJob): string =>
-  JSON.stringify([ofProcess(job) && (report ?? null), names, logSpan, job === "ends" || picks, job === "hands" && (who ?? null), WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || [endMarks, openKey(stillOpen)]]);
+const goesBy = ({ names, logSpan, hours, endMarks, stillOpen, picks, who, report, process }: FindingSettings, job: FindingJob): string =>
+  JSON.stringify([process ?? null, ofProcess(job) && (report ?? null), names, logSpan, job === "ends" || picks, job === "hands" && (who ?? null), WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || [endMarks, openKey(stillOpen)]]);
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands", "skipped"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers", "own"];
@@ -175,7 +181,7 @@ class Crew {
     try {
       this.reading = true;
       while (this.helpers.length < most) {
-        const thread = start(), helper: Helper = { thread, doing: null, told: new Set(), columns: new Set(), table: false, endings: new Set() };
+        const thread = start(), helper: Helper = { thread, doing: null, told: new Set(), columns: new Set(), table: false, endings: new Set(), offers: new Map() };
         thread.onmessage = ({ data }: MessageEvent) => this.take(helper, data as HelpAnswered);
         thread.onerror = thread.onmessageerror = (event: Event) => { event.preventDefault(); this.fail((event as ErrorEvent).message ?? event.type); };
         this.helpers.push(helper);
@@ -197,7 +203,7 @@ class Crew {
 
   /** The number of these settings: helpers are told them once. */
   private settingsOf(are: FindingSettings): number {
-    const key = JSON.stringify([are.names, are.logSpan, are.hours, are.endMarks, openKey(are.stillOpen), are.picks, are.who ?? null, are.report ?? null]);
+    const key = JSON.stringify([are.names, are.logSpan, are.hours, are.endMarks, openKey(are.stillOpen), are.picks, are.who ?? null, are.report ?? null, are.process ?? null]);
     const place = this.known.findIndex((other) => other.key === key && sameClock(other.are.clock, are.clock));
     return place >= 0 ? place : this.known.push({ key, are, columns: undefined }) - 1;
   }
@@ -313,7 +319,7 @@ class Crew {
   /** The first settings by which time is counted and amounts are added up like this, -1 where the log was not asked about in this way. */
   private alike(hours: WorkingNow | null, clock: LogClock, picks: readonly AmountPick[]): number {
     const by = countedAlike({ hours, picks });
-    return this.known.findIndex(({ are }) => countedAlike(are) === by && sameClock(are.clock, clock));
+    return this.known.findIndex(({ are }) => are.process === undefined && countedAlike(are) === by && sameClock(are.clock, clock));
   }
 
   /** The columns are counted: what is found by them, for each question asked so far, can be. */
@@ -331,24 +337,40 @@ class Crew {
     if (this.traces && this.helpers.length && !this.ahead.has(settings) && !this.endings.has(this.settingsFor("ends", are))) this.askEnds(are, this.traces, measure);
     this.ahead = new Set([settings]);
     // With other settings than before, what nobody has begun with those is not asked for any more.
-    const over = ({ job, settings: by }: Ask) => ofProcess(job) ? goesBy(this.known[by].are, "changes") !== goesBy(are, "changes") : by !== this.settingsFor(job, are) && by !== columns && !BY_CASES.includes(job);
-    for (const old of [...this.waiting, ...this.helpers.flatMap(({ doing }) => doing && ofProcess(doing.ask.job) ? [doing.ask] : [])].filter(over)) this.drop(old);
+    const over = (ask: Ask) => { const { job, settings: by } = ask; return this.isPart(ask) ? goesBy({ ...this.known[by].are, process: undefined, logSpan: are.logSpan }, "changes") !== goesBy(are, "changes") : ofProcess(job) ? goesBy(this.known[by].are, "changes") !== goesBy(are, "changes") : by !== this.settingsFor(job, are) && by !== columns && !BY_CASES.includes(job); };
+    for (const old of [...this.waiting, ...this.helpers.flatMap(({ doing }) => doing && this.canWait(doing.ask) ? [doing.ask] : [])].filter(over)) this.drop(old);
     const asked = AHEAD.map((job) => this.ask(job, are, true));
     // Those the page counts are taken once they are there.
     if (this.known[columns].columns !== undefined || !this.reading && !this.byPage.has(columns) && this.ask("columns", this.known[columns].are)?.answer) this.byColumns(settings);
     return asked.some((ask) => ask !== null);
   }
 
+  /** Round TC: whether it is a finding of one process alone, which somebody is at. */
+  private isPart = ({ settings }: Ask): boolean => this.known[settings].are.process !== undefined;
+  /** Whether all else comes before it. */
+  private canWait = (ask: Ask): boolean => ofProcess(ask.job) || this.isPart(ask);
+
+  /** A helper has a finding of its process for another one, or wants it back. */
+  private offered(helper: Helper, said: HelpOffered): void {
+    if ("back" in said) { const ask = helper.offers.get(said.back); if (ask) this.giveBack(ask); return; }
+    const ask = this.ask(said.job, said.are), give = () => helper.thread.postMessage({ given: said.offer, ...(ask?.answer ? { answer: ask.answer } : {}) } satisfies HelpAsked);
+    if (!ask) { give(); return; }
+    helper.offers.set(said.offer, ask);
+    void ask.over.then(() => { helper.offers.delete(said.offer); give(); });
+  }
+  /** Gives a finding back that nobody has begun. */
+  giveBack(ask: Ask): void { if (this.waiting.includes(ask)) this.drop(ask); }
+
   private next(): void {
     this.helpers.forEach((helper, place) => {
       const jobs = this.making ? WITHOUT_TABLE : this.waiting.some(({ job }) => job === "ends") || this.helpers.some(({ doing }) => doing?.ask.job === "ends") ? BEFORE_ENDS : null, open = jobs ? this.waiting.filter(({ job }) => jobs.includes(job)) : this.waiting;
       if (helper.doing || !open.length) return;
-      const ask = FIRST[place].map((job) => open.find((other) => other.job === job)).find((found) => found) ?? open.filter(({ job }) => !ofProcess(job)).at(-1) ?? open[0];
+      const first = open.filter((other) => !this.canWait(other)), ask = FIRST[place].map((job) => first.find((other) => other.job === job)).find((found) => found) ?? first.at(-1) ?? open.find(this.isPart) ?? open[0];
       this.waiting = this.waiting.filter((other) => other !== ask);
-      const number = this.count++, { are } = this.known[ask.settings], counted = this.columnsBy(ask.settings), { columns } = this.known[counted];
+      const number = this.count++, { are } = this.known[ask.settings], part = this.isPart(ask), counted = part ? ask.settings : this.columnsBy(ask.settings), { columns } = this.known[counted];
       if (!helper.told.has(ask.settings)) { helper.told.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, are } satisfies HelpAsked); }
       if (columns !== undefined && WITH_COLUMNS.includes(ask.job) && !helper.columns.has(counted)) { helper.columns.add(counted); helper.thread.postMessage({ settings: ask.settings, columns } satisfies HelpAsked); }
-      if (!WITHOUT_TABLE.includes(ask.job)) {
+      if (!part && !WITHOUT_TABLE.includes(ask.job)) {
         const ends = this.settingsFor("ends", are), endings = this.endings.get(ends);
         if (this.table && !helper.table) { helper.table = true; helper.thread.postMessage({ settings: ask.settings, table: this.table } satisfies HelpAsked); }
         if (endings && !helper.endings.has(ends)) { helper.endings.add(ends); helper.thread.postMessage({ settings: ask.settings, endings } satisfies HelpAsked); }
@@ -357,12 +379,13 @@ class Crew {
       helper.thread.postMessage({ ask: number, job: ask.job, settings: ask.settings } satisfies HelpAsked);
     });
     // Round SQ: a process takes up to ten seconds, and all that is asked for is wanted before it.
-    let wanted = this.waiting.filter(({ job }) => !ofProcess(job)).length;
-    for (const { thread, doing } of this.helpers) if (doing && ofProcess(doing.ask.job) && !doing.stopping && (doing.ask.settled || wanted-- > 0)) { doing.stopping = true; thread.postMessage({ stop: doing.number } satisfies HelpAsked); }
+    let wanted = this.waiting.filter((ask) => !this.canWait(ask)).length;
+    for (const { thread, doing } of this.helpers) if (doing && this.canWait(doing.ask) && !doing.stopping && (doing.ask.settled || wanted-- > 0)) { doing.stopping = true; thread.postMessage({ stop: doing.number } satisfies HelpAsked); }
     this.rest();
   }
 
-  private take(helper: Helper, { ask: number, answer, stopped }: HelpAnswered): void {
+  private take(helper: Helper, { ask: number, answer, stopped, offered }: HelpAnswered): void {
+    if (offered) { this.offered(helper, offered); return; }
     if (number < 0) { this.refused = this.log.source_id; this.letGo(); return; }
     if (helper.doing?.number !== number) return;
     const { ask } = helper.doing;
@@ -375,7 +398,7 @@ class Crew {
     this.next();
   }
 
-  private resting = () => !this.handing && this.waiting.every(({ job }) => ofProcess(job)) && this.helpers.every(({ doing }) => !doing || ofProcess(doing.ask.job));
+  private resting = () => !this.handing && this.waiting.every(this.canWait) && this.helpers.every(({ doing }) => !doing || this.canWait(doing.ask));
   /** Round SQ: whether one of them is at a process: the models of the log need not wait for that, but the helpers stay. */
   private atProcess = () => this.waiting.length > 0 || this.helpers.some(({ doing }) => doing);
   /** Lets the helpers go once they have had nothing to do for a while; what they answered is kept. */
@@ -407,6 +430,72 @@ class Crew {
     for (const ask of left) this.drop(ask);
     this.over();
   }
+}
+
+/** What takes long first: as measured on the largest process of a million invoices. */
+const PARTS: readonly FindingJob[] = ["combined", "changes", "waits", "week", "outcomes", "hands", "longer", "skipped", "late", "people", "queues", "growing", "numbers", "through", "steps", "own", "said"];
+/** Gives one finding away: `answer` gets what was found, or nothing. What it returns takes it back, unless it is begun. */
+type GiveAway = (job: FindingJob, are: FindingSettings, answer: (found: { value: unknown } | null) => void) => () => void;
+interface Given { by: string; clock: LogClock; answer: { value: unknown } | null; settled: boolean; over: Promise<void>; back: () => void; }
+
+/**
+ * Round TC: the findings of one process, shared between whoever is at it and the helper threads that have nothing else to do. Where
+ * one process holds most of a log one helper was at it alone for twenty seconds, while the other looked on; and for a filtered log
+ * both did, as only the page has the cases the filter leaves out. Whoever is at the process keeps the list, takes what is
+ * longest itself, and has `most` others under way meanwhile.
+ */
+class Sharing {
+  private open: FindingJob[] = [];
+  private are: FindingSettings | null = null;
+  private given = new Map<FindingJob, Given>();
+  constructor(private most: number, private process: number, private giveAway: GiveAway) {}
+
+  /** Gives some away before whoever is at the process has got ready for any itself: what there is to find is known, and the others have as much to get ready. */
+  begin(are: FindingSettings): void {
+    if (this.are) return;
+    this.are = { ...are, process: this.process };
+    this.open = [...PARTS];
+    this.offer();
+  }
+  /** Which of these to see to next: one that is there, else the longest nobody has begun, else one that is waited for. */
+  next<T extends FindingJob>(jobs: readonly T[], are: FindingSettings): T {
+    this.are = { ...are, process: this.process };
+    const there = jobs.find((job) => this.given.get(job)?.settled);
+    this.open = PARTS.filter((job) => jobs.includes(job as T) && !this.given.has(job));
+    const own = there ?? this.open.shift() as T | undefined;
+    this.offer();
+    if (own) return own;
+    for (const job of jobs) this.given.get(job)?.back();
+    return jobs[0];
+  }
+  private offer(): void {
+    while (this.open.length && [...this.given.values()].filter(({ settled }) => !settled).length < this.most) {
+      const job = this.open.shift()!, are = this.are!;
+      let over!: () => void;
+      const own: Given = { by: goesBy(are, job), clock: are.clock, answer: null, settled: false, over: new Promise<void>((resolve) => { over = resolve; }), back: () => undefined };
+      this.given.set(job, own);
+      own.back = this.giveAway(job, are, (answer) => { own.answer = answer; own.settled = true; over(); this.offer(); });
+    }
+  }
+  /** What was found by another thread, if this was given away and is the same question. */
+  * answerTo<T>(job: FindingJob, are: FindingSettings, clock: LogClock | undefined): Slices<T | undefined> {
+    const given = this.given.get(job);
+    if (!given || given.by !== goesBy({ ...are, process: this.process }, job) || !sameClock(given.clock, clock ?? are.clock)) return undefined;
+    while (!given.settled) yield given.over;
+    return given.answer?.value as T | undefined;
+  }
+}
+const sharings = new WeakMap<readonly Trace[], Sharing>();
+/** Lets others find a part of what stands out among the cases of one process, which this thread is at. */
+export function shareFindings(its: readonly Trace[], process: number, giveAway: GiveAway, most = HELPERS - 1): void { sharings.set(its, new Sharing(most, process, giveAway)); }
+/** The same on the page, with the helpers of the log these cases are of. */
+export function shareWithHelpers(traces: readonly Trace[], its: readonly Trace[], process: number): void {
+  const own = crews.get(traces);
+  if (own) shareFindings(its, process, (job, are, answer) => {
+    const ask = own.ask(job, are, true);
+    if (ask) void ask.over.then(() => answer(ask.answer)); else answer(null);
+    return () => { if (ask) own.giveBack(ask); };
+  }, most);
 }
 
 /** One log at a time: another one's helpers are let go. */
@@ -488,6 +577,8 @@ export const tooManySteps = ({ activities }: { activities: { readonly length: nu
 /** Lets the helpers of a log, if it has any, begin with all they can find: whether they do. */
 export function askAhead(wanted: HelpWanted): boolean {
   if (tooManySteps(wanted)) return false;
+  const sharing = neededNow() ? undefined : sharings.get(wanted.traces), are = sharing && settingsFor(wanted);
+  if (are) { sharing.begin(are); return true; }
   const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
   return settings ? own.askAll(settings, wanted.measure ?? calendarSeconds) : false;
 }
@@ -497,6 +588,8 @@ export const helpersDone = (): Promise<void> | null => crew?.done() ?? null;
 
 /** Which of these findings the page had best see to next: one that a helper has found (round PC: it is told at once), else one that none has begun, which the page then does itself, else the first. */
 export function nextFinding<T extends FindingJob>(jobs: readonly T[], wanted: HelpWanted): T {
+  const sharing = neededNow() ? undefined : sharings.get(wanted.traces), are = sharing && settingsFor(wanted);
+  if (are) return sharing.next(jobs, are);
   const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
   return (settings && (jobs.find((job) => own.answered(job, settings)) ?? jobs.find((job) => own.takeBack(job, settings)))) ?? jobs[0];
 }
@@ -529,6 +622,8 @@ export function askOfProcesses<T>(wanted: HelpWanted, report: ProcessSettings, c
 
 /** A finding by a helper of the log, where it has one, else (or where the answer is needed at once) by `own`. `clock`: the one it is read on, where the log can be read on another. */
 export function* helped<T>(job: FindingJob, wanted: HelpWanted, own: () => Slices<T>, clock?: LogClock): Slices<T> {
+  const sharing = neededNow() ? undefined : sharings.get(wanted.traces), are = sharing && settingsFor(wanted);
+  if (are) return (yield* sharing.answerTo<T>(job, are, clock)) ?? (yield* own());
   const helpers = neededNow() ? undefined : crews.get(wanted.traces), settings = helpers && settingsFor(wanted);
   return (settings && (!clock || sameClock(clock, settings.clock)) ? yield* answerOf<T>(helpers.ask(job, settings)) : undefined) ?? (yield* own());
 }

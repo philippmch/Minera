@@ -12,6 +12,7 @@ import { clockStepsSlices } from "./clock-steps";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart } from "./compare";
+import { kindWaySlices } from "./kind-ways";
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { labelOf, type OutcomeStandOut } from "./outcomes";
@@ -37,7 +38,8 @@ export function* turnedOrderSlices(traces: readonly Trace[], { table, running }:
   for (const step of steps) events[step]++;
   // Round SZ: what a clock does comes before or after the other steps as these are late or not.
   const byTheClock = yield* clockStepsSlices(table), asked = names.map((_, step) => step).filter((step) => events[step] >= FEWEST && !byTheClock.has(step)).sort((a, b) => events[b] - events[a]).slice(0, MOST_STEPS), width = asked.length, place = new Int32Array(names.length).fill(-1);
-  const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key) && !paidForSteps(traces, entry)).slice(0, MOST_COLUMNS);
+  // Round TC: where a log holds several processes, the steps of each have their own order: "100% of the cases with Order type “Repair” … do “Part ordered” first, none of the others".
+  const kinds = yield* kindWaySlices({ table, running }), columns = tellingColumns(breakdowns).filter((entry) => !(kinds?.key === entry.key && kinds.level === entry.level) && (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key) && !paidForSteps(traces, entry)).slice(0, MOST_COLUMNS);
   if (width < 2 || !columns.length) return [];
   asked.forEach((step, at) => { place[step] = at; });
 

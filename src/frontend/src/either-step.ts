@@ -26,8 +26,11 @@ const FILLED = 0.9, MISSING = 0.5;
 /** Round SY: the part of the usual one that the rarer one comes right after: both are done then, and a case with the rarer one alone skips the other. */
 const BOTH = 0.5;
 
-/** The steps that are one of two, those that most often are the rarer one first. `columns`: those that change within the cases. */
-export function* eitherSteps(traces: readonly Trace[], table: Pick<FlatCases, "names" | "offsets" | "steps" | "ends" | "people">, columns: readonly string[]): Slices<EitherStep[]> {
+/**
+ * The steps that are one of two, those that most often are the rarer one first. `columns`: those that change within the cases. Round TC: `ofOneKind`: the steps of one kind of case (steps-of-a-kind.ts): which
+ * of two comes next is then said by the kind. "After “Technician on site” it is “Fault found” instead of “Inspection done” in 33% of the cases between 22:00 and 8:00" was of breakdowns, beside planned visits.
+ */
+export function* eitherSteps(traces: readonly Trace[], table: Pick<FlatCases, "names" | "offsets" | "steps" | "ends" | "people">, columns: readonly string[], ofOneKind: { has(step: number): boolean } = new Set()): Slices<EitherStep[]> {
   const { names, offsets, steps, people } = table;
   const width = names.length, next = new Int32Array(width * width);
   if (width < 4 || width > MOST_STEPS) return [];
@@ -39,7 +42,7 @@ export function* eitherSteps(traces: readonly Trace[], table: Pick<FlatCases, "n
   for (let from = 0; from < width; from++) {
     const after = next.subarray(from * width, (from + 1) * width), all = after.reduce((sum, count) => sum + count, 0), usual = after.indexOf(Math.max(...after));
     if (usual === from || after[usual] < USUALLY * all) continue;
-    after.forEach((times, rarer) => { if (rarer !== usual && rarer !== from && times >= Math.max(FEWEST, RARE * all) && next[usual * width + rarer] < BOTH * done[usual]) asked.push({ from, usual, rarer, times }); });
+    after.forEach((times, rarer) => { if (rarer !== usual && rarer !== from && !ofOneKind.has(usual) && !ofOneKind.has(rarer) && times >= Math.max(FEWEST, RARE * all) && next[usual * width + rarer] < BOTH * done[usual]) asked.push({ from, usual, rarer, times }); });
   }
   const found: EitherStep[] = [];
   for (const { from, usual, rarer } of asked.sort((a, b) => b.times - a.times)) {
