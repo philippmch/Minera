@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TA, the two-hundred-twenty-ninth usability round: what waits for a day the case names (an invoice for the day it is due) is told as such, and blamed on nobody; what happens to some comes before how the process is meant to go; months that were slow are told with the whole time, whatever was done meanwhile
+(big logs/speed/memory line, on SZ). Frontend only.
+
+Walked was an office that pays suppliers' invoices, exported in German (110,000 invoices, 1,011,061 events of thirteen months; round-ta/gen_inv.py): with and without an order, goods receipt beside the invoice, approval, runs of payment on Tuesdays and Fridays before the day due, a cash discount that can be lost. Planted: electronic invoices since March; an OCR that misreads the Italian ones since May; goods booked late at one plant since June; hauliers from Poland whose prices differ; a clerk three times as slow; the only approver of Marketing three weeks away; a second approval from 10,000 on instead of 25,000; a clerk whose bookings without an order are reversed. And the eight logs of the rounds before.
+
+| | before | now |
+|---|---|---|
+| Payment | "“Im Zahllauf vorgeschlagen” is done on Tuesdays and Fridays only: cases typically wait 10.8 days for it", in the report alone; "67% goes by waiting for SAP" | on the first page: "“Im Zahllauf vorgeschlagen” waits for the “Fällig am” of each case: typically 10.1 days, 65% of all the time between steps. It comes 2 to 5 days before that day in 80% of the cases and 18 to 21 days before in 17%." (the second is the discount); "65% goes by waiting for the “Fällig am”" |
+| Booked late, paid on the same day | "Since Jun 2026 cases “Lager Halle” worked on typically spend 7 days between “Rechnung gebucht” and “Im Zahllauf vorgeschlagen”, 8 days before." | not said; "Since Jun 2026 93% of the cases with Werk “Halle” do “Rechnung vorerfasst” before “Wareneingang gebucht”, 5% before." |
+| Hauliers from Poland | on no page; "97% of the cases with Bestellbezug “Ja” and Warengruppe “Rohstoffe” … go through “Wareneingang gebucht”, none of the others" in its place | second line: "31% of the cases with Land “PL” and Warengruppe “Spedition” go through “Preisabweichung gemeldet”; with only the first of the two it is 5%, with only the second 7%." |
+| The invoice beside the goods | "“Rechnung vorerfasst” is the last of them in 85% of the cases, typically 4 days after the others", as if entering took four days | and "Most of that time goes by before “Rechnung eingegangen”." |
+| The hour | "12% of the cases with “Bestellabgleich” between 22:00 and 7:00 go through “Ohne Skonto bezahlt”" | not said: the goods had come late; "12% of the cases with Skonto … and Werk “Halle” …" |
+| The storm (port) | "typically spent 11 hours between “Vessel arrived” and “Unloaded”, 7 hours before and after" | "18 hours …, 7.6 hours before and after" |
+| The port's first line | "67% of the cases with Customs agent “none” … do “Plant health check” first" | the trucks that queue in the afternoon; "Since May 2026 25% of the cases with Port of loading “Santos” go through “X-ray ordered”, 7% before." comes onto the page |
+
+The other seven logs read as before.
+
+What changed:
+- before-date.ts `shortBefore`: a step that comes the same few days (a week of them at most; or two such times) before a date of the case, however many days were left at the step before it, waits for that date. Its days must lie closer together than the steps before it and the waits for it do, else it only comes a while after the step before. `beforeTheirDay` names such steps: no weekdays of their own (week-times.ts), no wait for them that changed (set-days.ts `withoutWaitsFor`), nobody's wait on Resources.
+- combined-causes.ts: pairs of which one side goes through a step in nine of ten cases or more are how it is meant to go, and come after the others, of which four are told. A step with a limit is not told of two things together where the limit was moved either. An hour a step was done at is asked among the cases that share the other thing, by what they came from (`byWay`).
+- way-before.ts: what a case had been through is also asked by the step it came straight from, and the one before that.
+- few-of-many.ts `luckyThere`: a few suppliers must stand out among those of their own kind: only raw materials have a discount to lose.
+- report.ts: what nine in ten of a value's cases do is told after the other plain lines; where most of the time goes is always on the first page; an order of two steps only where one in twenty cases has both.
+- wait-spells.ts `anyWay`: where fewer than nine in ten cases go straight from the one step to the other and the months are further apart by the whole time, that is told.
+- last-of-several.ts `begins`: the step before which most of the wait for the last one goes by.
+
+- before-date.ts `partsThem`: what is done shortly before a date is not told where a column says of nearly every case which side it is on (bills paid for less are due after 14 days, the others after 30).
+
+Checked: "In short" and the report's sentences before and after on a part of each of the eight older logs, and on every invoice. In the browser the whole file as the office would export it (German dates and numbers, Windows' letters): columns found by themselves, the first page complete after 43 s, no stop above 0.22 s; Timing, the report, a Keep button (2,360 cases), 390 pixels wide. Two small logs written otherwise (a firm that lends tents, a town's bills) with two chances each: what was planted is told. Of 17 of the round's rules, each switched off once (round-ta/mutta.py), no test notices eleven: the spread of the days, the weekday, `withoutWaitsFor` where it is used, pairs that come after news, the moved limit, an hour asked among its own, the few of one kind, `meantToBe`, where the time goes always on the first page, an order rarely both, and `anyWay`. These have only been seen to work on the big logs.
+
+The whole frontend test run, four lanes, 13 minutes: 17,966 tests, two failed for two mistakes of the round in combined-causes.ts (a step done again is never how it is meant to go; an hour is asked among all cases as before, and among its own as well), fixed. Since then the second small log led to `partsThem`; 2,583 tests in the 178 files that read findings pass on the last state, the rest not run again, and the nine big logs read the same. Type check clean.
+
+With the import/export line: tried in a copy, not pushed. On SZ's merged state (round-sz/both.bundle) LM-C370 (773f5446, claude/project-thread-epjdda) goes without a conflict; TA has three places in report-findings.ts and report.ts, which round-ta/resolve_ta.py settles. It also brings back the order of the "longer" lines (SS, ST), which an earlier merge had lost without any test noticing. Type check clean, 1,119 tests in 63 files of both lines pass. The merged state is kept as round-ta/both.bundle: fetch both lines' branches, then `git fetch both.bundle both`, and merge the next rounds into it.
+
+Not checked: no CI run for RO to TA, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TA changes no C++: ctest and the replay were last run on SM's code, which is the same there. Safari, Firefox and a real phone were not tried.
+
+Lessons:
+- The second small log (bills) found a false line an hour after the big one had been found clean: with a column that says how long the terms are, whatever is done shortly before the date is told by that column. Write two small logs, not one.
+- What is surest in numbers is how the process is meant to go. Ask of every new line whether anybody in that office would not know it.
+- Look at a sentence with its smallest numbers in a test: "on the day of that day" had been there all round.
+
+Ideas for TB, biggest first: what waited long enough to get a further step ("rung up after 12 hours") leaves the wait before it short, so that a month of snow is told of that step or not at all; "Halle" takes its goods in 4.7 days late since June, which is told as an order of two steps; "Since Jun 2026 cases “Hall” worked on take 2.7 days less" where only the first step comes later (the bill, not the goods, begins the case now); a yes that is asked for late and a discount lost have a deadline of their own that no column names; set times that changed during the log, or of a part of the cases; what a step waits for last does not say since when; on Timing four steps in a row that wait for the same two; "87% … went through “Router delivered”" should say more were cancelled; "with only the second none" where the step is impossible without it; waits "to “Order cancelled”"; SU's brand and kind.
+
 Round SZ, the two-hundred-twenty-eighth usability round: nobody waits any more for a fee or a reminder a clock sends, and where its days were changed this is said; cases that came together (a ship's, a plane's) count as one; what two things do together is asked of all columns; waits that are longer at some hours only are found
 (big logs/speed/memory line, on SY). Frontend only.
 
