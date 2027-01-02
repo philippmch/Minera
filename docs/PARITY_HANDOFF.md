@@ -17502,6 +17502,51 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SZ, the two-hundred-twenty-eighth usability round: nobody waits any more for a fee or a reminder a clock sends, and where its days were changed this is said; cases that came together (a ship's, a plane's) count as one; what two things do together is asked of all columns; waits that are longer at some hours only are found
+(big logs/speed/memory line, on SY). Frontend only.
+
+Walked was a port's containers, unloaded around the clock, customs and the shipping line side by side, trucks by slot (80,000 containers, 1,014,586 events of thirteen months; round-sz/gen_port.py). Planted: a storm in February; a crane that breaks the small boxes; an agent whose chemicals are sent back; boxes from one port x-rayed since May; a culture that takes three days instead of five since June, and a vet who samples more; a line whose freight is checked abroad since March; a haulier who misses early slots; five free days instead of seven since April; trucks that queue in the afternoon since July. All nine are told now, three of them were before. And SY's permits, SX's parcels, SW's connections, SV's loans, SU's returns, ST's laboratory and SS's claims.
+
+| | before | now |
+|---|---|---|
+| The storage fee | "Since Apr 2026 19% of the cases go through “Storage fee charged”, 6% before." | and "It comes 6 days after “Stacked in yard” since then, 8 before." |
+| What waits for a clock (small log, air freight) | "“Van at the door” waits for “Van called” and “Storage billed” … if it were there as soon as they are, cases would go on 1.1 days sooner on average"; "They spend 1.8 days less between “Put on shelf” and “Storage billed”"; "Those that do take 2.8 days longer" | not said: the bill comes because the van does not. "“Van called” waits for “Let go by airline” and “Cleared”, and some cases for “Vet looked” as well" is told instead |
+| The culture | "Since May … between “Released by line” and “Laboratory result received”" | "Since Jun 2026 cases typically spend 3.1 days between “Sample taken” and “Laboratory result received”, 5.1 days before." |
+| The queue | on no page | "Since Jul 2026 cases typically spend 2.4 hours between “Truck arrived” and “Loaded on truck” between 14:00 and 18:00, 40 minutes before. At other times it is 40 minutes, as before." |
+| The storm | "spent … between “Released by line” and “Unloaded”" | "Cases started in Feb 2026 typically spent 11 hours between “Vessel arrived” and “Unloaded”, 7 hours before and after." |
+| The crane | on no page; "58% of the cases with Type “Reefer” and Port of loading “Santos” go through “Veterinary check”, none of the others" in its place | "10% of the cases with Size “20 ft” where Crane 5 does “Unloaded” go through “Damage reported”; with only one of the two it is 2%." |
+| A few ships | "Since Sep 2026 cases with Shipping line “Maris” make up 14% of all, 9% before" and four more such lines | not said: a few ships came on another day |
+| The file, opened as a person would | its cases were the fourteen places boxes stood at ("Location"): 17,362 cases by pauses | its containers: 80,000 cases, the first page complete after 24 s, no stop above 0.2 s |
+| What a vet samples | "11% of the cases with Type “Reefer” and Port of loading “Santos” or “Izmir” go through “Sample taken”, none of the others" | not said: samples are taken of what a vet looks at |
+| Shops (permits) | "from the step before to “Permit sent”: typically 1.2 days, the others 1.1 … Also longer … (10.2 days, the others 1.3 days)" | begins with the 10.2 days; on the laboratory two "39 minutes, the others 35 minutes" went away |
+
+What changed:
+- clock-steps.ts (new): steps that come a set number of days after another one (up to three such numbers, where it was changed), unless something else came first: nearly every case with the step comes to that only afterwards, those without came to it before the day, some only just before. They are no wait, no end of a pair, nothing another step waits for, no step taken before or after another one, and they make no case late (step-spans.ts, value-changes.ts, week-times.ts, turned-orders.ts, log-changes.ts, late-by-then.ts).
+- set-delays.ts (new): where such a step is taken more or less often since then and its day changed with it, the sentence says both days.
+- bunches.ts (new): (nearly) all cases have one step at the same minute as several others, and a column in common. Where no column names an owner these take its place in same-owners.ts, and no name of theirs is told. apartByOwner: where a side has all cases alike, both are held against the average of all ("none … since Jul, 18% before" was three planes). A wait that was longer for some months is tested by the wait, not by how long cases take in all.
+- steps-of-a-kind.ts (new): the steps (nearly) all cases with one value take and next to no other. They are the process: not told of two things together, nor of another column than the one that decides.
+- combined-causes.ts: where places are short, who did a step is not asked where a column says it already.
+- step-spans.ts: what a step waits for must lead to it; and of every two steps, not only of those named alike, what goes on meanwhile is no part of the way. side-by-side.ts `reversed`: nobody waits for what is mostly over by then.
+- value-changes.ts: a wait is asked by its hours also where only the slowest tenth is half as long again.
+- csv-column-guess.ts `besideSubject`: a column of at most twenty values whose rows stand together is no case beside one whose name says what the rows are about ("Container"): what one ship brings is all unloaded on its quay.
+- steps-of-a-kind.ts `followsKindSlices`: what (nearly) only comes after a step of one kind is asked among the cases that did that step, not among all (combined-causes.ts).
+- attribute-breakdown.ts: the waits of one line that are less than 15% apart are left out where another one is further apart.
+
+Checked: "In short" and the report's sentences before and after on a part of each of the eight logs, and on every case of the port's. Also fifteen small logs written with other chances each: what was planted is told in nearly all, one chance line found this way is gone. Of 30 of the round's rules, each switched off once (round-sz/mutsz.py), no test notices eight: the clock's steps as the beginning of a wait (step-spans.ts, value-changes.ts), in late-by-then.ts and in week-times.ts, a step of one kind told of two things together, who did it where a column says it already, `farOver(hours.inside)`, and the waits less than 15% apart. These have only been seen to work on the big logs. In the browser the whole port's log: first page, Timing, report, a Keep button (8,270 cases), 390 pixels wide.
+
+The whole frontend test run, four lanes: 17,953 tests, eleven failed in nine files; the causes were in the round's own rules but for two older tests, which were adjusted (usability-lmc107: its pair now begins at "CT started"; usability-lmc314: the control's items come one by one). After the fixes 3,264 tests in 230 files near them pass, after the last two (the columns, what a vet samples) 2,482 in 168 files; the rest not run again. Type check clean.
+
+With the import/export line: tried in a copy, not pushed. On SY's merged state (round-sy/both.bundle) LM-C368 (9fa9e8fb, claude/project-thread-xdfwon) needs round-sz/resolve_368.py, and SZ has three places in csv-column-guess.ts and log-findings.ts, which round-sz/resolve_sz.py settles; it also puts right a slip of resolve_368.py (what a list's cases that are over end with has to be asked before they are named so), which usability-lmc368 found: 3,524 of 3,525 tests in 248 files of both lines passed. LM-C369 (a8128eb2, claude/project-thread-dw3w1p) goes on top without a conflict; it needs `npm ci`, as pdfjs-dist is new. With both, type check clean, 1,405 tests in 95 files near the fix and LM-C369 pass. The merged state is kept as round-sz/both.bundle: fetch both lines' branches, then `git fetch both.bundle both`, and merge the next rounds into it.
+
+Not checked: no CI run for RO to SZ, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). SZ changes no C++: ctest and the replay were last run on SM's code, which is the same there. The workbook was not opened in Excel. Safari, Firefox and a real phone were not tried.
+
+Lessons:
+- Open the new file in the browser as a person would before anything else. The harness names the columns itself and hid for most of the round that the file opened by the wrong one. The page also remembers chosen columns: try a fix there in a fresh browser.
+- The small log written otherwise than the big one found the clock's steps, the round's largest change. Writing it with several chances each showed which lines are luck.
+- Before a new file is written, look whether one of that name is there.
+
+Ideas for TA, biggest first: "66% of the cases with Customs agent “none” … do “Plant health check” first" is a race of two steps side by side and no news for the first page; the storm is understated (11 against 7 hours), as a wait counts only where the two steps follow each other directly; set times that changed during the log, or of a part of the cases; what a step waits for last does not say since when; on Timing four steps in a row "wait for “Customs declared” and “Stacked in yard”", which is one sentence; "87% … went through “Router delivered”" should say more were cancelled; "Router ordered" and "Site surveyed" as a pair; waits "to “Order cancelled”"; SU's brand and kind.
+
 Round SY, the two-hundred-twenty-seventh usability round: a set time that must go by before the next step is told as what cases wait for; what was slow for some months is told of these months though cases are still open at the end; no waits between steps that go on side by side; a change that is only other cases is not told
 (big logs/speed/memory line, on SX). Frontend only.
 
