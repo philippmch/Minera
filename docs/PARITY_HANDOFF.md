@@ -17532,7 +17532,7 @@ Checked: "In short" and the report's sentences before and after on a part of eac
 
 Not checked: four rules have no test and were seen on the two large logs only: that a line on who left goes below where it is of few cases, that cases through a step of a set time "take longer" is left out, the reasons that come with a later step, and the least wait of who left (another rule catches the test's case). No CI run for RO to TF, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TF changes no C++. Safari, Firefox, a real phone and a machine with eight cores (a third helper) were not tried. Nine of TA's rules and one wiring of TC's still have no test.
 
-@@MERGE@@
+With the import/export line (LM-C378, a626557c, which already goes together with TE): tried in a copy, not pushed: two long lines of report.ts are to be settled (round-tf/resolve_tf.py). Type check clean but for pdfjs-dist, which was not installed there; of 3,935 tests in 281 files of both lines 3,930 pass, and the five others read PDF files with that package; never run as a whole. Kept as round-tf/both.bundle: fetch both lines' branches (claude/project-thread-8oq1nx, claude/project-thread-xjqn8r), then `git fetch both.bundle both`, and merge the next rounds into it.
 
 Lessons:
 - Look at the whole log for the strays: of every seventh case none showed the two steps written down for Ines Kolb afterwards, and in all of them that last day came out ten days too late.
