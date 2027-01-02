@@ -17502,6 +17502,50 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TE, the two-hundred-thirty-third usability round: an offer nobody answers is closed after a fortnight, and the first page says so; seven dead days are told once, with how long cases would take without them; a region whose reminders stopped comes first
+(big logs/speed/memory line, on TD). Frontend only.
+
+Walked was the quotes of a maker of machines as its CRM writes them, one row a change of stage (135,000 quotes, 1,121,861 events of thirteen months, 12 columns, US dates, amounts with commas; round-te/gen_crm.py). Planted: quotes nobody answers expire after exactly 30 days, with a reminder after 10; one rep sends quotes days later since May; one region gets no reminders since September; a trade fair in March with many poor leads; discounts approved from 10% on since July; a rep who leaves in August; a competitor to whom one product is lost on price; credit checks that fail in one region. And thirteen logs of the rounds before, TD's repairs and its service desk above all.
+
+| | before | now |
+|---|---|---|
+| Repairs, offers nobody answers | nowhere | first page: "“Ohne Antwort geschlossen” comes exactly 14 days after “Angebot gesendet”, in 10% of the cases that come to it. 95% of the others go on to “Angebot angenommen” or “Angebot abgelehnt” within 9 days." |
+| Service desk, "Resolved" to "Closed" | two lines, "typically 7 days" in both | one line; it ends "“Closed” comes 7 days after “Resolved” at the earliest, and nothing else is done in that time. Without these 7 days cases would take 3.1 days on average instead of 10.1 days." |
+| Service desk, "Reassigned" | three of the first page's lines | one (the SAP tickets); that the service desk alone passes tickets on, and that those for access are not passed on, is the report's |
+| Repairs, in short | "… it typically takes 16 hours with Befund “Pumpe” where “Befund erstellt” is between 15:00 and 17:00, 1 hour at other times; with the others 1 hour either way." | not said: it was luck (56% of the pumps wait overnight, 48% of the others) |
+| Quotes, the region without reminders | nowhere | first line: "Since Sep 2026 none of the cases with Region “Iberia” that come to “Quote sent” go through “Reminder sent”, 34% before." |
+| Quotes, the second line | "100% of the cases with Close Reason “Lost on price” end with “Lost”, none of the others; also with …" | the trade fair: "55% of the cases with Lead Source “Trade fair” end with “Disqualified”, 23% of the others." |
+| Quotes, credit checks | "… “Credit check passed” … is left out in 23% of the cases" | "With Customer Type “New”, “Credit check failed” comes in place of “Credit check passed” in 24% of the cases with Region “Nordics”, in 6% of the others." |
+| The first page of the quotes, from its first line to all lines (4 cores) | 14.9 and 15.9 s | 14.9 and 14.9 s |
+| The same of the service desk | 16.5 and 15.9 s | 15.1 and 16.1 s: half a second at most, within the spread |
+
+Of the thirteen other logs ten read as before, word for word.
+
+What changed:
+- waiting-period.ts: steps that only come where nothing else did for so long ("unanswered"). Such a step is asked for however few cases come to it, where most of them come on one day; that day is told with the part of the cases, what the others go on to and how soon 95% of them have. Below 8% of the cases it is the report's alone (report.ts `SELDOM`). Where such a step is reached from two others, it is counted from the one the day fits. A regular set time in which nothing else is done says so, and what cases would take without it where that is 30% of their time or more.
+- report.ts: a set time between the two steps where cases spend most time is added to that line. What is so of a step's layout ("all the others do", "nobody else ever does") goes below all else where an earlier line is about that step. A step that none of some cases go through any more, one in five did before, comes first among the changes; that the same cases lie at the step before is then not said again.
+- held-up.ts `withoutHeldUp`: the cases that lie at a step explain that fewer go on only where they are at least half of those missing. 314 waiting quotes had hidden that 1,200 reminders were not sent.
+- given-late.ts `asItEnds`: a column given in the last row, or with one of a few steps cases end with, says how they ended: outcomes.ts no longer holds its values against the ends.
+- week-times.ts `byTheHalf`: somebody's times at some hours must be longer beyond chance, beside the others at the same hours.
+- kind-skips.ts `inItsPlace`: a step that comes in the place of another is told as that, not as the other being left out.
+- finding-help.ts: the helper threads do "week" and "hands" before the short jobs, as both were begun last and waited for.
+
+Checked: "In short" and the report's sentences before and after on a part of each of fourteen logs, the quotes also as a whole. In the browser the whole quotes log opened as a person would: columns found by themselves, no page error, longest stop 0.15 s. That half of the pumps are no slower was counted in the file. Each of eighteen rules, switched off once (round-te/mutte.py), makes a test fail; the helpers' order changes no answer, so no test can tell.
+
+The whole frontend test run, four lanes, 14 minutes: 18,000 tests in 800 files, four failed. Three showed two mistakes of the round: somebody slow in the afternoons was no longer told where one of the others is always slow (week-times.ts now holds both sides' hours against each other), and a hospital's ward, known as the patient comes, was taken for something given at the end (given-late.ts). The fourth is SY's own sentence, which says more now. After that 3,210 tests in the 225 files that read findings pass, with the round's 19 own; the rest was not run again. It also covers what TD had left open. Type check clean.
+
+Not checked: no CI run for RO to TE, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TE changes no C++. Safari, Firefox and a real phone were not tried. Nine of TA's rules and one wiring of TC's still have no test.
+
+With the import/export line: see the next commit.
+
+Lessons:
+- Look at the whole log too, not only at a part of it: what every seventh case showed as the first finding was gone in all of them, because 314 cases are more than 20.
+- A rule that hides one finding behind another must ask how much of it that one explains.
+- What is true of two heaps of times (an hour, or overnight) moves the middle one from one to the other with a few cases in a hundred: compare shares, not middles.
+- A rule written for one column ("Close Reason") also met "Ward", which is known as the patient comes: older tests said so.
+
+Ideas for TF, biggest first: who left is told nowhere (Ines Kolb does nothing after 28 August, her quotes lie for three weeks; only who took them over reads "8 days longer"); one product lost on price to one competitor twice as often stands only in the report; dead days of a set time still count in all durations, targets and comparisons, and a switch to leave them out would say how long the work itself takes; the first page of a million quotes takes 14 s after its first line, and the work is flat now (changes 6 to 7 s, combined 4.5, waits 3.5, week 2.5, outcomes 2.3): less work, not another order, would make it quicker; then TD's and TC's.
+
 Round TD, the two-hundred-thirty-second usability round: the first page of a wide export is complete sooner; a service desk reads whose tickets come back, and what its tickets wait for before they are closed
 (big logs/speed/memory line, on TC). Frontend only.
 
