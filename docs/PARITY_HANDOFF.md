@@ -17536,7 +17536,7 @@ The whole frontend test run, four lanes, 14 minutes: 18,000 tests in 800 files, 
 
 Not checked: no CI run for RO to TE, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TE changes no C++. Safari, Firefox and a real phone were not tried. Nine of TA's rules and one wiring of TC's still have no test.
 
-With the import/export line: see the next commit.
+With the import/export line (LM-C376, f2fa8899): tried in a copy, not pushed: on the merged state of LM-C376 (round-lm-c376/both.bundle) three places in report.ts are to be settled, where both lines changed one long line (round-te/resolve_te.py). One test of LM-C343 had failed there since TD came in, unseen: it wants nothing said of a defect code written down on the way, and TD tells it of the step it is written down at; the test now allows that. Type check clean but for pdfjs-dist, which was not installed there; 3,602 tests in 245 files of both lines pass but for one that reads a PDF with that package; never run as a whole. Kept as round-te/both.bundle: fetch both lines' branches (claude/project-thread-hik71h, claude/project-thread-bpi5rz), then `git fetch both.bundle both`, and merge the next rounds into it.
 
 Lessons:
 - Look at the whole log too, not only at a part of it: what every seventh case showed as the first finding was gone in all of them, because 314 cases are more than 20.
