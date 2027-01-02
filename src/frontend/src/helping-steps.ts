@@ -76,7 +76,10 @@ export function* helpingStepSlices(table: LogCases["table"], over: ArrayLike<num
       let at = offsets[index], earlier = false;
       for (; at < stop && steps[at] !== gate; at++) earlier ||= steps[at] === step;
       // Round SK: what was done before is not left out: "without “Order sent” that come to “Order approved”" were the orders sent too early.
-      if (at >= stop - 1 || earlier) continue;
+      if (at >= stop || earlier) continue;
+      // Round TB: nine in ten customers have nothing more to come to than their first payment. Left out, "100% of the cases without “Bill disputed” that come to “First payment received” go on to
+      // “Payment reminder”, 1% of those with it" was said, where 4% do: who ends there came to it without the step, and waits for nothing.
+      if (at === stop - 1) { if (over[index]) { side[index] = 1; waited[index] = Infinity; gates[index] = at; counted.push(index); cases[1]++; held[1][gate]++; } continue; }
       const own = steps[at + 1] === step ? 0 : 1;
       if (own) { let after = at + 2; while (after < stop && steps[after] !== step) after++; if (after < stop) { later++; continue; } }
       side[index] = own; waited[index] = ends[at + 1] - ends[at]; gates[index] = at;

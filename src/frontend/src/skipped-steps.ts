@@ -117,6 +117,20 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
   } });
   const most = (counts: Int32Array, step: number) => { let best = -1; for (let other = 0; other < width; other++) if (other !== step && counts[step * width + other] > (best < 0 ? 0 : counts[step * width + best])) best = other; return best; };
 
+  // Round TB: and in how many of all cases, also those still open, each comes first before each other one: gone through anew for each two steps it took half the time of this finding.
+  const inTurn = earlier.slice();
+  yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
+    if (asked(index)) continue;
+    firsts.length = 0;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const step = steps[at];
+      if (seen[step] === -index - 1) continue;
+      seen[step] = -index - 1;
+      for (const other of firsts) inTurn[other * width + step]++;
+      firsts.push(step);
+    }
+  } });
+
   const found: Found[] = [];
   let looked = 0;
   for (let step = 0; step < width; step++) {
@@ -242,31 +256,37 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       const left = at;
       let did = false;
       for (at++; at < offsets[index + 1] && !follows[steps[at]]; at++) if (steps[at] === step) { if (!did) took.push(ends[at] - ends[left]); did = true; }
-      if (at < offsets[index + 1]) { came.index.push(index); came.at.push(steps[at]); came.did.push(Number(did)); came.went.push(ends[at] - ends[left]); }
+      // Round TB: the share is of all that came to the step before, and some of them end there, which `width` stands for.
+      if (left === offsets[index + 1]) continue;
+      const over = at === offsets[index + 1];
+      came.index.push(index); came.at.push(over ? width : steps[at]); came.did.push(Number(did)); came.went.push(over ? 0 : ends[at] - ends[left]);
     } });
     // Round PJ: in lists of numbers, `at` being the step they come to: an object for each of 600,000 cases and step took most of this finding's time.
     const cases = { index: came.index.all(), at: came.at.all(), did: came.did.all(), went: came.went.all() }, lacking = names.map((_, other) => follows[other] && other !== to ? numberList() : null);
     for (let place = 0; place < cases.at.length; place++) if (!cases.did[place]) lacking[cases.at[place]]?.push(cases.went[place]);
     const needs = TOO_SOON * middle(took), early = lacking.map((went) => went !== null && middle(went) < needs), kept = placeList(), without = placeList();
-    for (let place = 0; place < cases.at.length; place++) if (!early[cases.at[place]]) { kept.push(place); if (!cases.did[place]) without.push(cases.index[place]); }
+    let over = 0;
+    for (let place = 0; place < cases.at.length; place++) if (!early[cases.at[place]]) { kept.push(place); if (!cases.did[place]) { without.push(cases.index[place]); over += Number(cases.at[place] === width); } }
     const rest = kept.length - without.length;
     if (without.length < FEWEST || rest < FEWEST || without.length > (1 - HALF) * kept.length) return undefined;
     // Round RZ: whoever cancels first and pays then, or whose vendor's invoice is entered after the receipt, has not left it out: "Where “Cancellation received” is
     // left out, 20% of the cases go on to “Second reminder”" was of these.
     let elsewhere = 0;
     for (const index of without.all()) if (steps.subarray(offsets[index], offsets[index + 1]).includes(step)) elsewhere++;
-    if (elsewhere >= DONE_ELSEWHERE * without.length) return undefined;
+    if (elsewhere >= DONE_ELSEWHERE * (without.length - over)) return undefined;
     const all = kept.all();
-    const own = new Int32Array(width), others = new Int32Array(width), half = without.length > (1 - USUAL) * kept.length;
+    const own = new Int32Array(width + 1), others = new Int32Array(width + 1), half = without.length > (1 - USUAL) * kept.length;
     for (const place of all) (cases.did[place] ? others : own)[cases.at[place]]++;
-    if (own[to] < SAME_WAY * without.length) return undefined;
+    const onward = { without: without.length - own[width], rest: rest - others[width] };
+    if (onward.without < FEWEST || onward.rest < FEWEST || own[to] < SAME_WAY * onward.without) return undefined;
     const gap = (then: number) => own[then] / without.length - others[then] / rest;
     const [then] = names.map((_, other) => other).filter((other) => {
       if (!follows[other] || other === to || early[other] || own[other] + others[other] < HOLDERS) return false;
       // Round SV: an income looked up at once comes before the appraisal, one proved on paper after it: all of them come to “Income verified”.
       if (earlier[step * width + other] >= NEARLY_ALL * reached[step]) return false;
       looked++;
-      return (half ? halfWide : wide)(own[other] / without.length, others[other] / rest);
+      const apart = half ? halfWide : wide;
+      return apart(own[other] / without.length, others[other] / rest) && apart(own[other] / onward.without, others[other] / onward.rest);
     }).sort((a, b) => gap(b) - gap(a));
     if (then === undefined) return undefined;
     return { step, from, to, then, branch: true, without: { cases: without.length, held: own[then] }, rest: { cases: rest, held: others[then] }, ...(half ? { half } : {}), ids: without.all(), weight: gap(then) * without.length,
@@ -318,14 +338,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       return follows[usual] > 0 && others / rest >= AS_THEM * onOwn / own;
     };
     /** Round LM-C309: whether the step mostly comes after `then`: "100% of the cases with “cart” before “product_view” go on to “add_to_cart”" was of the few who see their cart before anything is in it. */
-    const comesAfter = (step: number) => {
-      let later = 0, both = 0;
-      for (let index = 0; index < size; index++) {
-        let first = -1;
-        for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step || steps[at] === then) { if (first < 0) first = steps[at]; else if (steps[at] !== first) { both++; if (first === then) later++; break; } }
-      }
-      return 2 * later > both;
-    };
+    const comesAfter = (step: number) => 2 * inTurn[then * width + step] > inTurn[then * width + step] + inTurn[step * width + then];
     const all = went.reduce((sum, own) => sum + own, 0), out: Found[] = [];
     for (let key = 0; key < 2 * width; key++) {
       const step = key % width, after = key >= width, own = had[key], rest = along.length - own, others = all - held[key];

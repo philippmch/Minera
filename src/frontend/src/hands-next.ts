@@ -137,7 +137,9 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     if (count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) || !sharesApart(times, count, others, rest, looked) || beside(step, then) || ofParts(step, then) || !mine && !doneAgain(step, then)) continue;
     found.push({ doer, then, times, of: count });
   }
-  const rightAfter: Walk = (visit) => each((index, step, who, then) => visit(index, step, who, then < 0 ? [] : [then]));
+  // Round TB: the same lists again and again, one for each step: of a million events a list each time is work for nothing.
+  const onlyThat = names.map((_, then) => [then]), nothingThen: readonly number[] = [];
+  const rightAfter: Walk = (visit) => each((index, step, who, then) => visit(index, step, who, then < 0 ? nothingThen : onlyThat[then]));
   if (!found.length) return yield* ownSlices(yield* laterSlices([]));
   const rounds = yield* apartByCases(found.filter(({ doer }) => everyTime[doer % width])), once = found.filter(({ doer }) => !everyTime[doer % width]);
   const kept = yield* onSameCases([...rounds, ...yield* notOnlySooner(yield* notTurned(once))], rightAfter, (step) => all[step], ways);

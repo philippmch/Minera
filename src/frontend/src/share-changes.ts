@@ -307,7 +307,8 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     // Round LM-C305: "79% go through “Request Sent”, 95% before; 21% go through “Cancelled by ILL Staff”, 5% before": the news is what as many more cases come to instead.
     const best = clearest(nearest.gap < 0 && deeds.deeds[nearest.deed].kind === "through" ? pool.filter((item) => item.part === nearest.part && deeds.deeds[item.deed].kind === "through" && item.gap > 0 && item.after[0] === nearest.after[0] && Math.abs(item.gap + nearest.gap) <= AS_MANY_MORE * -nearest.gap && item.weight >= NEARLY_AS_SURE * nearest.weight) : []) ?? nearest;
     if (best.part && deeds.firstAt && (hadBegunBefore(best.part, deeds.firstAt, best.deed) || onlyOtherKinds(best.part, best, deeds, when)) || !(yield* holds(best))) { candidates = candidates.filter((item) => item !== best); continue; }
-    const there = best.part ? null : yield* whereOf(best), finding = yield* described(best, deeds, when, told);
+    const there = best.part ? null : yield* whereOf(best), latest = new Uint8Array(size), finding = yield* described(best, deeds, when, latest);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (latest[index]) told[index] = 1; });
     found.push(there ? { ...finding, within: { group: there.part.group, shares: there.shares } } : finding);
     if (found.length > most) break;
     if (found.length === most && !candidates.some((item) => item !== best && item.deed !== best.deed && unheardOf(item))) break;
@@ -315,7 +316,7 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     // Round LM-C117: of the same deed it must hold outside the parts it was told of: a take-home assignment only engineers got,
     // and nobody gets any more, was told of the engineers, of those recommended by a colleague, and of all applicants.
     let along: Candidate | null = null;
-    const left: Candidate[] = [], tallies = new Map<LogPart | null, Tally>(), outside = new Map<LogPart | null, Tally>(), inside = best.part ? within.get(best.deed) ?? new Uint8Array(size) : null;
+    const left: Candidate[] = [], tallies = new Map<LogPart | null, Tally>(), outside = new Map<LogPart | null, Tally>(), apart = new Map<LogPart | null, Tally>(), inside = best.part ? within.get(best.deed) ?? new Uint8Array(size) : null;
     if (best.part && inside) { for (const index of best.part.cases) inside[index] = 1; within.set(best.deed, inside); }
     // And that fewer of the copper orders are from the West is the same once more, read the other way.
     const column = best.part ?? there?.part, both = deeds.by && column ? [deeds.by(best.deed), column.by] : null;
@@ -328,9 +329,10 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
       }
       let others = tallies.get(item.part);
       if (!others) tallies.set(item.part, others = yield* tallySlices(deeds, when, told, item.part?.cases ?? null));
+      const besideLatest = function* () { let own = apart.get(item.part); if (!own) apart.set(item.part, own = yield* tallySlices(deeds, when, latest, item.part?.cases ?? null)); return own; };
       // Round LM-C302: with more emergencies among the changes fewer are normal ones: of another value of the column it is told only what the others show as surely by themselves.
       const turned = deeds.by && Math.sign(item.gap) !== Math.sign(best.gap) && deeds.by(item.deed) === deeds.by(best.deed), sides = [item.before, item.after].map((side) => [sum(others!.held, side.map((at) => item.deed * count + at)), sum(others!.all, side)] as const);
-      if (Math.min(sides[0][1], sides[1][1]) >= HOLDERS && change(others, item) >= 0.5 * Math.abs(item.gap) && (!turned || sharesApart(...sides[0], ...sides[1], item.part ? partErrors : wholeErrors))) left.push(item);
+      if (Math.min(sides[0][1], sides[1][1]) >= HOLDERS && change(others, item) >= 0.5 * Math.abs(item.gap) && (!turned || sharesApart(...sides[0], ...sides[1], item.part ? partErrors : wholeErrors)) || item.part && byItself(item, yield* besideLatest())) left.push(item);
       else if ([item.before, item.after].some((side) => sum(others!.all, side) < Math.max(HOLDERS, FEW_LEFT * sum(item.own.all, side))) && goesAlong(item, best, finding) && (!along || telling(item) > telling(along))) along = item;
     }
     if (along && found.length < most && (yield* holds(along))) found[found.length - 1] = { ...found[found.length - 1], along: { deed: deeds.deeds[along.deed], shares: [shareOf(along.own, along.deed, along.before, along.gap < 0), shareOf(along.own, along.deed, along.after, along.gap < 0)] } };
@@ -348,6 +350,23 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     if (item.early || main.kind !== "through" || own.kind !== "through" && own.kind !== "again" || own.step === main.step || instead?.step === own.step || Math.sign(item.gap) === Math.sign(best.gap) || item.part !== best.part || Math.abs(item.after[0] - best.after[0]) > 1) return false;
     const since = shareOf(best.own, best.deed, best.after);
     return (best.gap < 0 ? since : 1 - since) <= FEW_LEFT && Math.min(...[item.before, item.after].map((side) => shareOf(item.own, item.deed, side))) >= STILL_THERE;
+  }
+
+  /**
+   * Round TB: smart meters send their reading, so fewer cases are asked for one since June, and nobody who withdraws is asked at all: among the others there is no withdrawal, and that 21% instead
+   * of 6% of the contracts signed at the door are withdrawn since April was left out as what goes with it. A part's change is its own where much more of it is left than the other one makes of it:
+   * were it as frequent as before among the cases that do what was told, and among those that do not.
+   */
+  function byItself(item: Candidate, others: Tally): boolean {
+    const { own, deed, before, after, gap, part } = item;
+    if (!part || deeds.deeds[deed].kind !== "through") return false;
+    const [was, is] = [before, after].map((side) => {
+      const fewer = gap < 0, cases = sum(own.all, side), beside = sum(others.all, side), held = shareOf(own, deed, side, fewer) * cases, among = beside ? shareOf(others, deed, side, fewer) * beside : 0;
+      return { cases, held, beside, among };
+    });
+    if (Math.min(was.beside, was.cases - was.beside) < FEWEST) return false;
+    const does = (was.held - was.among) / (was.cases - was.beside), doesNot = was.among / was.beside, usual = (does * (is.cases - is.beside) + doesNot * is.beside) / is.cases;
+    return Math.sign(gap) * (is.held / is.cases - usual) >= 0.5 * Math.abs(gap) && sharesApart(usual * is.cases, is.cases, is.held, is.cases, partErrors);
   }
 
   /** Whether a change is the cases' own, and not that the file was made before all of them were over (as-soon.ts). */

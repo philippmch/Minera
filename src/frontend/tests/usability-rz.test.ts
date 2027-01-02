@@ -201,13 +201,13 @@ describe("round RZ: a case for each round", () => {
 describe("round RZ: a step left out", () => {
   /** Bills paid and then the contract cancelled, as most are; `late`: so many cancelled before they were paid, or had nothing cancelled at all; and some reminded once more. */
   const bills = (late: number, cancelled: boolean) => {
-    const ways: [number, string[]][] = [[900, ["Paid", "Cancelled", "Ended"]], [late, [...cancelled ? ["Cancelled"] : [], "Paid", "Ended"]], [40, ["First reminder", "Cancelled", "Second reminder", "Paid", "Ended"]], [24, ["Paid", "First reminder", "Second reminder"]], [2_000, ["Paid"]]];
+    const ways: [number, string[]][] = [[900, ["Paid", "Cancelled", "Ended"]], [late, [...cancelled ? ["Cancelled"] : [], "Paid", "Ended"]], [40, ["First reminder", "Cancelled", "Second reminder", "Paid", "Ended"]], [24, ["Paid", "First reminder", "Second reminder"]], [60, ["Paid"]]];
     return log(ways.flatMap(([count, steps]) => Array.from({ length: count }, (_, id) => ({ rows: ["Billed", ...steps].map((name, at): Row => [name, START + (id / 10 + 2 * at) * DAY]) }))));
   };
   const leftOut = (own: Log) => wholly(skippedStepSlices(wholly(logCasesSlices(own.traces, own.names)), null)).filter(({ extra }) => !extra).map(({ step, then }) => `${own.names[step]}: ${own.names[then]}`);
   it("is none that was done before", () => {
-    expect(leftOut(bills(60, false))).toEqual(["Cancelled: Second reminder"]);
-    expect(leftOut(bills(60, true))).toEqual([]);
+    expect(leftOut(bills(50, false))).toEqual(["Cancelled: Second reminder"]);
+    expect(leftOut(bills(50, true))).toEqual([]);
   });
 });
 

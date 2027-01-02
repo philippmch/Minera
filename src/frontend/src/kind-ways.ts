@@ -36,12 +36,12 @@ export function* kindWaySlices({ table, running }: Pick<LogCases, "table" | "run
   const through = columns.map(({ values }) => new Int32Array(values.length * width)), cases = columns.map(({ values }) => new Int32Array(values.length)), all = columns.map(() => new Int32Array(width)), counted = new Int32Array(columns.length), seen = new Int32Array(width);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     if (running[index]) continue;
-    for (const [at, { of }] of columns.entries()) if (of[index] !== NO_VALUE) { cases[at][of[index]]++; counted[at]++; }
+    for (let at = 0; at < columns.length; at++) { const { of } = columns[at]; if (of[index] !== NO_VALUE) { cases[at][of[index]]++; counted[at]++; } }
     for (let place = offsets[index]; place < offsets[index + 1]; place++) {
       const step = steps[place];
       if (seen[step] === index + 1) continue;
       seen[step] = index + 1;
-      for (const [at, { of }] of columns.entries()) if (of[index] !== NO_VALUE) { through[at][of[index] * width + step]++; all[at][step]++; }
+      for (let at = 0; at < columns.length; at++) { const { of } = columns[at]; if (of[index] !== NO_VALUE) { through[at][of[index] * width + step]++; all[at][step]++; } }
     }
   } });
   let best: KindWays | null = null, from: CaseColumn | null = null;

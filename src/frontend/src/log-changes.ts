@@ -128,10 +128,14 @@ function* changesByHelper(wanted: HelpWanted, own: () => Slices<LogChanges>, clo
   eachObject(found, (item) => { const { holds } = item; if (holds instanceof Uint8Array) item.holds = (index: number) => (holds[index >> 3] >> (index & 7) & 1) === 1; });
   return found;
 }
-/** Round NS: the changes as a thread can send them: whether a group holds a case is a bit for each of the `cases` there. */
+/**
+ * Round NS: the changes as a thread can send them: whether a group holds a case is a bit for each of the `cases` there.
+ * Round TB: what else a group can be asked (`inEvent`) is for finding the changes alone and stays here. No function can be sent: since groups have that
+ * one, whatever changed for some person or some value of a step was found once more by the page, 7 s of its time on a million events.
+ */
 export function changesToSend(changes: LogChanges, cases: number): LogChanges {
   const bitsOf = (holds: (index: number) => boolean) => { const bits = new Uint8Array(cases + 7 >> 3); for (let index = 0; index < cases; index++) if (holds(index)) bits[index >> 3] |= 1 << (index & 7); return bits; };
-  return eachObject(changes, (item) => { if (typeof item.holds === "function") item.holds = bitsOf(item.holds as (index: number) => boolean); }, new Map());
+  return eachObject(changes, (item) => { if (typeof item.holds === "function") item.holds = bitsOf(item.holds as (index: number) => boolean); for (const key of Object.keys(item)) if (typeof item[key] === "function") delete item[key]; }, new Map());
 }
 /** Every plain object within a value, each once; with `copies` those of a copy of it, in which what was one object still is one. */
 function eachObject<T>(value: T, visit: (item: Record<string, unknown>) => void, copies?: Map<object, object>): T {

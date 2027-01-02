@@ -163,8 +163,8 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     else if (isProcess(asked.job)) await process(cases, asked.ask, asked.job, asked.settings);
     else {
       let value: unknown;
-      // What goes wrong here goes wrong on the page too, which says it.
-      try { value = wholly(jobs[asked.job](ready(cases, asked.settings))); reply({ ask: asked.ask, answer: { value } }); } catch { reply({ ask: asked.ask }); }
+      // What goes wrong here goes wrong on the page too, which says it. Round TB: but for an answer that cannot be sent, which took the page as long once more and nobody saw.
+      try { value = wholly(jobs[asked.job](ready(cases, asked.settings))); reply({ ask: asked.ask, answer: { value } }); } catch (error) { console.warn(`A helper thread has no answer for “${asked.job}”, which the page finds itself:`, error); reply({ ask: asked.ask }); }
     }
   };
   return (message) => {
