@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TD, the two-hundred-thirty-second usability round: the first page of a wide export is complete sooner; a service desk reads whose tickets come back, and what its tickets wait for before they are closed
+(big logs/speed/memory line, on TC). Frontend only.
+
+Walked was an IT service desk's export of 21 columns (118,313 tickets, 980,147 events, 224 MB; round-td/gen_inc.py), as the large ticket tools write it. Planted: network tickets that wait longer since June; a mail outage on 10 March; one engineer whose tickets, and tickets solved by a workaround, are opened again; SAP tickets sent to and fro; answers that come late from Chicago; a bot for passwords since August; a printer firm that is waited for; tickets that close by themselves seven days after they were solved. And the eleven logs of the rounds before.
+
+| | before | now |
+|---|---|---|
+| The first page of the 980,147 events, all lines there (4 cores) | after 22.6 and 23.1 s | after 20.6 and 20.0 s; the longest stop 0.2 s instead of 0.3 |
+| The first page of TA's 1,011,061 invoices with "In one process alone" | after 38.4 and 38.9 s | after 35.9 and 37.4 s, the same text |
+| One helper thread's job "numbers" on the service desk | 5.6 s | 0.9 s |
+| Who solves what comes back | nowhere | first page: "After “Resolved” by paul.gray (34% of the cases), “Reopened” comes next more often than after the others (9%)." |
+| Workarounds | nowhere | report: "After “Resolved” with close_code “Solved (Work Around)”, “Reopened” comes next in 18% of the times, after the others in 6%." (numbers of every eighth case) |
+| What "Closed" waits for | "“Closed” comes 7 days after “Reopened” at the earliest" | "“Closed” comes 7 days after “Resolved” at the earliest. In 100% of the cases all else was done by then …" |
+
+Of the eleven other logs eight read as before. On three the one whose work is followed by something bad several times as often came up to the first page (a fitter whose lines fail, 15% against 3%; a tester who refuses, 16% against 3%; a vet who takes samples, 17% against 4%), and on the laboratory's log one line more stands there. They were planted in those logs and stood only in the report.
+
+What changed:
+- numbers-by-value.ts `furthest`: how far each case is off is summed in one pass for all values of a column, not in a pass through a million rows for each of them. On 4,000 random cases the findings are the same as the old formula's (round-td/fz.ts).
+- done-flags.ts `countsSteps`: a column that only counts how often a step was done ("reopen_count", "Anzahl Weiterleitungen") is known by its name and its numbers. It is no kind of case any more (case-columns.ts, attribute-breakdown.ts): among tickets with the same count nobody's came back more often than others'. Which attempt it is (all begin with 1) is no such count.
+- waiting-period.ts: a whole number of weeks is taken for two steps of one weekday only where the first step is mostly done on one or two weekdays; and of two steps before a third the later one is the one done later the last time before it, not the one done later in most cases.
+- step-outcomes.ts `results`: what comes next is asked of a column whose value is given on the way (a close code) too, at the step it is given with and at no other.
+- report.ts `comesFarMoreOften`: a step that comes three times as often after one's work as after the others' comes first among what takes longer or goes otherwise, and has a line of its own rather than another's.
+- week-times.ts: a pause before each finding that is looked at, not only after one that is told. The page did this part itself on the invoices, and those turned down held it for a third of a second.
+
+Checked: every view of the service desk's log in the browser settles within 2.4 s, no stop above 0.21 s; the largest first Keep (20,679 tickets) takes 6.6 s. A small log written otherwise (repairs of household devices, German columns; round-td/gen_rep.py): three of four planted things are told and no false line was seen; the fourth is the first idea below. Each of the round's rules, switched off once (round-td/muttd.py), makes a test fail, but for the pause and the additional line.
+
+The whole frontend test run, four lanes, about 11 minutes: 18,001 tests in 800 files, all but one pass. That one (SY's own test of set times) showed a mistake of the round: a bill that comes every thirty days was told as a wait for the first of them. What most cases do again and again is no longer asked (waiting-period.ts `again`); two other steps of that test's log, always exactly 25 and 304 days later, were set times indeed and now vary. After that 103 tests in the six files nearest to it pass and the eleven logs read the same; the rest was not run again. Type check clean.
+
+Not checked: no CI run for RO to TD, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TD changes no C++. Safari, Firefox and a real phone were not tried. Nine of TA's rules and one wiring of TC's still have no test.
+
+With the import/export line (LM-C374, 3c37c5bb): it was tried in a copy, not pushed: on the merged state of TC (round-tc/both.bundle) one import line in case-columns.ts is to be settled (round-td/resolve_td.py). Type check clean but for pdfjs-dist, which was not installed there; of 1,152 tests in 72 files of both lines 1,148 pass, and the four others read PDF files with that package. Kept as round-td/both.bundle: fetch both lines' branches (claude/project-thread-ytfluu, claude/project-thread-reyxuk), then `git fetch both.bundle both`, and merge the next rounds into it.
+
+Lessons:
+- When one helper thread gets quicker another part may fall to the page: look at the longest stop again after every gain, on a second log too.
+- A column that counts a step hides who causes it: everything held against cases "of the same kind" is then held against its own result.
+- A finding of cases that go on that way only now and then (an offer nobody answered) is not asked for by a rule that wants half of them to.
+
+Ideas for TE, biggest first: offers closed after exactly 14 days without an answer are not told as such, as only a tenth of the offers go that way (GO_ON in waiting-period.ts; gen_rep.py); the service desk's first lines tell of one step three times ("Reassigned": SAP, Access services, after the Service Desk), and how the process is laid out ("12% of Access services go through “Reassigned”, 100% of the others") stands before who causes what; the time between “Resolved” and “Closed” is told twice, and all durations hold those seven dead days; `findFew` (about a second) is worked out three times, by the page and by both helpers, `givenAsTheyEnd` twice: once would do; the work is now flat (waits 4, changes 6, combined 4, week 3, longer, outcomes and hands 2 s each on the service desk); then TC's.
+
 Round TC, the two-hundred-thirty-first usability round: what goes on in one process alone is found by all helper threads together, also after a filter; in a log of several processes what only tells them apart is no longer told as a finding, and steps that come one after the other are not "side by side"
 (big logs/speed/memory line, on TB). Frontend only.
 
