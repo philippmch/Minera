@@ -433,9 +433,9 @@ async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | 
       if (!line) continue;
       try { items.push(JSON.parse(line) as Json); } catch { whole = false; break; }
       // Told by the first records whether to go on.
-      if (items.length === 200 && !(feed = isJsonFeed(items)) && !(file.size <= NESTED_LINES_LIMIT && (datedListKeys(items).length || nestedEventsPath(items)))) { whole = false; break; }
+      if (items.length === 200 && !(feed = isJsonFeed(items)) && !(file.size <= NESTED_LINES_LIMIT && (datedListKeys(items).length || nestedEventsPath(timelineRecords(items) as Json[])))) { whole = false; break; }
     }
-    if (whole && (feed || datedListKeys(items).length || nestedEventsPath(items) || isJsonFeed(items))) return recordsTable(file, items, signal);
+    if (whole && (feed || datedListKeys(items).length || nestedEventsPath(timelineRecords(items) as Json[]) || isJsonFeed(items))) return recordsTable(file, items, signal);
   }
   const read = await jsonLinesCsv(file, `${file.name}.csv`, signal);
   if (!read) return null;
@@ -649,10 +649,56 @@ function resolvedRecords(value: Json): Json {
   return { ...rest, data };
 }
 
+/** What a record's events are called where the file leaves their parts without a name. */
+const PAIR_NAMES = { time: "time", step: "activity" } as const, HAS_LETTER = /\p{L}/u;
+const isTime = (value: Json): boolean => typeof value === "string" && DATE_TEXT.test(value), isWord = (value: Json): boolean => typeof value === "string" && HAS_LETTER.test(value) && !DATE_TEXT.test(value);
+/**
+ * Round LM-C378: a timeline as programs keep it, [["2026-03-25T14:05", "Checked in"], ...], or as what is exported of a grouped table,
+ * {"steps": ["Checked in", ...], "times": ["2026-03-25T14:05", ...]}. Each entry becomes a record of its own, so that its events are found as any
+ * others are; each record of the file stood as one row with the whole timeline in a cell. Any other document is as it was.
+ */
+export function timelineRecords(value: Json): Json {
+  const ofRecords = (items: readonly Json[]): Json[] | null => {
+    const records = items.slice(0, 1000).filter(isObject);
+    if (records.length < 2 || records.length < Math.min(1000, items.length) * 0.9) return null;
+    for (const key of Object.keys(records[0])) {
+      const lists = records.map((record) => record[key]).filter((list): list is Json[] => Array.isArray(list) && list.length > 0);
+      if (lists.length < records.length * 0.5 || lists.reduce((sum, list) => sum + list.length, 0) <= records.length) continue;
+      if (lists.every((list) => list.every((entry) => Array.isArray(entry) && entry.length >= 2 && entry.length <= 6))) {
+        const entries = lists.flat() as Json[][], width = Math.max(...entries.map((entry) => entry.length)), places = Array.from({ length: width }, (_, at) => at);
+        const time = places.find((at) => entries.every((entry) => isTime(entry[at] ?? null))), step = places.find((at) => at !== time && entries.every((entry) => isWord(entry[at] ?? null)));
+        if (time === undefined || step === undefined) continue;
+        const names = places.map((at) => at === time ? PAIR_NAMES.time : at === step ? PAIR_NAMES.step : `value ${at + 1}`);
+        return items.map((item) => isObject(item) && Array.isArray(item[key]) ? { ...item, [key]: item[key].map((entry) => Array.isArray(entry) ? Object.fromEntries(entry.map((held, at) => [names[at] ?? `value ${at + 1}`, held])) : entry) } : item);
+      }
+      if (!lists.every((list) => list.every(isTime))) continue;
+      // Lists as long as the one of the times, in every record: what was done at each of them, and by whom.
+      const beside = Object.keys(records[0]).filter((other) => other !== key && records.every((record) => { const own = record[other], times = record[key]; return Array.isArray(own) && Array.isArray(times) && own.length === times.length && own.every((held) => !isObject(held) && !Array.isArray(held)); }));
+      if (!beside.some((other) => records.every((record) => (record[other] as Json[]).every(isWord)))) continue;
+      const together = [key, ...beside], name = freshName("events", records[0]);
+      return items.map((item) => {
+        if (!isObject(item) || !Array.isArray(item[key])) return item;
+        const rest = Object.fromEntries(Object.entries(item).filter(([own]) => !together.includes(own)));
+        return { ...rest, [name]: item[key].map((_, at) => Object.fromEntries(together.map((own) => [own, Array.isArray(item[own]) ? item[own][at] ?? null : null]))) };
+      });
+    }
+    return null;
+  };
+  const within = (held: Json, depth: number): Json => {
+    if (Array.isArray(held)) return ofRecords(held) ?? held;
+    if (!isObject(held) || depth > 2) return held;
+    let changed = false;
+    const entries = Object.entries(held).map(([key, inner]) => { const read = within(inner, depth + 1); changed ||= read !== inner; return [key, read] as const; });
+    return changed ? Object.fromEntries(entries) : held;
+  };
+  return within(value, 0);
+}
+function freshName(name: string, record: JsonObject): string { while (name in record) name = `${name}_`; return name; }
+
 /** The records of a parsed document as a CSV file (round LM-C82: also of an XML document, read as one). */
 export async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
   const name = `${file.name}.csv`, turn = turnTaker(signal);
-  value = resolvedRecords(shownValues(value));
+  value = timelineRecords(resolvedRecords(shownValues(value)));
   const feed = picks.get(file) === undefined ? jsonFeed(value) : null;
   if (feed) {
     const writer = new GrowingCsvWriter();

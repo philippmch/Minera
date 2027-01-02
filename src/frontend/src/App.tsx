@@ -19,6 +19,7 @@ import { fileWithPlainDigits, plainDigitsText } from "./csv-digits";
 import { fileWithVersionsApart, versionsText } from "./csv-versions";
 import { fileWithOldDates, oldDatesText } from "./csv-old-dates";
 import { fileWithTimeRanges, timeRangesText } from "./csv-time-ranges";
+import { delayedClocksText, fileWithDelayedClocks } from "./csv-delayed-clocks";
 import { fileWithRowZones, fileWithRowZonesTurned, keptZones, rememberZones, rowZonesOf, rowZonesText } from "./csv-row-zones";
 import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
@@ -154,6 +155,7 @@ import { addressedLog, useLogAddress } from "./log-address";
 import { entryOf, entryStep, filterEntry, filtersAt } from "./filter-entries";
 import { filterParts, filtersApplied, NO_HISTORY, sameOptions, type FilterHistory, type FilterPart } from "./filter-parts";
 import { fileWithPlainNames, withNumberedColumns } from "./csv-headerless";
+import { dayRunsText, fileWithDayRuns } from "./csv-day-runs";
 import { fileWithStepClocks, stepClocksText } from "./csv-step-clocks";
 import { fileOfTablesApart } from "./csv-tables-apart";
 import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
@@ -1073,7 +1075,7 @@ export default function App() {
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
       const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithoutPlatformLines, fileWithJsonCells, fileWithWrittenChanges, fileWithTrips, fileWithBookings, fileWithKindTimes, fileWithKindCodes, fileWithBedMoves, fileWithoutStepsNotDone, fileWithCodeWords, fileWithLimitsKept, fileWithConversations, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames, fileWithMailDomains, fileWithCodeGroups, fileWithPathParts, fileWithSalesLines, fileWithBlankStepsNamed];
-      for (const read of [...(downloaded ? [] : [fileWithOutline, fileWithStatusesSet]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
+      for (const read of [...(downloaded ? [] : [fileWithOutline, fileWithStatusesSet]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithDelayedClocks, fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, ...(downloaded ? [] : [fileWithDayRuns]), fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -2792,7 +2794,7 @@ export default function App() {
         {readAmounts(source.file).length > 0 && (
           <div className="lifecycle-steps-notice" role="status"><p>{amountsText(readAmounts(source.file))}</p></div>
         )}
-        {[sheetLayoutText(source.file), signedDatesText(source.file), handTimesText(source.file), stepClocksText(source.file)].filter(Boolean).map(text => (
+        {[sheetLayoutText(source.file), signedDatesText(source.file), handTimesText(source.file), stepClocksText(source.file), dayRunsText(source.file)].filter(Boolean).map(text => (
           <div key={text} className="lifecycle-steps-notice" role="status"><p>{text}</p></div>
         ))}
         {filledDownColumns(source.file).length > 0 && (
@@ -2824,6 +2826,9 @@ export default function App() {
         )}
         {versionsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{versionsText(source.file)}</p></div>
+        )}
+        {delayedClocksText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{delayedClocksText(source.file)}</p></div>
         )}
         {timeRangesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{timeRangesText(source.file)}</p></div>

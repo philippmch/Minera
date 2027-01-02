@@ -77,8 +77,10 @@ const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").rep
 const PAIR_START = /isd[dz]|clock[ _-]?in(?:[^a-z]|$)|(?:^|[^a-z])(?:ist)?(?:start|begin|anfang|inicio|inizio|debut|aanvang|rozpocz)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
 const PAIR_END = /ied[dz]|clock[ _-]?out(?:[^a-z]|$)|(?:^|[^a-z])(?:ist)?(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt|zakoncz)|(?:^|[^a-z])(?:bis|to|until|fin|fim|fine|eind|einde)(?:[^a-z]|$)/;
 // A plan or a deadline beside the facts ("Fällig am", "Due date", "Planned Start"): not the event's time.
-const PAIR_PLAN = /plan|schedul|target|(?:^|[^a-z])due(?:[^a-z]|$)|expected|deadline|soll|geplant|frist|fallig|faellig|termin|wunsch/;
+export const PAIR_PLAN = /plan|schedul|target|(?:^|[^a-z])due(?:[^a-z]|$)|expected|deadline|soll|geplant|frist|fallig|faellig|termin|wunsch/;
 
+/** Round LM-C378: what a clock's name says when it says nothing of what it is the time of. */
+const ONLY_WHICH = /^(?:(?:actual|ist|real) ?)?(?:start(?:ed)?|begin|began|beginn|end(?:ed)?|ende|finish(?:ed)?|stop(?:ped)?|von|bis|from|to|in|out|actual|ist|real)$/;
 /** Words for when a row itself happened, whichever of them its day and its time of day go by. */
 const HAPPENED = /^(?:transaction|trans|txn|event|entry|service|record|business|activity|scan)$/;
 
@@ -139,6 +141,8 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
       const score = (own && of === own ? 1000 : !own || !of ? 100 : of.split(" ")[0] === own.split(" ")[0] ? 400
         // Round LM-C120: "Start date, Start time, End time": the day it started is the only one there is.
         : dates.length === 1 && PAIR_START.test(fold(names[date])) && PAIR_END.test(fold(names[time])) ? 100
+        // Round LM-C378: "Business Date, Start, Finish": a clock that says nothing but which end of the step it is, or that it was the actual one, is of the one day there is.
+        : dates.length === 1 && !plan(date) && ONLY_WHICH.test(own) ? 100
         // Round OW: "DATE_OF_SERVICE" and "TRANSACTION_TIME" of a pharmacy's claims, the only day and the only clock of a row.
         : dates.length === 1 && times.length === 1 && HAPPENED.test(own) && HAPPENED.test(of) ? 100 : -1000) - (plan(date) ? 500 : 0)
         + (date < time ? 50 - (time - date) : -(date - time) * 2);
@@ -448,9 +452,19 @@ const MONTH_FIRST = /^([a-z]{3})-(\d{1,2})-(\d{2}|\d{4})$/i;
 // Round LM-C139: airlines' and forwarders' "03MAR25" and "03MAR25 0812Z".
 const RUN_TOGETHER = /^(\d{1,2})([a-z]{3})(\d{2}|\d{4})(?:[ /]?(\d{2}):?(\d{2})(Z)?)?$/i;
 
+// Round LM-C378: a day by its week, as planners and factories write it ("2026-W05-3", "2026W053"): Wednesday of the fifth week.
+const WEEK_DAY = /^(\d{4})-?W(0[1-9]|[1-4]\d|5[0-3])-?([1-7])$/i;
+/** The day of an ISO week date, null where the year has no such week. */
+function weekDay(year: number, week: number, weekday: number): string | null {
+  const fourth = Date.UTC(year, 0, 4), monday = fourth - (new Date(fourth).getUTCDay() + 6) % 7 * 86_400_000, day = new Date(monday + ((week - 1) * 7 + weekday - 1) * 86_400_000);
+  const thursday = new Date(day.getTime() + (4 - weekday) * 86_400_000);
+  return thursday.getUTCFullYear() === year && year >= 1990 ? `${day.toISOString().slice(0, 10)}T00:00:00` : null;
+}
+
 /** An Oracle-style or compact-digit time as an ISO wall time ("18-APR-24 08.16.00.000000 PM": "2024-04-18T20:16:00"); null for other text. */
 export function writtenTimeText(value: string): string | null {
-  const text = value.trim();
+  const text = value.trim(), inWeek = WEEK_DAY.exec(text);
+  if (inWeek) return weekDay(Number(inWeek[1]), Number(inWeek[2]), Number(inWeek[3]));
   const oracle = ORACLE_TIME.exec(text);
   if (oracle) {
     const month = MONTHS.indexOf(oracle[2].toLowerCase()) + 1;

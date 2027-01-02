@@ -58,11 +58,22 @@ function nameEnd(step: string, from: number): number {
     const word = NAME_WORD.exec(step);
     if (!word || !words && !word[1]) break;
     end = NAME_WORD.lastIndex;
-    // "Acme Corp." ends a sentence, "R." and "St." do not.
-    if (/.{3}\.$/.test(word[1] ?? "")) return end - 1;
+    // "Acme Corp." ends a sentence, "R." and "St." do not. Round LM-C378: nor does "Hon.": two judges were two of every step they signed.
+    if (/.{3}\.$/.test(word[1] ?? "") && !TITLE.test(word[1]!)) return end - 1;
   }
   return end;
 }
+const TITLE = /^(?:hon|prof|capt|insp|supt|sgt|cmdr|magistrate|mrs|rev|atty|dipl|mag)\.$/i;
+/** Round LM-C378: who signed what a text tells of: "ORDER granting 4 Motion. Signed by Hon. P. Singh on 3/4/2026. Case terminated." is the order, whoever signed it. */
+const SIGNED = /(?<=\S)[.;,]?\s+(?:(?:electronically|digitally)\s+)?(?:signed|so ordered|unterzeichnet|gezeichnet)\s+(?:by|von)\s+(?=\p{Lu})/iu;
+function withoutSignature(text: string): string {
+  const found = SIGNED.exec(text);
+  if (!found) return text;
+  const from = found.index + found[0].length, end = nameEnd(text, from), rest = text.slice(end).replace(/^\s*(?:on|am)\s+\d[\d/.-]*/i, "").replace(/^[\s.;,]+/, "");
+  return end === from ? text : `${text.slice(0, found.index)}${rest ? `. ${rest}` : ""}`;
+}
+/** A text without the "RE:" ahead of it and who signed it. */
+const said = (text: string) => withoutSignature(text.trim().replace(REPLY, "") || text.trim());
 /** The place a name stands at: how the text begins, and the words before it. */
 const placeOf = (step: string, lead: RegExpExecArray) => { const words = step.slice(0, lead.index).trim().split(/\s+/); return [...words.slice(0, 2), ...words.slice(-2), lead[1].toLowerCase()].join(" "); };
 
@@ -94,7 +105,7 @@ function namesAmong(steps: ReadonlySet<string>, fewest = 1): Names {
 const isName = ({ known, places, only }: Names, name: string, place: string): boolean => (known.has(bareName(name)) || places.has(place)) && (!only || only.has(place));
 /** What a text says in brackets at its end: "(Attachments: # 1 Exhibit A)(Rogers, James) (Entered: 08/31/2025)". */
 const ASIDE = /(?:\s*\([^()]*\)[\s.]*)+$/;
-const plainText = (text: string) => { const own = text.trim().replace(REPLY, "") || text.trim(); return own.replace(ASIDE, "") || own; };
+const plainText = (text: string) => { const own = said(text); return own.replace(ASIDE, "") || own; };
 interface NamedReading { varying: ReadonlySet<string>; names: Names }
 function namedReading(texts: Iterable<string>, fewest = 1): NamedReading {
   const said = new Set([...texts].map((text) => stepOf(plainText(text)))), names = namesAmong(said, fewest), without = withoutNames(names);
@@ -154,11 +165,11 @@ const REPLY = /^(?:(?:re|fwd?|aw|wg|antw|doorst|tr|rv|sv|vs)\s*(?:\[\d+\])?:\s*)
 const BEGINS_VARYING = /^…[\s:;,.\-–]*(?=\p{L}{2})/u;
 /** Each text without its changing values, learned from `texts`; as it is where nothing would be left. */
 const stepsOf = (texts: Iterable<string>): (text: string) => string => stepsBy(varyingAmong(texts));
-const varyingAmong = (texts: Iterable<string>) => varyingSteps([...texts].map((text) => stepOf(text.trim().replace(REPLY, ""))).filter(Boolean));
+const varyingAmong = (texts: Iterable<string>) => varyingSteps([...texts].map((text) => stepOf(said(text))).filter(Boolean));
 function stepsBy(varying: ReadonlySet<string>): (text: string) => string {
   const merged = mergedBy(varying);
   // The number a text begins with ("SHOP-224: fix typo") leaves nothing behind.
-  return (text) => { const own = text.trim().replace(REPLY, "") || text.trim(), step = stepOf(own); return ((step && merged(step).step) || own).replace(BEGINS_VARYING, ""); };
+  return (text) => { const own = said(text), step = stepOf(own); return ((step && merged(step).step) || own).replace(BEGINS_VARYING, ""); };
 }
 
 /**

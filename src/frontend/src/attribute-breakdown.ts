@@ -2226,8 +2226,21 @@ export function stepsNamedSo(key: string, activities: readonly string[]): boolea
   return so.some(Boolean) ? so : null;
 }
 
+/** What ports and airports call a planned time ("ETB", "STD", "SOBT"), and in words what each is the time of. */
+const PLAN_CODE = /(?<![a-z\d])(?:[espr]t([abcds])|[estc](ibt|obt|ldt|tot))(?![a-z\d])/i;
+const CODE_WORDS: Readonly<Record<string, RegExp>> = { a: /arriv|ankunft|angekommen|llegada|arrivee/i, b: /berth|alongside|moored|all fast/i, c: /complet|finish/i, d: /depart|sail|abfahrt|abgefahren|unberth/i, s: /sail|depart/i, ibt: /(?:in|on)[ -]?block/i, obt: /off[ -]?block/i, ldt: /land|touch ?down/i, tot: /take[ -]?off|airborne/i };
+/** Round LM-C378: the actual time of a planned one by its code: a ship's "ATB" is when she berthed, held to "ETB" and not to "ETA", which lay nearer. */
+function stepsOfCode(key: string, activities: readonly string[]): boolean[] | null {
+  const found = PLAN_CODE.exec(key), code = (found?.[1] ?? found?.[2])?.toLowerCase();
+  if (!found || !code) return null;
+  const actual = found[1] ? `at${code}` : `a${code}`, whole = key.replace(PLAN_CODE, actual).toLowerCase().trim(), is = (test: (name: string) => boolean) => { const marks = activities.map(test); return marks.some(Boolean) ? marks : null; };
+  return is((name) => name.toLowerCase().trim() === whole) ?? is((name) => new RegExp(`(?<![a-z\\d])${actual}(?![a-z\\d])`, "i").test(name)) ?? is((name) => CODE_WORDS[code].test(name));
+}
+
 /** Which steps' names share a word (or one for the same thing) with a date column's; null when none does. */
 export function stepsNamedLike(key: string, activities: readonly string[]): boolean[] | null {
+  const coded = stepsOfCode(key, activities);
+  if (coded) return coded;
   const wanted = stepWords(key), matching = wanted.size ? activities.map((name) => [...stepWords(name)].some((word) => wanted.has(word))) : [];
   // Round LM-C103: who buys gets the delivery when the goods come in, not when the order is sent off.
   if (wanted.has("#0")) {

@@ -401,6 +401,13 @@ function* ownPlans(table: FlatCases, { label, at: planned, days }: StepPlan, whe
     yield* inChunks(steps.length, (from, to) => { for (let at = from; at < to; at++) if (!Number.isNaN(planned[at]) && !Number.isNaN(ends[at])) { const side = Number(Number.isNaN(starts[at])); all[side]++; if (offOf(at, false) > 0) late[side]++; } });
     notDone = all[1] >= FEWEST_LATE && all[1] <= 0.5 * all[0] && late[1] <= 0.01 * all[1] && late[0] >= LATE * all[0];
   }
+  /**
+   * Round LM-C378: a ship's "ETA" mostly lies before the first thing she does, so it was no date of the case, and every step was held to it: "“ATB” is more
+   * than a day later than “ETA”", "“Ops Completed” is more than a day later than “ETB”". One plan for the whole case is for the step that is named like it.
+   */
+  let same = true;
+  yield* inChunks(size, (from, to) => { for (let index = from; same && index < to; index++) for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) if (!Object.is(planned[at], planned[at - 1])) { same = false; break; } });
+  const like = same ? stepsNamedLike(label, names) : null;
   /** Where each case first comes to each step. */
   const firsts = names.map(() => new Int32Array(size).fill(-1));
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
@@ -410,6 +417,7 @@ function* ownPlans(table: FlatCases, { label, at: planned, days }: StepPlan, whe
   const found: OnPlan[] = [], states: Int8Array[] = [];
   for (const [step, places] of firsts.entries()) {
     yield;
+    if (like && !like[step]) continue;
     const offs = Array.from(places).flatMap((at) => at < 0 ? [] : [offOf(at, begun)]);
     if (offs.length < FEWEST) continue;
     const apart = middle(offs.map(Math.abs)), leeway = days ? 0 : LEEWAYS.find(([typical]) => apart <= typical)?.[1];

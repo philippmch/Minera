@@ -22,6 +22,7 @@ import {dittosText, filledDownColumns, filledDownText} from "../csv-filled-down"
 import {signedDatesText} from "../csv-signed-dates";
 import {sheetLayoutText} from "../sheet-layout";
 import {handTimesText} from "../csv-hand-times";
+import {dayRunRoles, dayRunsText} from "../csv-day-runs";
 import {stepClocksText} from "../csv-step-clocks";
 import {fileInRowOrder, positionColumn, ROW_ORDER} from "../csv-row-order";
 import {numberedStepsText} from "../csv-numbered-steps";
@@ -32,11 +33,12 @@ import {jsonCellsText} from "../csv-json-cells";
 import {unknownMarksText} from "../csv-unknown-marks";
 import {dayClocksText} from "../csv-day-clocks";
 import {fileWithStepLinesTogether, MOST_LINE_BYTES, sampledStepLines} from "../csv-step-lines";
-import {keepStepsTogether, stepsReadTogether} from "../csv-step-marks";
+import {keepStepsTogether, placeEntered, stepsReadTogether} from "../csv-step-marks";
 import { plainDigitsText } from "../csv-digits";
 import { versionsText } from "../csv-versions";
 import { oldDatesText } from "../csv-old-dates";
 import { timeRangesText } from "../csv-time-ranges";
+import { delayedClocksText } from "../csv-delayed-clocks";
 import { rowZonesText } from "../csv-row-zones";
 import { whoseName } from "../people-tables";
 import { FIRST_ROWS, personFurtherOn, rowsToGuessBy } from "../csv-guess-rows";
@@ -244,6 +246,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   // Round LM-C244: the legs of a call go by where it went, not by "Answered" or their number.
   const went = callWentTo(names, rows, picked.caseColumn, picked.activityColumn);
   if (went) { picked.activityColumn = went.place; if (went.agent && picked.resourceColumn === undefined || picked.resourceColumn === went.place) picked.resourceColumn = went.agent; }
+  // Round LM-C378: "ENTER" and "EXIT" are the start and the end of being at the place beside them, which is the step.
+  const place = picked.lifecycleColumn === undefined ? placeEntered(names, rows, picked.caseColumn, picked.activityColumn) : null;
+  if (place !== null) { picked.lifecycleColumn = picked.activityColumn; picked.activityColumn = place; if (picked.resourceColumn === place) delete picked.resourceColumn; }
   // Round LM-C117: whom a request is about ("Employee") gives way to who did its steps ("Action By").
   picked.resourceColumn = runnerBeside(names, rows, picked) ?? doerBeside(names, rows, picked) ?? picked.resourceColumn ?? nameBeside(names, rows, picked) ?? machineBeside(names, rows, picked) ?? undefined;
   // Round LM-C210: nor is it the customer a case is of.
@@ -537,12 +542,21 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       // Unless a column says the step surely ("Operation" beside its "Details").
       if (told && !initial && toldAt >= 0 && !(roles.activityColumn && roles.activityColumn !== stepTexts(file)!.name && surelyStep(roles.activityColumn))) roles.activityColumn = told;
       // A table whose case repeats (an order's lines) offers its date columns as steps without picking them.
-      const sheet = result ? milestoneColumns(result.names, rows) : null;
+      // Round LM-C378: what runs every day is a case a day, by the step and the clocks found in all of the file (csv-day-runs.ts).
+      const daily = result && !initial && byFile === undefined ? dayRunRoles(file) : null;
+      const sheet = result && !daily ? milestoneColumns(result.names, rows) : null;
       // Round LM-C71: a sheet of times of day on one date is read time by time, not as one date and time joined.
-      const table = result ? (!dateTime || sheet && (daysOfRows(sheet, roles.caseColumn) || timesOfRows(sheet)) || sheet?.dates.some(date => date.day) ? sheet : null) ?? (dateTime ? null : dateStepColumns(result.names, rows)) : null;
+      const table = result ? (!dateTime || sheet && (daysOfRows(sheet, roles.caseColumn) || timesOfRows(sheet)) || sheet?.dates.some(date => date.day) ? sheet : null) ?? (dateTime || daily ? null : dateStepColumns(result.names, rows)) : null;
+      if (daily) {
+        const step = daily.steps.includes(roles.activityColumn ?? "") ? roles.activityColumn! : daily.steps[0], person = roles.resourceColumn;
+        Object.assign(roles, {caseColumn: daily.caseColumn, activityColumn: step, timestampColumn: daily.timestampColumn});
+        if (person === undefined || [daily.caseColumn, daily.day, step].includes(person)) roles.resourceColumn = peopleColumn(result!.names, rows, [daily.caseColumn, daily.day, step]);
+        if (roles.resourceColumn === undefined) delete roles.resourceColumn;
+        setCaseBeside([daily.day]); setBesideFound(daily.day);
+      }
       setMilestones(table);
       setStepColumns(initialSteps ? [...initialSteps] : table ? table.dates.filter(date => date.step).map(date => date.name) : []);
-      const inStatus = result && !dateTime ? statusTimes(result.names, rows) : null;
+      const inStatus = result && !dateTime && !daily ? statusTimes(result.names, rows) : null;
       setStatuses(inStatus);
       setStatusColumns(initialStatuses ? [...initialStatuses] : inStatus ? inStatus.columns.filter(column => column.step).map(column => column.name) : []);
       if (inStatus && !initial && byFile === undefined) {roles.caseColumn = inStatus.caseColumn; roles.activityColumn = STATUS_ACTIVITY; roles.timestampColumn = inStatus.dateColumn ?? undefined; roles.resourceColumn = peopleColumn(result!.names, rows, [inStatus.caseColumn]);}
@@ -587,7 +601,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       if (result && !roles.timestampColumn && roles.caseColumn && roles.activityColumn && roles.activityColumn !== STATUS_ACTIVITY && !initial && noTimes(result.names, rows)) roles.timestampColumn = ROW_ORDER;
       // Round LM-C93: no column names a case: whose events they are, and after what pause a new case starts.
       const time = roles.timestampColumn === COMBINED_TIMESTAMP && dateTime ? [dateTime.date, dateTime.time] as const : roles.timestampColumn !== undefined && result?.names.includes(roles.timestampColumn) ? roles.timestampColumn : null;
-      if (result && time && !initial && byFile === undefined && !inStatus && !(table?.caseColumn || table?.likely) && !history && !told) {
+      if (result && time && !initial && !daily && byFile === undefined && !inStatus && !(table?.caseColumn || table?.likely) && !history && !told) {
         const start = typeof time === "string" ? sampleStartColumn(result.names, rows, time, roles.caseColumn) : null;
         const visits = await guessedVisits(file, delimiter, result.names, rows, roles, {time, ...(start ? {start} : {})}, guessedCsvRoles).catch(() => null);
         if (!live) return;
@@ -859,7 +873,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {fromTables && <div className="filters-hint"><LongNote text={fromTables} /></div>}
     {fileCaseColumn(file) !== undefined && <p className="filters-hint">{fileCasesText(file)}</p>}
-    {[sheetLayoutText(file), signedDatesText(file), handTimesText(file), stepClocksText(file)].filter(Boolean).map(text => <p key={text} className="filters-hint">{text}</p>)}
+    {[sheetLayoutText(file), signedDatesText(file), handTimesText(file), stepClocksText(file), dayRunsText(file)].filter(Boolean).map(text => <p key={text} className="filters-hint">{text}</p>)}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
     {parted === "name" && visiting && owner && <p className="filters-hint">The same “{owner}” is given again after a long time, so a new case starts when a name has no event for {newCaseText(pause).replace(/^after | without an event$/g, "")}. Another pause, or a column for the case, can be chosen below.</p>}
     {parted === "again" && visiting && owner && <p className="filters-hint">The numbers of “{owner}” start over and over again, so a new case starts when a number has no event for {newCaseText(pause).replace(/^after | without an event$/g, "")}. Another pause, or a column for the case, can be chosen below.</p>}
@@ -876,6 +890,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {dittosText(file) && <p className="filters-hint">{dittosText(file)}</p>}
     {plainDigitsText(file) && <p className="filters-hint">{plainDigitsText(file)}</p>}
     {versionsText(file) && <p className="filters-hint">{versionsText(file)}</p>}
+    {delayedClocksText(file) && <p className="filters-hint">{delayedClocksText(file)}</p>}
     {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
     {rowZonesText(file) && <p className="filters-hint">{rowZonesText(file)}</p>}
     {codeGroupsText(file) && <p className="filters-hint">{codeGroupsText(file)}</p>}

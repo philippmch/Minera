@@ -13,9 +13,9 @@ import { wholly } from "../src/slices";
 import { xesInUsualOrder } from "../src/xes-step-marks";
 
 const SAVED = Date.UTC(2025, 5, 30);
-const csv = (rows: string[][], delimiter = ",") => new File([rows.map((row) => row.join(delimiter)).join("\n") + "\n"], "board.csv", { type: "text/csv", lastModified: SAVED });
+const csv = (rows: string[][], delimiter = ",", saved = SAVED) => new File([rows.map((row) => row.join(delimiter)).join("\n") + "\n"], "board.csv", { type: "text/csv", lastModified: saved });
 const table = async (file: File, delimiter = ",") => csvRecords(await file.text(), false, Number.POSITIVE_INFINITY).map((record) => csvHeaderNames(record, delimiter));
-const down = async (rows: string[][], delimiter = ",") => { const file = csv(rows, delimiter); return fileWithStepsDown(file, await file.text(), false); };
+const down = async (rows: string[][], delimiter = ",", saved = SAVED) => { const file = csv(rows, delimiter, saved); return fileWithStepsDown(file, await file.text(), false); };
 
 describe("round LM-C90: a column for each day or week", () => {
   const board = [
@@ -37,8 +37,9 @@ describe("round LM-C90: a column for each day or week", () => {
     expect(stepsAcrossText(read)).toContain("a column for each day (4 from 2025-03-03 to 2025-03-06)");
   });
 
-  it("reads calendar weeks without a year as those of the year the file was saved, and on into the next", async () => {
-    const read = await down([["Bauteil", "KW 51", "KW 52", "KW 1", "KW 2"], ["B-1", "offen", "in Arbeit", "in Arbeit", "fertig"], ["B-2", "offen", "offen", "geprüft", "fertig"]], ";");
+  // Round LM-C378: saved in January, when its weeks had been seen; of a board saved in June they would be those of the year before.
+  it("reads calendar weeks without a year as the last ones before the file was saved, and on into the next", async () => {
+    const read = await down([["Bauteil", "KW 51", "KW 52", "KW 1", "KW 2"], ["B-1", "offen", "in Arbeit", "in Arbeit", "fertig"], ["B-2", "offen", "offen", "geprüft", "fertig"]], ";", Date.UTC(2026, 0, 9));
     expect((await table(read!, ";")).slice(1, 4)).toEqual([["B-1", "offen", "2025-12-15", ""], ["B-1", "in Arbeit", "2025-12-22", ""], ["B-1", "fertig", "2026-01-05", ""]]);
     expect(stepsAcrossText(read)).toContain("2025 is taken");
   });

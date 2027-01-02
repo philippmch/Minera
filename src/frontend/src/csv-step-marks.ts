@@ -30,6 +30,34 @@ const PLANT_MARKS = new Map<string, StepMark>([...["track", "move", "step", "op"
 /** What a word says of its row, or null: "Started" is the start of a step, "END" its end. */
 export const stepMark = (value: string): StepMark | null => { const word = value.trim().toLocaleLowerCase("en"); return MARKS.get(word) ?? PLANT_MARKS.get(word.replace(/[\s_-]+/g, "")) ?? null; };
 
+/**
+ * Round LM-C378: that something came to a place and left it, as a tracker writes of a container and a gate of a lorry ("ENTER", "EXIT" beside the
+ * "Geofence"). Only read where a column of places stands beside them: "Enter details" is a step, and so is "Departed".
+ */
+const PLACE_MARKS = new Map<string, StepMark>([...["enter", "entered", "entry", "entrance", "arrive", "arrived", "arrival", "in", "gate in", "check in", "inside", "ankunft", "einfahrt", "eingang", "entree", "arrivee", "entrada", "llegada"].map((word) => [word, "start"] as const),
+  ...["exit", "exited", "leave", "left", "departed", "departure", "out", "gate out", "check out", "outside", "abfahrt", "ausfahrt", "ausgang", "sortie", "depart", "salida", "saida"].map((word) => [word, "complete"] as const)]);
+export const placeMark = (value: string): StepMark | null => PLACE_MARKS.get(value.trim().toLocaleLowerCase("en").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\s_-]+/g, " ").replace(/^(?:geofence|zone|site|geo) /, "").replace(/ (?:geofence|zone|site)$/, "")) ?? null;
+/** What the place is called that is entered and left. */
+const PLACE_NAME = /(^|[^a-z])(?:geo ?fence|geo ?zone|zone|place|location|site|station|area|gate|terminal|stop|checkpoint|facility|yard|room|ward|bay|dock|waypoint|landmark|poi|depot|ort|standort|bereich|haltestelle|lieu|lugar|zona)(?: ?(?:name|title|label))?$/;
+/** How many kinds of places there are at most, and the share of the ways out that must have their way in. */
+const MOST_PLACES = 80, PLACES_PAIRED = 0.6;
+
+/** The column of the places a case enters and leaves, where the step picked says only that it did; null for any other table. */
+export function placeEntered(names: readonly string[], rows: readonly string[][], caseColumn: string | undefined, step: string | undefined): string | null {
+  const id = names.indexOf(caseColumn ?? ""), at = names.indexOf(step ?? "");
+  if (id < 0 || at < 0 || rows.length < 10) return null;
+  const words = new Set(rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)), marks = new Set([...words].map(placeMark));
+  if (words.size !== 2 || marks.size !== 2 || marks.has(null)) return null;
+  for (const [place, name] of names.entries()) {
+    if (place === id || place === at || !PLACE_NAME.test(name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[_-]+/g, " ").trim())) continue;
+    const held = rows.map((row) => (row[place] ?? "").trim()).filter(Boolean), kinds = new Set(held).size;
+    if (held.length < rows.length * 0.95 || kinds < 2 || kinds > Math.min(MOST_PLACES, rows.length / 3)) continue;
+    const seen = rows.map((row) => ({ id: row[id] ?? "", step: row[place] ?? "", mark: placeMark(row[at] ?? "")! })).filter(({ mark }) => mark !== null);
+    if (paired(seen) >= PLACES_PAIRED) return name;
+  }
+  return null;
+}
+
 /** Rows of one step of a case that are its start, each followed by its end, among those with one or the other (0 to 1). */
 function paired(rows: readonly { id: string; step: string; mark: StepMark }[]): number {
   const open = new Map<string, number>();
@@ -55,7 +83,7 @@ export function lifecycleWords(names: readonly string[], rows: readonly string[]
   // Round LM-C108: a column of 0 and 1 alone (jBPM's "type"): entered and left.
   const numbered = rows.every((row) => /^\s*[01]?\s*$/.test(row[lifecycle] ?? ""));
   for (const row of rows) {
-    const value = (row[lifecycle] ?? "").trim(), mark = numbered && value ? value === "0" ? "start" : "complete" : stepMark(value);
+    const value = (row[lifecycle] ?? "").trim(), mark = numbered && value ? value === "0" ? "start" : "complete" : stepMark(value) ?? placeMark(value);
     if (!mark) continue;
     words.set(value, mark);
     marked.push({ id: row[id] ?? "", step: row[step] ?? "", mark });

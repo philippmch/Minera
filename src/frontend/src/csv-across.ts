@@ -282,13 +282,27 @@ export function withStepsDown(text: string, delimiter: string, plan: AcrossPlan)
 const read = new WeakMap<File, AcrossPlan>();
 export function keepStepsAcross(from: File, to: File): void { const plan = read.get(from); if (plan) read.set(to, plan); }
 
+/** A plan may lie ahead of the day it was saved on by this many days. */
+const AHEAD = 200;
+/** And a board of the next weeks, filled in beforehand, ends within these. */
+const SOON = 60;
+/**
+ * Round LM-C378: last year's board saved again in January: "CW02" to "CW23" were read as the weeks to come, though what a case was in by then has
+ * been seen. Where all of it would lie ahead of the day the file was saved on, the year before is meant.
+ */
+export function seenBefore(plan: AcrossPlan | null, lastYear: () => AcrossPlan | null, saved: number): AcrossPlan | null {
+  if (!plan || plan.kind !== "days" && plan.kind !== "cells" || plan.year === null || Date.parse(plan.days[0].date) <= saved + (plan.kind === "days" ? 0 : AHEAD) * DAY || Date.parse(plan.days[plan.days.length - 1].date) <= saved + SOON * DAY) return plan;
+  return lastYear() ?? plan;
+}
+
 /** The table with a row for each step, or null for one whose steps do not run across. */
 export async function fileWithStepsDown(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
   if (!header) return null;
   const rows = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, rows) ?? ",";
   // The year a board without one was last saved in.
-  const plan = acrossPlan(csvHeaderNames(header, delimiter), rows.map((row) => csvHeaderNames(row, delimiter)), !truncated, new Date(file.lastModified || Date.now()).getUTCFullYear());
+  const saved = file.lastModified || Date.now(), year = new Date(saved).getUTCFullYear(), names = csvHeaderNames(header, delimiter), cells = rows.map((row) => csvHeaderNames(row, delimiter));
+  const plan = seenBefore(acrossPlan(names, cells, !truncated, year), () => acrossPlan(names, cells, !truncated, year - 1), saved);
   if (!plan) return null;
   const written = await fileRewrittenInPieces(file, (text) => withStepsDown(text, delimiter, plan));
   read.set(written, plan);
@@ -303,7 +317,7 @@ export function stepsAcrossText(file: File | null | undefined): string | null {
   if (plan.kind === "lists") return `This table has a list for each of its ${plan.steps} steps, side by side. Each entry is read as an event: the case, the step it stands under and its date.`;
   if (plan.kind === "path") return `“${plan.name}” holds all steps of a case in one cell. Each of them is read as an event of its own, in that order; the file says nothing about when each one happened.`;
   const { days, year } = plan;
-  if (plan.kind === "cells") return `This plan has a column for each day (${days.length} from ${days[0].date} to ${days[days.length - 1].date}) and the cases in its cells. Each is read as an event of the case “${plan.caseName}” on that day${plan.step === null ? "" : `, with what the cell says after it as the step`}; the same one on the days after it is not counted again.${year === null ? "" : ` The columns name no year: ${year} is taken, the year the file was last saved.`}`;
+  if (plan.kind === "cells") return `This plan has a column for each day (${days.length} from ${days[0].date} to ${days[days.length - 1].date}) and the cases in its cells. Each is read as an event of the case “${plan.caseName}” on that day${plan.step === null ? "" : `, with what the cell says after it as the step`}; the same one on the days after it is not counted again.${year === null ? "" : ` The columns name no year: ${year} is taken, by when the file was last saved.`}`;
   const { period } = plan;
-  return `This table has a column for each ${period} (${days.length} from ${days[0].date} to ${days[days.length - 1].date}). A case enters a “${plan.step}” ${period === "day" ? "on the first day" : `in the first ${period}`} it is seen in it${period === "day" ? "" : `, dated the ${period === "week" ? "Monday" : "first day"} of that ${period}`}; the same one in the columns after it is not counted again.${year === null ? "" : ` The columns name no year: ${year} is taken, the year the file was last saved.`}`;
+  return `This table has a column for each ${period} (${days.length} from ${days[0].date} to ${days[days.length - 1].date}). A case enters a “${plan.step}” ${period === "day" ? "on the first day" : `in the first ${period}`} it is seen in it${period === "day" ? "" : `, dated the ${period === "week" ? "Monday" : "first day"} of that ${period}`}; the same one in the columns after it is not counted again.${year === null ? "" : ` The columns name no year: ${year} is taken, by when the file was last saved.`}`;
 }

@@ -51,9 +51,9 @@ const SOME = 0.3;
 /** What numbers its cases by itself, so that the same numbers come in each of them. Round LM-C299: and the period a company's books are closed for, every month anew. */
 const NUMBERS_ITS_OWN = /(^|[^a-z])(site|standort|plant|werk|branch|filiale|company|bukrs|mandant|tenant|store|shop|depot|warehouse|lager|location|clinic|hospital|school|office|agency|agence|region|country|land|year|jahr|gjahr|sede|sucursal|sito|(?:fiscal |posting |closing |accounting |buchungs)?period[eoa]?|month|monat|monate?s?abschluss|quarter|quartal|mes|mois|maand|mese|trimestre|semester|cycle|season)([^a-z]|$)/;
 /** Round OT: train 1000 runs again every day, and a kitchen's order 17 comes again tomorrow: the day such a number is of, by its name, and what runs daily, where any day beside it is that. */
-const DAY_OF = /(^|[^a-z])(?:betriebs|verkehrs|fahr|geschafts|(?:service|operating|operations?|operational|business|trading|run|flight|departure|trip|shift)[ _-]?)(?:tag|day|date|datum)$/;
-const RUNS_DAILY = /(^|[^a-z])(?:zug|train|flight|flug|fahrt|trip|voyage|umlauf|lauf|kurs|tren|vuelo|vol|treno|volo|trein|vlucht|tog)[ _-]?(?:no|nr|num|number|nummer|id|code|numero)?$/;
-const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
+export const DAY_OF = /(^|[^a-z])(?:betriebs|verkehrs|fahr|geschafts|(?:service|operating|operations?|operational|business|trading|run|flight|departure|trip|shift|route|tour|round|duty)[ _-]?)(?:tag|day|date|datum)$/;
+export const RUNS_DAILY = /(^|[^a-z])(?:zug|train|flight|flug|fahrt|trip|voyage|route|tour|umlauf|lauf|kurs|tren|vuelo|vol|treno|volo|trein|vlucht|tog)[ _-]?(?:no|nr|num|number|nummer|id|code|numero)?$/;
+export const plainColumnName = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
 
 /** How unsure the next step is where one is known (conditional entropy, in bits), and which share of the steps was done before. */
 function readingOf(runs: Iterable<readonly string[]>): { unsure: number; again: number } {
@@ -76,7 +76,7 @@ const ONE_EACH = 0.9, AT_ONCE = 0.3;
  * case, six of them with the states of all machines mixed. One finding is a plugin on a machine: at each moment there is one row of the two.
  */
 function findingOn(names: readonly string[], rows: readonly (readonly string[])[], caseColumn: string, time: string | undefined): string | null {
-  const words = (name: string) => plain(name).trim(), at = names.indexOf(time ?? ""), id = names.indexOf(caseColumn), cell = (row: readonly string[], place: number) => (row[place] ?? "").trim();
+  const words = (name: string) => plainColumnName(name).trim(), at = names.indexOf(time ?? ""), id = names.indexOf(caseColumn), cell = (row: readonly string[], place: number) => (row[place] ?? "").trim();
   if (at < 0 || rows.length < 20 || !names.some((name) => FINDING.test(words(name)))) return null;
   const ways = FINDING.test(words(caseColumn)) ? [FOUND_ON, ADDRESS] : FOUND_ON.test(words(caseColumn)) || ADDRESS.test(words(caseColumn)) ? [FINDING] : [];
   const held = rows.filter((row) => cell(row, at) && cell(row, id)), moments = (place?: number) => new Set(held.map((row) => [cell(row, at), cell(row, id), place === undefined ? "" : cell(row, place)].join("\0"))).size;
@@ -104,16 +104,16 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
     const other = otherHalfOfName(names, rows, caseColumn!) ?? findingOn(names, rows, caseColumn!, [columns.time].flat()[0]) ?? (kindOfItem(activityColumn!) ? itemBeside(names, rows, caseColumn!) : null);
     if (other) return other;
   }
-  const thing = machineNamed(caseColumn!) || comesBack(caseColumn!) || /(^|[^a-z])(charge ?point|charger|evse|station|line|linie|unit|terminal|pump|press|oven|tank)([^a-z]|$)/.test(plain(caseColumn!).replace(/[_-]/g, " "));
+  const thing = machineNamed(caseColumn!) || comesBack(caseColumn!) || /(^|[^a-z])(charge ?point|charger|evse|station|line|linie|unit|terminal|pump|press|oven|tank)([^a-z]|$)/.test(plainColumnName(caseColumn!).replace(/[_-]/g, " "));
   const cell = (row: readonly string[], at: number) => (row[at] ?? "").trim(), times = new Set([columns.time, columns.start ?? []].flat());
-  const daily = RUNS_DAILY.test(plain(caseColumn!)), dayOf = (name: string, at: number) => (daily || DAY_OF.test(plain(name))) && rows.every((row) => !cell(row, at) || looksLikeDateOnly(cell(row, at)));
+  const daily = RUNS_DAILY.test(plainColumnName(caseColumn!)), dayOf = (name: string, at: number) => (daily || DAY_OF.test(plainColumnName(name))) && rows.every((row) => !cell(row, at) || looksLikeDateOnly(cell(row, at)));
   const candidates = names.flatMap((name, at) => {
     // The first rows are all of one day. Round LM-C307: and a quarter's file has the train's hundred days, more than a thing has parts.
     if (at !== id && at !== step && !times.has(name) && rows.filter((row) => cell(row, at)).length >= rows.length * 0.95 && dayOf(name, at)) return [{ name, at, numbers: true, most: Infinity }];
-    if (at === id || at === step || times.has(name) || name === roles.lifecycleColumn || !(thing || NUMBERS_ITS_OWN.test(plain(name).replace(/_/g, " ")))) return [];
+    if (at === id || at === step || times.has(name) || name === roles.lifecycleColumn || !(thing || NUMBERS_ITS_OWN.test(plainColumnName(name).replace(/_/g, " ")))) return [];
     const held = rows.map((row) => cell(row, at)).filter(Boolean), kinds = new Set(held).size;
     // Filled in nearly everywhere, by few values that come with several cases each.
-    return held.length >= rows.length * 0.95 && kinds > 1 && kinds <= Math.max(3, held.length * 0.25) ? [{ name, at, numbers: NUMBERS_ITS_OWN.test(plain(name).replace(/_/g, " ")), most: MOST_PARTS }] : [];
+    return held.length >= rows.length * 0.95 && kinds > 1 && kinds <= Math.max(3, held.length * 0.25) ? [{ name, at, numbers: NUMBERS_ITS_OWN.test(plainColumnName(name).replace(/_/g, " ")), most: MOST_PARTS }] : [];
   });
   if (!candidates.length) return null;
   const text = await (file.size <= READ ? file : file.slice(0, READ)).text(), ahead = new File([file.size <= READ ? text : text.slice(0, text.lastIndexOf("\n") + 1)], file.name);
@@ -144,4 +144,6 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
 }
 
 /** What the picker says of a second column found. */
-export const caseBesideText = (column: string, beside: string): string => `Each “${column}” has the steps of several “${beside}” mixed, so each of them is a case of its own: “${column}” and “${beside}” together.`;
+export const caseBesideText = (column: string, beside: string): string => DAY_OF.test(plainColumnName(beside)) || RUNS_DAILY.test(plainColumnName(column)) && /(^|[^a-z])(?:date|day|datum|tag|fecha|data)([^a-z]|$)/.test(plainColumnName(beside))
+  ? `The same “${column}” comes again on other days, so each day of it is a case of its own: “${column}” and “${beside}” together.`
+  : `Each “${column}” has the steps of several “${beside}” mixed, so each of them is a case of its own: “${column}” and “${beside}” together.`;

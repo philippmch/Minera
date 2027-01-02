@@ -1520,7 +1520,8 @@ function sameAct(a: string, b: string): boolean {
 }
 
 /** Round LM-C62: a column of people, named with the step they did ("Picking Operator", "Mitarbeiter Drehen"). */
-const PERSON_WORD = /^(operator|user|worker|employee|staff|agent|clerk|nurse|doctor|surgeon|technician|person|mitarbeiter|bearbeiter|werker)$/;
+// Round LM-C378: and their initials, as laboratories and wards sign each step: "Received Date", "Received Time", "Received Init.".
+const PERSON_WORD = /^(operator|user|worker|employee|staff|agent|clerk|nurse|doctor|surgeon|technician|person|mitarbeiter|bearbeiter|werker|init|inits|initials?|initialen|iniciales|iniziali|kurzel|kurzzeichen|handzeichen|paraaf)$/;
 
 /** Round LM-C245: who did a step, in one word: "Approver" beside "Approval Date". Not a "Receiver" or a "Shipper", who are companies as often. */
 const DOER = /^(?:approver|interviewer|reviewer|verifier|validator|inspector|assessor|auditor|checker|examiner|tester|grader|packer|picker|assigner|dispatcher|genehmiger|freigeber|prufer|approbateur|valideur|verificateur|aprobador|revisor|aprovador)$/;
