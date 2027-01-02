@@ -17502,6 +17502,44 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TG, the two-hundred-thirty-fifth usability round: the days of a set time are left out of everything with one click; a team that closes is told like somebody who left; after Keep on cases that lay, no set times and changes are told that come only from how they were picked
+(big logs/speed/memory line, on TF). Frontend only.
+
+Walked was a bank's account openings as its workflow writes them (190,000 applications, 1,350,829 events, offsets in the times; round-tg/gen_kyc.py). Planted: papers asked for and a reminder after exactly 10 days; applications closed 20 days after that; a new check for those taxed in Cyprus and Malta since September; the team in Lisbon closed on 30 June, whose cases lie for three weeks; a provider of identification that is down for four days; an app for Android that fails since October; one agent whose accounts are blocked later. And TF's recruiting log, filtered as a person would after reading its first page, and twelve logs of the rounds before.
+
+| | before | now |
+|---|---|---|
+| Recruiting, 180 days until data is deleted | the line says what cases would take without them; every average, target and comparison still holds them | a button on that line, "Leave out these 180 days": the step that ends them goes, and the whole page is about the work: 2 days to be screened, Engineering "take 1.1 days longer: 8.1 days" |
+| Recruiting, Keep on Elena Fuchs's 251 cases | "“Rejected” comes 24 days after “Screened” at the earliest", "Since the week of 3 Aug cases take 11 days less" | neither: both come from cases being picked because they lay |
+| Accounts, the closed team | two agents by name, "4112 … 22 cases", "4107 … 21 cases"; the team nowhere | "Team “Lisbon” did nothing after 30 Jun 2026: 185 cases waited until “Porto” and “Cork” went on with them, most from 20 Jul on, typically 20.9 days instead of 1 day." with a Keep for them |
+| Accounts, the new check | two lines, Cyprus and Malta | one: "Since Sep 2026 cases with Tax residence “Cyprus” take 4.2 days longer … Those with “Malta” take 3.8 days longer." Keep keeps both |
+| Accounts, the reminder | counted from "Documents checked" | "“Reminder sent” comes exactly 10 days after “Documents requested”, in 35% of the cases that come to it." |
+| Accounts, Premium on a Thursday | one of the first page's lines | not said: these are approved on Tuesdays and Thursdays only |
+| Accounts, the provider that was down | only in the report | first page: "IDcheck did nothing between 9 Mar and 13 Mar 2026 …: 855 cases waited until then" |
+| First page from its first line to all lines (accounts, 4 cores, old and new in turn) | 14.2, 14.5 s | 13.7, 14.5 s |
+
+On parts of these twelve and of the recruiting log "In short" and the report read as before, word for word.
+
+What changed:
+- waiting-period.ts `endsWithPeriod`, LeaveOutPeriod.tsx (new): a set time whose second step ends the case in 95% of its cases, and whose days are 30% of the time or more, can be left out with a click, in "In short" and in Timing. It is the same filter as for steps nearly every case has, so Undo and the filter's own line work as ever.
+- waiting-period.ts `lastingPeriodSlices`, filter-parts.ts `casesPickedByTime`: where filters pick cases by how long they took or waited, a set time must hold in the log as opened too. condition-names.ts `withoutPickedTimes`: nor is it told since when such cases take longer or less.
+- waiting-period.ts `before`: which of two steps a third one is counted from is asked of the cases that come to it only.
+- who-left.ts, standstills.ts: columns that say with whom or what a step was done (team, provider, machine) are asked the same as people, also those nearly constant per case once a value has ended. Its people are then not told beside it, nor that none of the cases is its any more. Two who shared the cases are both named.
+- log-changes.ts `sameChange`: two values of a column that changed by the same one thing at the same time are one line.
+- week-times.ts `withoutSaidOfDay`: a value with the weekday cases start on is no news where its step is done on a few days only.
+
+Checked: "In short" and the report's sentences before and after on a part of each of thirteen logs, the accounts also as a whole. In the browser both whole logs opened as a person would, the two new buttons and the Keep on the lines of who left pressed: no page error, longest stop 0.26 s before and now. The whole frontend test run, four lanes, 14 minutes: 18,043 tests in 803 files, all pass; it also covers the rule TF had put right after its own run. Type check clean. Thirteen rules were switched off once (round-tg/muttg.py): eleven make a test fail, one of them by a test added afterwards (the round's own file run again, 12 pass). Without a test: that two values are one line only where the step behind them is the same, and that the people of a closed team are not told beside it; both were seen on the accounts only.
+
+Not checked: no CI run for RO to TG, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TG changes no C++. Safari, Firefox, a real phone and a machine with eight cores were not tried. What TF, TC and TA left without a test still has none. Which filters pick by time is read from their words where they name cases by id (lay, waited, longer, late …), so a new Keep with other words must be added in filter-parts.ts.
+
+With the import/export line (LM-C379, c9057ad1): tried in a copy, not pushed: on TF's both.bundle three files have a few lines to settle where both changed one long line (round-tg/resolve_tg.py). Type check clean but for pdfjs-dist, which was not installed there; 3,993 tests in the 273 files of both lines that read findings or filters all pass; never run as a whole. Kept as round-tg/both.bundle: fetch both lines' branches (claude/project-thread-2nwcd8, claude/project-thread-squw55), then `git fetch both.bundle both`, and merge the next rounds into it.
+
+Lessons:
+- Press the buttons on the first page too, not only read it: what is said after a Keep was never looked at, and two of its lines were false.
+- A team nearly constant per case is taken for a column of the case. What ends must be looked for in both kinds of columns.
+
+Ideas for TH, biggest first: after Keep on cases that lay, shares still change only because of how they were picked ("Since the week of 10 Aug 49% of the cases go through “Sent to department”, 99% before"); a set time in the middle of a case cannot be left out, only where its second step is the last; after leaving one out, the end of those cases reads "4% end with “Reminder sent”"; people who leave together without a column for their team are told one by one or not at all; one product lost to one competitor twice as often stands only in the report; the first page's speed only with less work, or parts told earlier (`MOST_SO_FAR`); then TF's and TE's.
+
 Round TF, the two-hundred-thirty-fourth usability round: who left and whose cases then lie is told on the first page; 180 dead days are one line, with how long cases would take without them; three false lines are gone
 (big logs/speed/memory line, on TE). Frontend only.
 
