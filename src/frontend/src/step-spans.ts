@@ -32,6 +32,8 @@ function firstOnes({ offsets, steps, ends }: FlatCases, index: number, seen: Int
   for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(ends[at]) && seen[steps[at]] !== index) { seen[steps[at]] = index; out.push(at); }
 }
 
+/** Round SX: the part of a step's cases that come to another one of its name later, for that to be its other end. */
+const ENDS_THERE = 0.5;
 /** Round SV: a step that waits until each of several others is done, which are done side by side: each of them in so many of its cases, before it in (nearly) all of these, and one of them right before it in so many. */
 const WAITS_FOR = 0.5, STRAIGHT_AFTER = 0.5;
 /** Round SW: or in so many of them, beside one of those. */
@@ -121,7 +123,8 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
   const beside = new Int32Array(found.length), between = new Int32Array(found.length), place = new Int32Array(count);
   // Round LM-C108: so does a step whose own other end ("Fire review completed") may come after the second one.
   const mates = table.names.map((_, step) => table.names.flatMap((_, other) => kin[step * count + other] > 0 ? [other] : []));
-  const goesOn = (step: number, to: number) => mates[step].some((mate) => mate !== to && before[to * count + mate] >= EITHER_WAY * (before[to * count + mate] + before[mate * count + to]) && before[to * count + mate] > 0);
+  // Round SX: and most cases come to that end: “Left at parcel shop” of one parcel in thirty is not what “Left hub” waits for, and “Left hub” was on the way from “Arrived at hub” to “Arrived at depot”.
+  const goesOn = (step: number, to: number) => mates[step].some((mate) => mate !== to && before[step * count + mate] >= ENDS_THERE * holds[step] && before[to * count + mate] >= EITHER_WAY * (before[to * count + mate] + before[mate * count + to]) && before[to * count + mate] > 0);
   const eitherWay = (step: number, to: number) => { const [first, last] = [before[step * count + to], before[to * count + step]]; return Math.min(first, last) >= EITHER_WAY * (first + last) && last > 0; };
   const aside = new Map(found.map(({ to }) => [to, table.names.map((_, step) => eitherWay(step, to) || goesOn(step, to))]));
   const ties = found.map((one) => one.kin ? new Ties(count) : null);

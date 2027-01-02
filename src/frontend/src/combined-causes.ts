@@ -56,6 +56,7 @@ import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./st
 import { saidByWayBefore } from "./way-before";
 import { caseTimesWalk, pairTimes, stepPairSlices } from "./step-spans";
 import { helpingStepSlices } from "./helping-steps";
+import { eitherLog, eitherSteps } from "./either-step";
 import { forkedStepSlices, undoneStepSlices } from "./undone-steps";
 import { dayOf, hourOf, overlap, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
 import { givenAsTheyEnd } from "./values-of-an-end";
@@ -67,21 +68,21 @@ export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string; 
 export type Cause =
   | { kind: "gap"; key: string; /** Other columns the same cases lack. */ also?: readonly string[]; /** Round LM-C181: told of the cases that have a value, which are fewer. */ given?: true }
   | { kind: "value"; key: string; /** "“Blood”", "of 200 or more". */ words: string; /** Round LM-C182: what a filter asks for: a value as written, or numbers from one on or below one. */ sought?: Sought }
-  | { kind: "who"; name: string; step: number }
+  | { kind: "who"; name: string; step: number; /** Round SX: on this step or, as often as not, that one (either-step.ts). */ or?: number }
   /** Round LM-C169: what a step was done with the first time: "Instrument “LC-2” on “Measured”". */
-  | { kind: "on"; key: string; /** "“LC-2”". */ words: string; step: number }
+  | { kind: "on"; key: string; /** "“LC-2”". */ words: string; step: number; or?: number }
   | { kind: "day"; day: number }
   /** Round SG: that a step was left out: "without “Bag checked”". */
   | { kind: "undone"; step: number }
   /** Round LM-C171: when a step was done the first time, or (`step` null) the case started: "“Implement” at the weekend". */
-  | { kind: "when"; step: number | null; window: WeekWindow };
+  | { kind: "when"; step: number | null; window: WeekWindow; or?: number };
 
 export interface CombinedCause {
   causes: readonly [Cause] | readonly [Cause, Cause];
   /** Every case it is told of, running ones too, by its place in the log. */
   ids: Int32Array;
   /** Of the cases that are over: so many go through the step. */
-  comes?: { step: number; twin?: number; /** Round LM-C185: counted are the cases that come to this step, which it comes only after. */ after?: number; /** Round LM-C182: every case that comes to it ends with it. */ last?: true; /** Round LM-C170: not that they come to it, but that they do it more than once (done-again.ts). */ again?: true; cases: number; held: number; others: number; othersHeld: number; /** Round SH: `others` are those with the first thing alone: no other cases have such a step. */ ofKind?: true; /** Those with the first thing alone, and with the second. */ alone?: readonly [Share, Share] };
+  comes?: { step: number; twin?: number; /** Round SX: after the step `from` it is this one and not `of`; counted are the cases that come to either (either-step.ts). */ instead?: { of: number; from: number }; /** Round LM-C185: counted are the cases that come to this step, which it comes only after. */ after?: number; /** Round LM-C182: every case that comes to it ends with it. */ last?: true; /** Round LM-C170: not that they come to it, but that they do it more than once (done-again.ts). */ again?: true; cases: number; held: number; others: number; othersHeld: number; /** Round SH: `others` are those with the first thing alone: no other cases have such a step. */ ofKind?: true; /** Those with the first thing alone, and with the second. */ alone?: readonly [Share, Share] };
   /** Or they wait longer from one step to the next (seconds). Round LM-C162: or a step itself takes longer (`from` null), or the whole case (`to` null too). */
   waits?: Way & { cases: number; median: number; others: number; othersMedian: number; alone?: readonly [Wait, Wait]; /** Round LM-C204: they are the times at the same count of a column the step's times grow with. */ same?: Same; /** Round LM-C287: `others` are those with the first thing alone, the kind of case within which the second one counts. */ ofKind?: true; /** Round LM-C188: of a whole case that takes longer, the one wait or step that makes up most of it. */ mostly?: Way & { median: number; othersMedian: number } };
 }
@@ -186,7 +187,32 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   const byRule = ({ causes, comes }: CombinedCause) => comes !== undefined && causes.length > 1 && !comes.again && !comes.after && [comes.step, comes.twin].some((step) => step !== undefined && ruled.has(step)) && comes.held * comes.others > comes.othersHeld * comes.cases;
   // Round SJ: a step that saves cases: 15% of the orders whose payment failed are abandoned with a reminder, 60% without.
   const helped = (yield* helpingStepSlices(table, read.over, read.periods)).map(({ gate, step, end, passing, cases, held, others, othersHeld, side }): CombinedCause => ({ causes: [{ kind: "undone", step }], ids: idsOf((index) => side[index] === 1, side.length), comes: { step: end, after: gate, ...(!passing && { last: true as const }), cases, held, others, othersHeld } }));
-  return [...gaps, ...helped, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byOneNumber(pair, kinds, read, table) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)).filter((pair, place, kept) => !kept.slice(0, place).some((other) => sameHours(pair, other))), ...again];
+  const either = yield* eitherCauseSlices(traces, table, breakdowns, columns, clock, measure);
+  return [...either, ...gaps, ...helped, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byOneNumber(pair, kinds, read, table) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)).filter((pair, place, kept) => !kept.slice(0, place).some((other) => sameHours(pair, other))), ...again.filter((item) => !either.some((told) => failsMoreOften(told, item)))];
+}
+
+/**
+ * Round SX: whose visits fail more often are also those with more than one that did: "13% of the cases with Contractor “Arges” that come to “Visit failed” do it more than once, 6% of
+ * the others" stood right below "After “Appointment booked” it is “Visit failed” instead of “Line installed” in 17% of the cases with Contractor “Arges” between 13:00 and 17:00".
+ */
+const failsMoreOften = (told: CombinedCause, { causes, comes }: CombinedCause): boolean => comes?.again === true && told.comes?.step === comes.step && causes.every((cause) => told.causes.some((other) => sameCause(cause, other)));
+const sameCause = (a: Cause, b: Cause): boolean => "words" in a && "words" in b ? a.key === b.key && a.words === b.words : a.kind === "who" && b.kind === "who" && a.name === b.name;
+
+/** Round SX: what is told of the steps that are one of two: of each, and of all of them. */
+const TOLD_EITHER = 1, TOLD_OF_EITHER = 2;
+/** Round SX: who, where and when it is the rarer one of two steps that are done by the same people (either-step.ts). */
+function* eitherCauseSlices(traces: readonly Trace[], table: LogCases["table"], breakdowns: readonly AttributeBreakdown[], columns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
+  const inEvents = tellingColumns(breakdowns).filter(({ level }) => level === "event"), told: CombinedCause[] = [];
+  for (const either of yield* eitherSteps(traces, table, inEvents.filter(({ perCase }) => !perCase).map(({ key }) => key))) {
+    if (told.length >= TOLD_OF_EITHER) break;
+    const own = yield* eitherLog(traces, table, either, inEvents.map(({ key }) => key)), read = { ...yield* readCases({ table: own.table, running: new Uint8Array(traces.length) }, measure), ways: [] };
+    if (!read.steps.length) continue;
+    const kinds = (yield* facetSlices(own.traces, columns, [], own.table, clock, read)).filter(({ picks }) => picks[0]?.cause.kind !== "day"), changing = yield* changingSlices(own.traces, breakdowns, own.table, kinds, read);
+    const pairs = (yield* pairSlices([...kinds, ...changing, ...yield* momentFacetSlices(own.table, read, clock)], read, own.table, clock)).filter(({ causes }) => causes.some((cause) => "step" in cause && cause.step === 1));
+    const named = <T extends Cause>(cause: T): T => "step" in cause && cause.step === 1 ? { ...cause, step: either.usual, or: either.rarer } : cause;
+    for (const { causes, ids, comes } of [...pairs, ...yield* aloneSlices(changing, kinds, pairs, read, own.table)].slice(0, TOLD_EITHER)) told.push({ causes: causes.map(named) as unknown as CombinedCause["causes"], ids, comes: { ...comes!, step: either.rarer, twin: undefined, last: undefined, instead: { of: either.usual, from: either.from } } });
+  }
+  return told;
 }
 
 /** So much of two windows of hours in both of them, and they are about the same. */
@@ -706,7 +732,9 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     const facet: Facet = { of, bins: busy.length + 1, at: where, step, among: Math.max(1, latest.length / MOST_HANDS), picks: busy.map((person, at) => ({ from: at, to: at, cause: { kind: "who", name: (people.spelled ?? people.names)[person], step } })) };
     const same = hands.find((other) => { let alike = 0, both = 0; for (let index = 0; index < size; index++) if (who[index] >= 0 && other.of[index] >= 0) { both++; const own = facet.picks[of[index]]?.cause, their = other.picks[other.of[index]]?.cause; if (own?.kind === "who" && their?.kind === "who" && own.name === their.name) alike++; } return both >= 0.9 * does[step] && does[step] - both < FEWEST / 2 && alike >= 0.95 * both; });
     if (!same) { hands.push(facet); continue; }
-    if (order.get(step)! > order.get(same.step!)!) { (same.too ??= []).push(step); continue; }
+    // Round SX: nor the later one where few come to it: who has “Found broken” is who did “Sorted”, one parcel in forty, and that Belt 2 breaks them was asked of those that were broken.
+    const few = does[step] < 0.9 * does[same.step!];
+    if (few || order.get(step)! > order.get(same.step!)!) { (same.too ??= []).push(step); continue; }
     hands[hands.indexOf(same)] = { ...facet, too: [...same.too ?? [], same.step!] };
   }
   return [...facets, ...hands];
@@ -1045,7 +1073,9 @@ function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs
     if (told.length === TOLD) break;
     const cause = facet.picks[pick].cause as Extract<Cause, { kind: "on" }>;
     // One finding of a column; where it holds only together with another thing, that is told of the two.
-    if (columns.has(cause.key) || pairs.some((pair) => pair.comes && (pair.comes.step === steps[step] || steps[step] === facet.step) && pair.causes.some((other) => other.kind === "on" && other.key === cause.key))) continue;
+    if (columns.has(cause.key) || pairs.some((pair) => pair.comes && pair.causes.some((other) => other.kind === "on" && other.key === cause.key) && (pair.comes.step === steps[step] || steps[step] === facet.step
+      // Round SX: nor by the step that one always comes with: "6% of the cases with Place “Graz” … go through “Found broken” and “Wrapped again”, 1% of the others" is what Belt 2 breaks there, 17%.
+      || pair.comes.twin === steps[step] || pair.comes.step === firstTwin(table, steps[step])))) continue;
     yield;
     const none = steps[step] === facet.step ? ended.get(facet)! : undefined;
     const does = goThrough(read, step, facet.at), side = numbersOf(Int8Array, facet.of, (bin, index) => bin < 0 || !over[index] || none?.[bin] ? -1 : Number(bin === pick));
@@ -1272,6 +1302,11 @@ function surelyLonger(those: ArrayLike<number>, others: ArrayLike<number>, scale
   return Math.sign(t) * Math.sqrt(free * Math.log1p(t * t / free)) * (1 - 2 / (8 * free + 3));
 }
 
+/**
+ * Round SX: whether the one is who (which belt) did a step and the other where (in which hub), said at this step or another one. "Belt 3" is there in each of four hubs, and only in
+ * Cologne it damages parcels: 7% of those sorted on it, under 1% of all others. Nothing was told of it, as no two things said on a step were held against each other.
+ */
+const machineAt = (a: Facet, b: Facet): boolean => [a, b].some(({ picks: [pick] }) => pick?.cause.kind === "who") && [a, b].some(({ picks: [pick] }) => pick?.cause.kind === "on");
 /** The two things that together, and neither of them alone, go with a step or a long wait. */
 function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["table"], clock?: LogClock): Slices<CombinedCause[]> {
   const { size, steps, again, start, did, last, over, ways, periods } = read, every = searchedOf(size);
@@ -1279,6 +1314,12 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   const candidates: Candidate[] = [], logOf = (wait: number) => Math.log(read.least + wait), logs = new Map<number, Float64Array>(), logsOf = (way: number) => logs.get(way) ?? logs.set(way, numbersOf(Float64Array, ways[way].waits, logOf)).get(way)!;
   // Round LM-C171: many times of the day are asked for, which must not hide what lies in the columns alone.
   const afters = new Map<Facet, Uint8Array>();
+  // Round SX: of two things said at two steps, what comes after both.
+  const later = new Map<Facet, Map<Facet, Int32Array>>(), placesBoth = (a: Facet, b: Facet): Int32Array | undefined => {
+    if (!a.at || !b.at || a.step === b.step) return b.at ?? a.at;
+    const of = later.get(a) ?? later.set(a, new Map()).get(a)!;
+    return of.get(b) ?? of.set(b, a.at.map((at, index) => Math.max(at, b.at![index]))).get(b)!;
+  };
   let looked = 0, timed = 0;
   const straight = ways.filter(({ past }) => past === undefined).length;
   // Round NT: the cases searched one after the other, with all that is asked of them: every pair goes through them again, and of a big log they are few and lie far apart.
@@ -1308,12 +1349,12 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     // Round LM-C180: and one who does a step with the time it is done at: only Dev's samples prepared at night have to be done again, in 42%.
     // Round LM-C191: the day a case starts on with the day a step is done on is how long it took to get there.
     if ([[a, b], [b, a]].some(([one, other]) => one.picks[0]?.cause.kind === "day" && other.picks[0]?.cause.kind === "when" && other.picks[0].cause.window.unit === "day")) continue;
-    if (!a.undone && !b.undone && (a.at || a.people) && (b.at || b.people) && !(a.at && b.at && a.step === b.step && (a.moment ? a.moment !== b.moment : b.moment))) continue;
+    if (!a.undone && !b.undone && (a.at || a.people) && (b.at || b.people) && !(a.at && b.at && (a.step === b.step ? a.moment ? a.moment !== b.moment : true : machineAt(a, b)))) continue;
     // Round SG: who or when it was the next step would be three things. Round SH: whose case it is (an insurer that approves its own repairs) is not.
     if ([a, b].some(({ undone }) => undone) && ([a, b].every(({ undone }) => undone) || [a, b].some(({ at, undone }) => !undone && at))) continue;
     yield;
-    const cells = a.bins * b.bins, cases = new Float64Array(cells), held = new Float64Array(cells * steps.length), times = new Float64Array(cells * ways.length), sums = new Float64Array(times.length), squares = new Float64Array(times.length), doer = b.at ? b : a.at ? a : null, after = doer && (afters.get(doer) ?? afters.set(doer, comeAfter(read, doer)).get(doer)!);
-    countPair(known[first], known[second], b.bins, doer?.at, doer?.undone ? ways.length : straight, { cases, held, times, sums, squares });
+    const cells = a.bins * b.bins, cases = new Float64Array(cells), held = new Float64Array(cells * steps.length), times = new Float64Array(cells * ways.length), sums = new Float64Array(times.length), squares = new Float64Array(times.length), doer = b.at ? b : a.at ? a : null, place = placesBoth(a, b), after = doer && (a.at && b.at && a.step !== b.step ? comeAfter(read, { ...doer, at: place }) : afters.get(doer) ?? afters.set(doer, comeAfter(read, doer)).get(doer)!);
+    countPair(known[first], known[second], b.bins, place, doer?.undone ? ways.length : straight, { cases, held, times, sums, squares });
     // Added up from the first bins on, so that any range of them is four figures: two columns of 200 values each are 40,000 pairs.
     const across = b.bins + 1, addedUp = (from: Float64Array, width: number) => {
       const sums = new Float64Array((a.bins + 1) * across * width);
@@ -1354,7 +1395,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       // Round LM-C201: "“Moulding” typically takes 5.4 hours in cases with Quantity of 2,000 or more and Scrap (pcs) of 40 or more": the scrap is counted once the parts are made.
       // Round SH: of a step left out only the waits from the next one on: without the photographs an insurer takes 9 days to approve a repair, 3 with them.
       const onward = doer?.undone;
-      if (!doer?.moment && !a.result && !b.result) for (let way = 0; way < (onward ? ways.length : straight); way++) {
+      if (!doer?.moment && !(a.at && b.at) && !a.result && !b.result) for (let way = 0; way < (onward ? ways.length : straight); way++) {
         if (ways[way].past !== undefined ? ways[way].past !== doer!.leaves : onward && (ways[way].from === null || ways[way].to === null || !onward[ways[way].from!])) continue;
         // Of who does a step only the waits for it, and right after it.
         if ([a, b].some(({ after }) => after && (ways[way].to === null || after(ways[way].to!)))) continue;
@@ -1465,7 +1506,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (tried.has(asked)) continue;
       tried.add(asked);
     }
-    const at = a.at ?? b.at, does = step === undefined ? null : going(step, at), before = step === undefined || only !== undefined ? undefined : gateOf[step] ?? (again[step] ? undefined : (yield* gatesOf())[step].find((gate) => !again[gate]));
+    const at = placesBoth(a, b), does = step === undefined ? null : going(step, at), before = step === undefined || only !== undefined ? undefined : gateOf[step] ?? (again[step] ? undefined : (yield* gatesOf())[step].find((gate) => !again[gate]));
     let cases: number[] = [], held: number[] = [], more = 0;
     if (does) {
       // Most of them end here: by their counts alone, before anything is asked of each case.
@@ -1869,9 +1910,17 @@ function runsOf({ causes }: Pick<CombinedCause, "causes">, names: readonly strin
   if (own[0].kind === "when" && own[1]?.kind === "who" && own[0].step === own[1].step) return ["where ", { b: own[1].name }, ` does “${names[own[1].step]}” `, { b: windowWords(own[0].window) }];
   return own.flatMap((cause, at) => [...(at ? [" "] : []), ...causeRuns(cause, names, at > 0 && (own[at - 1].kind === "value" || own[at - 1].kind === "gap"), itself)]);
 }
+/** Round SX: "with Contractor “Arges” and Slot “Afternoon”", "by CityFlitzer between 15:00 and 18:00": of a step that is one of two. */
+function eitherRuns(causes: readonly Cause[], names: readonly string[]): ComparisonText[] {
+  const own = [...causes].sort((a, b) => (a.kind === "who" ? -1 : ORDER[a.kind]) - (b.kind === "who" ? -1 : ORDER[b.kind]));
+  return own.flatMap((cause, at): ComparisonText[] => {
+    const before = own[at - 1]?.kind, joined = before !== undefined && before !== "who" && cause.kind !== "when";
+    return [...(at ? [" "] : []), ...(cause.kind === "on" ? [joined ? "and " : "with ", { b: `${cause.key} ${cause.words}` }] : cause.kind === "who" ? ["by ", { b: cause.name }] : cause.kind === "when" ? [{ b: windowWords(cause.window) }] : causeRuns(cause, names, joined))];
+  });
+}
 const plain = (runs: readonly ComparisonText[]): string => runs.map((run) => typeof run === "string" ? run : run.b).join("");
 /** "cases with Model “WM-300” where Novak does “Repaired”". */
-export const causeCasesWords = (item: CombinedCause, names: readonly string[]): string => `cases ${plain(runsOf(item, names))}${amongWords(item, names)}`;
+export const causeCasesWords = (item: CombinedCause, names: readonly string[]): string => item.comes?.instead ? `cases ${plain(eitherRuns(item.causes, names))} at “${names[item.comes.instead.of]}” or “${names[item.comes.step]}”` : `cases ${plain(runsOf(item, names))}${amongWords(item, names)}`;
 /** Round LM-C185: " that come to “Payment plan agreed”", where only those are counted. */
 const amongWords = ({ comes }: Pick<CombinedCause, "comes">, names: readonly string[]): string => comes?.after === undefined ? "" : ` that come to “${names[comes.after]}”`;
 
@@ -1894,6 +1943,11 @@ function onlyOne({ causes }: Pick<CombinedCause, "causes">, names: readonly stri
  * "“Surgery” typically takes 1.5 hours in cases with Procedure “Hernia” where Dr. Costa does it; with only the first of the two it is 50 minutes, with only the second 1.1 hours."
  */
 export function causeSentence(item: CombinedCause, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+  if (item.comes?.instead) {
+    const { causes, comes: { step, instead, cases, held, others, othersHeld, alone } } = item, by = [...causes].sort((a, b) => (a.kind === "who" ? -1 : ORDER[a.kind]) - (b.kind === "who" ? -1 : ORDER[b.kind]));
+    const [one, other] = (alone ?? []).map(({ cases, held }) => shareOfCases(held, cases)), [first, second] = by[0] === causes[0] ? [one, other] : [other, one];
+    return [`After “${names[instead.from]}” it is “${names[step]}” instead of “${names[instead.of]}” in `, { b: shareOfCases(held, cases) }, " of the cases ", ...eitherRuns(causes, names), !alone ? `, in ${shareOfCases(othersHeld, others)} of the others.` : first === second ? `; with only one of the two in ${first}.` : `; with only the first of the two in ${first}, with only the second in ${second}.`];
+  }
   const { causes, comes, waits } = item, runs = runsOf(item, names), [first] = causes, also = first.kind === "gap" && first.also?.length ? ` (${first.also.join(", ")} ${first.given ? "filled in" : "missing"} too)` : "";
   if (comes) {
     const { step, again, cases, held, alone } = comes;
@@ -1968,7 +2022,7 @@ export const withoutSentOn = <T extends { label: string; direction: "before" | "
 /** What is said above a list of them. */
 export function combinedHead(items: readonly CombinedCause[]): string {
   const alone = (which: (item: CombinedCause, cause: Cause) => boolean) => items.some((item) => item.causes.length === 1 && which(item, item.causes[0]));
-  const parts = [alone((_, cause) => cause.kind === "gap" && !cause.given) ? "a value is missing" : "", alone(({ comes }, cause) => cause.kind === "gap" && cause.given === true || cause.kind === "value" && !comes?.again) ? "only some cases have a value" : "", items.some(({ causes }) => causes.length === 1 && causes[0].kind === "on") ? "a step is done with one thing" : "", alone((_, cause) => cause.kind === "undone") ? "a step is left out" : "", items.some(({ causes }) => causes.length === 2) ? "two things come together" : "", items.some(({ causes, comes }) => causes.length === 1 && causes[0].kind !== "on" && comes?.again) ? "a step is done again" : ""].filter(Boolean);
+  const parts = [alone((_, cause) => cause.kind === "gap" && !cause.given) ? "a value is missing" : "", alone(({ comes }, cause) => cause.kind === "gap" && cause.given === true || cause.kind === "value" && !comes?.again) ? "only some cases have a value" : "", items.some(({ causes }) => causes.length === 1 && causes[0].kind === "on") ? "a step is done with one thing" : "", alone((_, cause) => cause.kind === "undone") ? "a step is left out" : "", items.some(({ causes }) => causes.length === 2) ? "two things come together" : "", items.some(({ causes, comes }) => causes.length === 1 && causes[0].kind !== "on" && comes?.again) ? "a step is done again" : "", alone(({ comes }, cause) => comes?.instead !== undefined && cause.kind !== "on") ? "a step ends otherwise" : ""].filter(Boolean);
   return `Where ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, or ${parts[parts.length - 1]}` : parts[0]}`;
 }
 
@@ -2027,10 +2081,10 @@ export function causeTable(items: readonly CombinedCause[], names: readonly stri
     columns: [{ header: "Cases" }, { header: "Step" }, { header: "Cases counted", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" }, { header: `Typical time (${unit})`, kind: "hours" },
       { header: "Other cases", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" }, { header: `Typical time (${unit})`, kind: "hours" }],
     rows: items.flatMap((item) => {
-      const { comes, waits } = item, step = comes ? `${names[comes.step]}${comes.again ? " more than once" : ""}` : waits!.to === null ? "the whole case" : waits!.from === null ? `${names[waits!.to]} itself` : `${names[waits!.from]} to ${names[waits!.to]}`;
+      const { comes, waits } = item, step = comes ? `${names[comes.step]}${comes.again ? " more than once" : comes.instead ? ` instead of ${names[comes.instead.of]}` : ""}` : waits!.to === null ? "the whole case" : waits!.from === null ? `${names[waits!.to]} itself` : `${names[waits!.from]} to ${names[waits!.to]}`;
       const row = (words: string, one: Share | Wait, others?: Share | Wait) => [words, step, ...[one, others].flatMap((side) => !side ? [null, null, null, null] : "held" in side ? [side.cases, side.held, side.held / side.cases, null] : [side.cases, null, null, hoursCell(side.median)])];
       const all: Share | Wait = comes ?? waits!, rest: Share | Wait = comes ? { cases: comes.others, held: comes.othersHeld } : { cases: waits!.others, median: waits!.othersMedian }, alone = (comes ?? waits!).alone;
-      return [row(causeCasesWords(item, names), all, rest), ...(alone ?? []).map((one, at) => row(`others ${plain(causeRuns(item.causes[at]!, names, false))}`, one))];
+      return [row(causeCasesWords(item, names), all, rest), ...(alone ?? []).map((one, at) => row(`others ${plain(comes?.instead ? eitherRuns([item.causes[at]!], names) : causeRuns(item.causes[at]!, names, false))}`, one))];
     }),
   };
 }

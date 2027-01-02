@@ -1725,9 +1725,9 @@ const ONE_FINDING = 0.04;
 const followsResult = (said: ReportFindings["said"], step: string | undefined, label: string, held: number, others: number): boolean => Boolean(said?.some((item) =>
   item.on !== undefined && item.on === step && !item.next && resultKind(item.value) === "bad" && item.label.toLowerCase() === label.toLowerCase() && [held, 1 - held].some((share, less) => Math.abs(item.held / item.cases - share) <= ONE_FINDING && Math.abs(item.othersHeld / item.others - (less ? 1 - others : others)) <= ONE_FINDING)));
 
-/** Round LM-C180: whether it is told of one, and only of some hours or days: Dev's samples have to be prepared again where they were prepared at night, not "more often after Dev". */
+/** Round LM-C180: whether it is told of one, and only of some hours or days: Dev's samples have to be prepared again where they were prepared at night, not "more often after Dev". Round SX: or after this step, whatever they did before: "after “Out for delivery” by CityFlitzer “Nobody at home” comes next more often" was said again. */
 const toldOfThen = (combined: ReportFindings["combined"], { step, then, people }: HandsNext): boolean => people.length === 1 && Boolean(combined?.some(({ causes, comes }) =>
-  comes && (comes.again ? comes.step === step && then === step : comes.step === then || comes.twin === then) && causes.some((cause) => cause.kind === "when") && causes.some((cause) => cause.kind === "who" && cause.step === step && cause.name.trim().toLowerCase() === people[0].name.trim().toLowerCase())));
+  comes && (comes.again ? comes.step === step && then === step : comes.step === then || comes.twin === then) && causes.some((cause) => cause.kind === "when") && causes.some((cause) => cause.kind === "who" && (cause.step === step || comes.instead?.from === step) && cause.name.trim().toLowerCase() === people[0].name.trim().toLowerCase())));
 
 /** Round LM-C112: what systems do of each step, those most left to people first. */
 function systemBlocks(f: ReportFindings): ReportBlock[] {

@@ -10,12 +10,13 @@
 import { BEFORE, SINCE, timeHoldsSlices } from "./as-soon";
 import { doerText, type ChangeDoer } from "./change-doers";
 import { handsText, type NewHands } from "./change-hands";
-import type { ChangeHours } from "./change-hours";
+import { hoursOfChange, type ChangeHours } from "./change-hours";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
+import type { LogClock } from "./log-clock";
 import { amountText } from "./amount-text";
 import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
@@ -25,6 +26,7 @@ import { besideOddPeriod, oddPeriods, oddText, type PeriodRow } from "./odd-peri
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
+import { onlyPartedSlices } from "./step-between";
 import { caseTimesWalk } from "./step-spans";
 import { originShares, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
@@ -92,6 +94,11 @@ export const farOver = ([before, since]: readonly [number, number]) => {
   const apart = Math.abs(since - before), times = Math.max(before, since) / Math.min(before, since);
   return (apart >= AN_HOUR && times >= TIMES_OVER) || (apart >= 2 * AN_HOUR && times >= TWICE);
 };
+/**
+ * Round SX: since March what comes to one hub at night lies there until the next evening. That is one parcel in four of it: the middle one is sorted after three hours
+ * as before, and nothing was told. So it is asked of the time four in five are done by as well, and told where it is a matter of some hours or days.
+ */
+const FOUR_IN_FIVE = 0.8;
 /** Places in the process looked at: those the cases spend most time at. */
 const PLACES = 60;
 /** Round LM-C275: how many times as many cases must have a wait for the same step for it to be told instead of the one that changed most clearly. */
@@ -214,10 +221,10 @@ interface Tally { all: Float64Array; open: Float64Array; /** Round SC: and how m
 const sum = (values: ArrayLike<number>, places: readonly number[]) => { let total = 0; for (const at of places) total += values[at]; return total; };
 const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof Tally) => whole[key].map((value, at) => value - own[key][at]); return { all: without("all"), open: without("open"), late: without("late"), cases: without("cases"), sums: without("sums"), squares: without("squares") }; };
 
-interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; /** Round SU: left out of `usable` (odd-period.ts). */ odd: readonly number[]; settled: ReadonlySet<number>; rest: Tally | null; /** The cases it is found in. */ times: number; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
+interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; /** Round SU: left out of `usable` (odd-period.ts). */ odd: readonly number[]; settled: ReadonlySet<number>; rest: Tally | null; /** The cases it is found in. */ times: number; /** Round SX: the middle one is about what it was: only some of them take longer, and it is told where these are all of some hours or days. */ some?: true; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
 
 /** `among`: how many such lists of numbers are looked at in all; `follows`: whether a time that changed in a period, of a part of the cases or all, only follows from a step that moved; `least`: what a middle one must differ by. */
-function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0, /** Round OX: whether a change is the cases' and not the end of the file's. */ holds?: (item: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number) => Slices<boolean>): Slices<ValueChange[]> {
+function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0, /** Round OX: whether a change is the cases' and not the end of the file's. */ holds?: (item: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number) => Slices<boolean>, /** Round SX: whether a change is one of some hours or days (change-hours.ts). */ atHours?: (change: ValueChange) => Slices<boolean>): Slices<ValueChange[]> {
   const { values, until, which, numbers, ranks, open: openFrom, yet, odds } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
   if (!values.length) return found;
   const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * among * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * among * values.length * parts.length));
@@ -298,13 +305,16 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (values[one].kind === "time" && mostlyOthers(point.cases, [before, since].map((side) => side.reduce((total, at) => total + mine.all[at] - mine.open[one * count + at], 0)) as [number, number])) continue;
       if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
-      const middle = middles(one, part?.cases ?? null, null, [before, since]);
-      if (tells(values[one], middle) && enoughFor(point.cases, middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle))) all.push({ one, part, before, since, gap, weight, usable, odd, settled: over, rest, times: point.cases[0] + point.cases[1], ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
+      const middle = middles(one, part?.cases ?? null, null, [before, since]), told = tells(values[one], middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle));
+      const some = !told && atHours !== undefined && gap > 0 && farOver(middles(one, part?.cases ?? null, null, [before, since], FOUR_IN_FIVE));
+      if ((told || some) && enoughFor(point.cases, middle)) all.push({ ...(some ? { some } : {}), one, part, before, since, gap, weight, usable, odd, settled: over, rest, times: point.cases[0] + point.cases[1], ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
     }
     yield;
   }
   const bar = differing ? errorsAmong(SPLITS * differing) : 0;
   let candidates = all.filter(({ asked }) => asked === undefined || asked >= bar);
+  // Round SX: those of some hours or days only, once each is known to be.
+  for (const item of candidates.filter(({ some }) => some)) if (!(yield* atHours!(describe(item, [])))) candidates = candidates.filter((other) => other !== item);
   const clearest = (among: readonly Candidate[]) => among.reduce<Candidate | null>((best, item) => !best || item.weight > best.weight ? item : best, null);
   const chosen: { item: Candidate; also: CaseTime[] }[] = [];
   while (chosen.length < most && candidates.length) {
@@ -353,7 +363,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
   return found;
 
   /** The middle number of the cases started in each of `sides` (lists of periods): of `members`, or all but those `without` marks. */
-  function middles(one: number, members: Int32Array | null, without: Uint8Array | null, sides: readonly (readonly number[])[]): [number, number] {
+  function middles(one: number, members: Int32Array | null, without: Uint8Array | null, sides: readonly (readonly number[])[], part = 0.5): [number, number] {
     const side = new Int8Array(count).fill(-1), lists: number[][] = sides.map(() => []);
     sides.forEach((places, at) => { for (const place of places) side[place] = at; });
     for (let place = 0; place < (members?.length ?? size); place++) {
@@ -361,7 +371,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (at < 0 || without?.[index]) continue;
       for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) lists[at].push(numbers[next]);
     }
-    return lists.map((list) => list.length ? middleOf(ascending(list)) : NaN) as [number, number];
+    return lists.map((list) => !list.length ? NaN : part === 0.5 ? middleOf(ascending(list)) : ascending(list)[Math.floor(part * (list.length - 1))]) as [number, number];
   }
   function describe({ one, part, before, since, usable, odd, settled }: Candidate, also: CaseTime[]): ValueChange {
     const members = part?.cases ?? null, inPart = part && new Uint8Array(size), mine = new Float64Array(count);
@@ -384,17 +394,18 @@ export function leastTime({ seconds }: Pick<CasePeriods, "seconds">): number {
 }
 
 /** The places in the process where cases typically spend more or less time since some period, the clearest first. */
-export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end" | "later">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, follows?: (value: CaseTime, at: number, part: boolean) => boolean): Slices<ValueChange[]> {
+export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end" | "later">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, follows?: (value: CaseTime, at: number, part: boolean) => boolean, clock?: LogClock): Slices<ValueChange[]> {
   const numbers = yield* timeNumbers(cases, measure), size = cases.table.ids.length;
   function* holds({ one, part, before, since }: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number): Slices<boolean> {
-    if (gap >= 0) return true;
     const { from, to } = numbers.values[one] as CaseTime, own = part && new Uint8Array(size), side = new Int8Array(when.periods.length).fill(-1);
     if (own) for (const index of part.cases) own[index] = 1;
     for (const at of before) side[at] = BEFORE;
     for (const at of since) side[at] = SINCE;
-    return yield* timeHoldsSlices(gap, cases.table, (index) => when.of[index] >= 0 && (!own || own[index]) ? side[when.of[index]] : -1, cases.end, measure, from, to);
+    const sideOf = (index: number) => when.of[index] >= 0 && (!own || own[index]) ? side[when.of[index]] : -1;
+    if (from !== null && (yield* onlyPartedSlices(cases.table, from, to, sideOf, gap, measure))) return false;
+    return gap >= 0 || (yield* timeHoldsSlices(gap, cases.table, sideOf, cases.end, measure, from, to));
   }
-  return yield* valueChangesOf(numbers, cases.running, withRuns(parts), when, TIMES, 1, follows, leastTime(when), holds);
+  return yield* valueChangesOf(numbers, cases.running, withRuns(parts), when, TIMES, 1, follows, leastTime(when), holds, clock && (function* (change) { return (yield* hoursOfChange(change, cases.table, when.of, clock, measure)) !== null; }));
 }
 
 /** From this rank correlation on two amounts of a case are one finding ("Order value" and "Invoiced amount"). */

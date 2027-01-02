@@ -21,6 +21,7 @@ import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { longByStepsSlices, manyStepsWords } from "./long-by-steps";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
+import { onlyPartedSlices } from "./step-between";
 import { saysStepLength } from "./step-lengths";
 import { cutShort, givenUpSooner, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
 import { stepGivenUp } from "./verdict-words";
@@ -4625,6 +4626,12 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       return near(median(ascending(others.flatMap(([value, own]) => value === one ? [] : own)))!);
     });
   };
+  /** Round SX: whether it is only that another step lies in the wait with the one value (step-between.ts). */
+  const onlyParted = function* (item: WaitStandOut): Slices<boolean> {
+    if (item.neighbour === null || item.row.picked || item.row.item) return false;
+    const [from, to] = item.direction === "after" ? [item.step, item.neighbour] : [item.neighbour, item.step], valueOf = item.onStep ? (index: number) => { const at = firstOf(traces[index], item.step); return at < 0 ? null : cellAt(traces[index].events[at], item.key); } : caseValues(traces, item), holds = item.onStep ? null : rowTest(item.row);
+    return yield* onlyPartedSlices(flat, from, to, (index) => { const value = valueOf(index); return !value || saysNothing(value) ? -1 : Number(holds ? holds(value) : holdsOnStep(item, value)); }, item.median - item.othersMedian, measure);
+  };
   // Round OY: a line left out makes room for the next one, and the values of one column leave some to the others: calls of station 36, reached
   // after 8 minutes instead of 3, were not told, after three lines on which unit of a call was the fourth, fifth and sixth.
   const standing: WaitStandOut[] = [], over: WaitStandOut[] = [], ofColumn = new Map<string, number>();
@@ -4633,10 +4640,10 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     const id = `${item.level}:${item.key}`, before = ofColumn.get(id) ?? 0;
     if (before >= OF_ONE_COLUMN) { over.push(item); continue; }
     yield;
-    if (onlyBesideOne(item)) continue;
+    if (onlyBesideOne(item) || (yield* onlyParted(item))) continue;
     ofColumn.set(id, before + 1); standing.push(item);
   }
-  for (const item of over) { if (standing.length >= limit) break; yield; if (!onlyBesideOne(item)) standing.push(item); }
+  for (const item of over) { if (standing.length >= limit) break; yield; if (!onlyBesideOne(item) && !(yield* onlyParted(item))) standing.push(item); }
   return (yield* placed(traces, inPlace(standing).map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
     if (item.row.picked) return null;
     const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row);

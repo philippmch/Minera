@@ -30,7 +30,7 @@ const ELSEWHERE = 0.2, WIDER = 1.5;
 export function* withHoursSlices(changes: readonly ValueChange[], table: FlatCases, { of }: CasePeriods, clock: LogClock, measure: SpanMeasure): Slices<ValueChange[]> {
   const out: ValueChange[] = [];
   for (const change of changes) {
-    const hours = yield* hoursOf(change, table, of, clock, measure), everyone = hours && change.group && !change.started ? yield* ofEveryone({ ...change, hours }, table, of, clock, measure) : null;
+    const hours = yield* hoursOfChange(change, table, of, clock, measure), everyone = hours && change.group && !change.started ? yield* ofEveryone({ ...change, hours }, table, of, clock, measure) : null;
     if (!everyone) out.push(hours ? { ...change, hours } : change);
     else if (![...changes, ...out].some((other) => !other.group && sameTime(other.value, change.value))) out.push(everyone);
   }
@@ -85,7 +85,8 @@ function partedBy(window: WeekWindow, { times, when, side }: { times: Float64Arr
   return [inside, outside];
 }
 
-function* hoursOf(change: ValueChange, table: FlatCases, of: CasePeriods["of"], clock: LogClock, measure: SpanMeasure): Slices<ChangeHours | null> {
+/** The hours or days most of a changed time lies in, where it is hardly another at any others. */
+export function* hoursOfChange(change: ValueChange, table: FlatCases, of: CasePeriods["of"], clock: LogClock, measure: SpanMeasure): Slices<ChangeHours | null> {
   const { value, group, median } = change;
   if (value.kind !== "time") return null;
   const own = yield* timesOf(change, table, of, clock, measure, (index) => !group || group.holds(index)), { times: all, when, side } = own;

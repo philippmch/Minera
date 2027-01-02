@@ -248,7 +248,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const found: LogChanges = yield* withHandsSlices(yield* withOriginsSlices({
     parts: slower, steps, kinds, ...(stops.length ? { ends: stops } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, ended) } : {}), targets: [],
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
-    times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, follows),
+    times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, follows, clock),
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
     amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
   }, cases, ended, periods, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);
