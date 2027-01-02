@@ -1,6 +1,7 @@
 // Round SZ: freight that comes by plane: many pieces at once, a culture that takes fewer days, free days cut, vans that queue in the afternoon, and one loader who breaks the small ones.
 import { beforeAll, describe, expect, it } from "vitest";
 import { bunchSlices } from "../src/bunches";
+import { guessCsvRoles } from "../src/csv-column-guess";
 import { clockStepsSlices } from "../src/clock-steps";
 import { casesOfLogSlices, type FlatCases } from "../src/flat-cases";
 import { UTC_CLOCK } from "../src/log-clock";
@@ -14,7 +15,7 @@ import { shareChangeSentence, type ShareChange } from "../src/share-changes";
 import { stepsInTurn } from "../src/side-by-side";
 import { wholly } from "../src/slices";
 import { stepPairSlices } from "../src/step-spans";
-import { kindStepsSlices } from "../src/steps-of-a-kind";
+import { followsKindSlices, kindStepsSlices } from "../src/steps-of-a-kind";
 import type { Trace } from "../src/types";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, START = Date.UTC(2025, 9, 1), DAYS = 365;
@@ -146,6 +147,10 @@ describe("round SZ: an owner's cases counted together", () => {
 describe("round SZ: steps of one kind of case", () => {
   const kinds = (log: Log) => { const table = tableOf(log); return [...wholly(kindStepsSlices({ table, running: new Uint8Array(table.ids.length) }))].map(([step, labels]) => [table.names[step], [...labels]]); };
   it("are those all of it take and nobody else", () => { expect(kinds(freight(3_000))).toEqual([["Vet looked", ["Goods"]]]); });
+  it("and what comes only after them belongs to them, too, unless most cases have such a step", () => {
+    const table = tableOf(freight(3_000)), step = (name: string) => table.names.indexOf(name), after = (...of: string[]) => [...wholly(followsKindSlices(table, new Map(of.map((name) => [step(name), null]))))].map((at) => table.names[at]).sort();
+    expect(after("Vet looked")).toEqual(["Swab result in", "Swab taken"]); expect(after("Landed")).toEqual([]); expect(after()).toEqual([]);
+  });
   it("but not what a reason is given for as it is done", () => {
     const { roll } = rolls(9);
     expect(kinds(logOf(1_000, (at) => { const begun = START + at * 6 * HOUR, out = roll(), end = out < 0.1 ? "Cancelled" : out < 0.2 ? "Sent back" : "Sent"; const columns: Record<string, string> = end === "Sent" ? {} : { Reason: end === "Cancelled" ? "Too late" : "Broken" }; return { columns, rows: [["Ordered", begun, null], [end, begun + DAY, null]] }; }))).toEqual([]);
@@ -187,4 +192,13 @@ describe("round SZ: a step that comes after another number of days", () => {
   };
   it("says so", () => { expect(told(20, 10)).toBe("Since Apr 2026 56% of the cases go through “Reminded”, 33% before. It comes 10 days after “Invoice sent” since then, 20 before."); });
   it("and nothing where the number is the same, or none", () => { const plain = "Since Apr 2026 56% of the cases go through “Reminded”, 33% before."; expect(told(14, 14)).toBe(plain); expect(told(20, 10, 6)).toBe(plain); });
+});
+
+describe("round SZ: a file sorted by time, of what ships bring", () => {
+  /** Five ships one after the other: their boxes are declared, unloaded and put on a few stacks while they lie there. */
+  const rowsOf = () => { const { roll, pick } = rolls(2), rows: string[][] = []; for (let ship = 0; ship < 5; ship++) { const Line = ["Nord", "Sud", "Ost"][ship % 3], Port = ["Lima", "Pune", "Oslo", "Accra"][ship % 4], boxes = Array.from({ length: 40 }, () => [`MSKU${3_000_000 + Math.floor(roll() * 99_999)}`, pick(["Large", "Small"]), String(4_000 + Math.floor(roll() * 20_000))]); for (const [at, Event, Place] of [[0, "Landed", "Quay"], [60, "Taken off", "Quay"], [120, "Stacked", "Yard"]] as const) boxes.forEach(([box, size, weight], one) => rows.push([box, Event, new Date(START + (ship * 24 * 60 + at + one) * 60_000).toISOString().slice(0, 16).replace("T", " "), pick(["Ann", "Ben", "Cid"]), Place, Line, size, Port, weight])); } return rows; };
+  it("is opened by its containers, not by the quay, the line or the port though their rows stand together", () => {
+    const names = ["Container", "Event", "Event time", "Done by", "Location", "Shipping line", "Size", "Port of loading", "Weight kg"], rows = rowsOf();
+    for (const size of [200, 600]) expect(guessCsvRoles(names, rows.slice(0, size))).toMatchObject({ caseColumn: "Container", activityColumn: "Event", timestampColumn: "Event time", resourceColumn: "Done by" });
+  });
 });

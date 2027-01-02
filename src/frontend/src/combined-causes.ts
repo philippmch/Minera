@@ -41,7 +41,7 @@ import { fewerGiven, missingValueSlices, type MissingValues } from "./missing-va
 import { againCauseSlices } from "./done-again";
 import { isYear, bandWords, belowWords, fromWords, roundest } from "./number-bands";
 import { numbersOf } from "./number-list";
-import { kindStepsSlices } from "./steps-of-a-kind";
+import { followsKindSlices, kindStepsSlices } from "./steps-of-a-kind";
 import type { LogCases } from "./over-time";
 import type { OutcomeStandOut } from "./outcomes";
 import { onlyOtherMonths, sharesOfSameMonths, startPeriods } from "./same-months";
@@ -1359,7 +1359,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   };
   // Round LM-C185: the step each comes only after, by their places: the one the fewest cases take.
   const gateOf = steps.length ? (yield* comesAfterSlices(start, did, Int32Array.from(over.keys()).filter((index) => over[index] === 1), steps.length)).map(([gate], step) => again[step] || gate === undefined || again[gate] ? undefined : gate) : [];
-  const ofOneKind = yield* kindStepsSlices({ table, running: over.map((one) => 1 - one) }), oneValues = steps.map((step) => ofOneKind.has(step));
+  const ofOneKind = yield* kindStepsSlices({ table, running: over.map((one) => 1 - one) }), oneValues = steps.map((step) => ofOneKind.has(step)), ofTheirs = yield* followsKindSlices(table, ofOneKind), onThatWay = steps.map((step) => ofTheirs.has(step));
   // First what might be: figures of every two bins, added up for ranges of numbers. How sure it must be is known only once all are read.
   for (let first = 0; first < facets.length; first++) for (let second = first + 1; second < facets.length; second++) {
     const a = facets[first], b = facets[second];
@@ -1392,7 +1392,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     for (const own of a.picks) { yield; for (const other of b.picks) {
       const of = four(casesTo, 1, 0, own, other), inKind = own.within || other.within;
       if (!inKind && Math.min(...of) * every >= FEWEST_BOTH) for (let step = 0; step < steps.length; step++) {
-        if (oneValues[step]) continue;
+        // Round SZ: what comes only after such a step is asked among those that did it, below.
+        if (oneValues[step] || !doer && onThatWay[step]) continue;
         if (after ? !after[step] : again[step] === 1) continue;
         if (doer?.moment) timed++; else looked += doer?.among ?? 1;
         const [both, one, two, none] = four(heldTo, steps.length, step, own, other).map((count, side) => count / of[side]);

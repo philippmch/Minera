@@ -41,3 +41,28 @@ export const kindStepsSlices = ({ table, running }: Pick<LogCases, "table" | "ru
   }); });
   return out;
 });
+
+/** The part of all cases that may have a step of some kind of theirs, for what only these come to on that way to say nothing new. */
+const MOST_KINDS = 0.5;
+/**
+ * The steps that (nearly) only follow such a step: samples are taken of meat and of fruit as a vet looks at them, and "11% of the cases with Type “Reefer” and Port of loading “Santos” or “Izmir” go through “Sample taken”,
+ * none of the others" was told of where these come from.
+ */
+export function* followsKindSlices({ offsets, steps, names }: Pick<LogCases["table"], "offsets" | "steps" | "names">, kinds: ReadonlyMap<number, unknown>): Slices<ReadonlySet<number>> {
+  const out = new Set<number>(), size = offsets.length - 1, width = names.length;
+  if (!kinds.size) return out;
+  const all = new Int32Array(width), after = new Int32Array(width), seen = new Int32Array(width).fill(-1);
+  let some = 0;
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    let looked = false;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const step = steps[at];
+      if (seen[step] === index) continue;
+      seen[step] = index;
+      if (kinds.has(step)) looked = true; else { all[step]++; if (looked) after[step]++; }
+    }
+    if (looked) some++;
+  } });
+  if (some <= MOST_KINDS * size) all.forEach((cases, step) => { if (cases >= FEWEST && after[step] >= ITS_CASES * cases) out.add(step); });
+  return out;
+}
