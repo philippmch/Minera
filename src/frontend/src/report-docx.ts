@@ -60,11 +60,15 @@ function columnWidths(rows: readonly (readonly string[])[], right: readonly bool
   return widths.map((width) => Math.floor((width / all) * PAGE));
 }
 
+/** Rows, the head among them, that are kept together. */
+const SMALL_TABLE = 8;
 function table(rows: readonly (readonly { text: ReportText[]; right?: boolean; head?: boolean }[])[], widths: readonly number[], page: Page): string {
   const PAGE = page.width;
+  // Round LM-C380: a small table stays on one page, and of a longer one no single row stands alone at the foot of a page or the top of the next.
+  const together = (at: number) => at < rows.length - 1 && (rows.length <= SMALL_TABLE || at < 3 || at === rows.length - 2);
   return `<w:tbl><w:tblPr><w:tblW w:w="${PAGE}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>${
-    rows.map((row) => `<w:tr><w:trPr><w:cantSplit/>${row[0]?.head ? "<w:tblHeader/>" : ""}</w:trPr>${row.map((cell, i) => `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/><w:tcBorders>${border("bottom", cell.head ? "201D18" : "E4DFD3")}</w:tcBorders>${behindFigures(rows[0].map((own) => Boolean(own.right)), rows[0].map((own) => own.text.some(Boolean) ? "said" : ""), i) ? `<w:tcMar><w:left w:w="${BEHIND}" w:type="dxa"/></w:tcMar>` : ""}</w:tcPr>${
-      paragraph(runs(cell.text, { size: 18, ...(cell.head ? { bold: true, color: SOFT } : {}) }), reset(page, 40, 40, cell.right))}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
+    rows.map((row, at) => `<w:tr><w:trPr><w:cantSplit/>${row[0]?.head ? "<w:tblHeader/>" : ""}</w:trPr>${row.map((cell, i) => `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/><w:tcBorders>${border("bottom", cell.head ? "201D18" : "E4DFD3")}</w:tcBorders>${behindFigures(rows[0].map((own) => Boolean(own.right)), rows[0].map((own) => own.text.some(Boolean) ? "said" : ""), i) ? `<w:tcMar><w:left w:w="${BEHIND}" w:type="dxa"/></w:tcMar>` : ""}</w:tcPr>${
+      paragraph(runs(cell.text, { size: 18, ...(cell.head ? { bold: true, color: SOFT } : {}) }), `${together(at) ? "<w:keepNext/>" : ""}${reset(page, 40, 40, cell.right)}`)}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
 }
 
 /** A figure's letters in twentieths of a point at 15 pt bold, and the room beside it. */

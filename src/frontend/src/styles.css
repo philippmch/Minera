@@ -3448,6 +3448,8 @@ a.btn-ghost { text-decoration: none; }
 .report-fields input, .report-fields textarea { width: 100%; box-sizing: border-box; }
 .report-fields textarea { resize: vertical; }
 .report-title .link-button { margin-top: 8px; font-size: 13px; text-align: left; }
+.report-noun { margin-top: 12px; }
+.report-noun-hint { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .report-sections { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; }
 .report-sections legend { padding: 0; margin-bottom: 6px; }
 .report-paper { max-width: 860px; margin: 20px auto 40px; box-shadow: var(--shadow-raised); border: 1px solid var(--line-soft); background: #fff; }

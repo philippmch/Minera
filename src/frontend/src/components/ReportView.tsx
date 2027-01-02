@@ -9,9 +9,10 @@ import { heldBeside } from "../held-beside";
 import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { firstSections, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId } from "../report";
+import { firstSections, readingNote, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId } from "../report";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
 import { printReport } from "../report-print";
+import { caseNamer, coverIn, guessedNoun, keepNoun, keptNoun, nounFrom, reportIn, sheetIn } from "../case-noun";
 import { crossSheets, tableTitle } from "../cross-table";
 import { ownTablesSection, SLIDE_PERIODS, withOwnTables } from "../own-tables-report";
 import { useOwnTables } from "../own-tables";
@@ -70,7 +71,7 @@ function Paper({ report }: { report: Report }) {
 
 const NO_REMEDIES: readonly Remedy[] = [];
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, onShowRemedies, rowsOverdue, checks = null }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, onShowRemedies, rowsOverdue, checks = null, caseColumn }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -99,6 +100,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   rowsOverdue?: OverdueRows | null;
   /** Round QK: asks the server which cases leave the usual way; none for an analysis without its log. */
   checks?: CheckRequests | null;
+  /** Round LM-C380: the column the cases were read from, which mostly says what they are. */
+  caseColumn?: string;
 }) {
   const load = useTraces(data);
   const traces = loadedTraces(load), ready = load.status === "ready";
@@ -106,7 +109,16 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const kept = reportWords(name);
   const [title, setTitle] = useState<string | null>(kept?.title ?? null);
   const [notes, setNotes] = useState(kept?.notes ?? "");
-  useEffect(() => { keepReportWords(name, { title, notes }); }, [name, title, notes]);
+  /** Round LM-C380: what one case is called; null as long as nothing was typed. */
+  const [caseName, setCaseName] = useState<string | null>(kept?.caseName ?? null), called = caseName ?? keptNoun(caseColumn) ?? guessedNoun(caseColumn) ?? "", noun = useMemo(() => nounFrom(called), [called]);
+  useEffect(() => { keepReportWords(name, { title, notes, ...(caseName !== null ? { caseName } : {}) }); }, [name, title, notes, caseName]);
+  const say = useMemo(() => {
+    if (!noun) return null;
+    const names = new Set([...data.activities.map((activity) => activity.name), ...(data.resources?.resources ?? []).map((resource) => resource.name), ...(caseColumn ? [caseColumn] : [])]);
+    // The columns a log has stand in its first cases.
+    for (const { attributes, events } of traces.slice(0, 200)) { for (const key in attributes) names.add(key.replace(/^case:/, "")); for (const event of events.slice(0, 50)) for (const key in event.attributes) names.add(key); }
+    return caseNamer(noun, names);
+  }, [noun, data, traces, caseColumn]);
   const [off, setOff] = useState<ReadonlySet<ReportSectionId>>(() => new Set(leftOut));
   /** Round LM-C272: the sections a log has only for who asks for them, and those asked for. */
   const [asked, setAsked] = useState<ReadonlySet<ReportSectionId>>(new Set());
@@ -146,11 +158,12 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const sections = useMemo(() => findings && !waiting && !unchanged ? withSection(withSection(withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null), notesPart), remediesPart) : null, [remediesPart, unchanged, notesPart, held, findings, many, waiting, own, usual.section, groups.section]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
-    sections: all.filter((section) => !isOff(section)),
+    sections: all.filter((section) => !isOff(section)).map((section) => readingNote(section, from, caseColumn?.trim().toLowerCase() === noun?.one.toLowerCase() ? undefined : caseColumn)),
   });
-  const report = useMemo<Report | null>(() => findings && sections ? written(findings, sections) : null, [findings, sections, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  const report = useMemo<Report | null>(() => findings && sections ? written(findings, sections) : null, [findings, sections, title, notes, off, asked, name, data.dataset, called, caseColumn]); // eslint-disable-line react-hooks/exhaustive-deps
   // Round ND: what is known at once on a big log, while the rest is worked out.
-  const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, asked, name, data.dataset, called, caseColumn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => { const now = report ?? begun; return now && reportIn(now, say); }, [report, begun, say]);
   const titleField = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy?: "docx" | "pptx" | "short"; error?: string } | null>(null);
   const [templates, setTemplates] = useReportTemplates();
@@ -169,7 +182,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     if (!report) return;
     setState({ busy: kind });
     try {
-      downloadBlob(await (kind === "docx" ? reportDocx(report, pictureBytes, templates.docx) : reportPptx(kind === "short" ? shortSlides() : forSlides(), pictureBytes, templates.pptx)), kind === "short" ? `${file} - short.pptx` : `${file}.${kind}`);
+      downloadBlob(await (kind === "docx" ? reportDocx(reportIn(report, say), pictureBytes, templates.docx) : reportPptx(reportIn(kind === "short" ? shortSlides() : forSlides(), say), pictureBytes, templates.pptx)), kind === "short" ? `${file} - short.pptx` : `${file}.${kind}`);
       setState(null);
     } catch (cause) {
       setState({ error: `Could not write the ${kind === "docx" ? "Word document" : "PowerPoint presentation"}: ${cause instanceof Error ? cause.message : String(cause)}` });
@@ -183,6 +196,9 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
             <label className="filters-field"><span className="filters-label">Title</span>
               <input type="text" ref={titleField} value={title ?? ""} placeholder={`${name}: process report`} onChange={(event) => setTitle(event.target.value)} /></label>
             {titleBefore && !title?.trim() && <button type="button" className="link-button" title={`The title of the report on ${titleBefore.log}`} onClick={() => { setTitle(titleBefore.title); titleField.current?.focus(); }}>Use “{titleBefore.title}” again</button>}
+            <label className="filters-field report-noun"><span className="filters-label">What one case is called</span>
+              <input type="text" value={called} placeholder="case" maxLength={40} aria-describedby="report-noun-hint" onChange={(event) => { setCaseName(event.target.value); keepNoun(caseColumn, event.target.value); }} /></label>
+            <p className="report-noun-hint" id="report-noun-hint">{noun ? <>The report and its files say <strong>{data.trace_count.toLocaleString("en-US")} {data.trace_count === 1 ? noun.one : noun.many}</strong>, not “{data.trace_count === 1 ? "case" : "cases"}”.</> : "Such as order, patient or ticket: the report and its files say so instead of “case”."}</p>
           </div>
           <label className="filters-field"><span className="filters-label">Your notes (shown under the title)</span>
             <textarea rows={3} value={notes} placeholder="What this is about, what you conclude, what should happen next" onChange={(event) => setNotes(event.target.value)} /></label>
@@ -191,10 +207,10 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
           <fieldset className="report-sections">
             <legend className="filters-label">Include</legend>
             {REPORT_SECTIONS.map(({ id }) => {
-              if (id === "usual") return usual.title && <label key={id} title="Checks every case against the way most of them go, and says what the others do instead and since when"><input type="checkbox" checked={usual.wanted} onChange={() => usual.onWanted(!usual.wanted)} /> {usual.title}</label>;
-              if (id === "groups") return groups.title && <label key={id} title="Puts cases with similar steps and values together, and says what sets each group apart: the groups Clustering shows"><input type="checkbox" checked={groups.wanted} onChange={() => groups.onWanted(!groups.wanted)} /> {groups.title}</label>;
+              if (id === "usual") return usual.title && <label key={id} title="Checks every case against the way most of them go, and says what the others do instead and since when"><input type="checkbox" checked={usual.wanted} onChange={() => usual.onWanted(!usual.wanted)} /> {say ? say(usual.title) : usual.title}</label>;
+              if (id === "groups") return groups.title && <label key={id} title="Puts cases with similar steps and values together, and says what sets each group apart: the groups Clustering shows"><input type="checkbox" checked={groups.wanted} onChange={() => groups.onWanted(!groups.wanted)} /> {say ? say(groups.title) : groups.title}</label>;
               const section = sections.find((item) => item.id === id);
-              return section && <label key={id}><input type="checkbox" checked={!isOff(section)} onChange={() => toggle(id)} /> {section.title}</label>;
+              return section && <label key={id}><input type="checkbox" checked={!isOff(section)} onChange={() => toggle(id)} /> {say ? say(section.title) : section.title}</label>;
             })}
             {differs && report?.sections.some(({ id }) => id === "map") && <label title="The map holds the steps that can be read on a page; tick this to take the Process map as you set it there, with its steps and paths">
               <input type="checkbox" checked={viewMap} onChange={() => setViewMap(!viewMap)} /> Map as set on the Process map view</label>}
@@ -207,13 +223,13 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
           <button type="button" className="btn-open" disabled={unready || Boolean(state?.busy)} onClick={() => void write("docx")} title="A Word document (.docx) with headings, tables and charts, to edit or paste from">{state?.busy === "docx" ? "Writing…" : "Download for Word"}</button>
           <button type="button" className="btn-ghost" disabled={unready || Boolean(state?.busy)} onClick={() => void write("pptx")} title="A presentation (.pptx) with a slide for each part of the report: its tables, lists, charts, titles and the boxes and arrows of the process map can be edited">{state?.busy === "pptx" ? "Writing…" : "Download for PowerPoint"}</button>
           <button type="button" className="btn-ghost" disabled={unready || Boolean(state?.busy)} onClick={() => void write("short")} title="A presentation (.pptx) of a few slides to show: the key figures, the process map, and a slide for each main finding with its sentence as the title and a chart of its figures">{state?.busy === "short" ? "Writing…" : "Short presentation"}</button>
-          <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && printReport(report)} title="Opens the browser's print dialog, which also saves as PDF">Print or save as PDF</button>
-          <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && downloadBlob(new Blob([reportHtml(report)], { type: "text/html;charset=utf-8" }), `${file}.html`)} title="One file that opens in any browser">Download as web page</button>
-          {findings && report && !unready && report.sections.length > 0 && <TableExport copy={false} names={{ excel: "Figures for Excel" }} file={`${file} - figures`} label="the figures behind the report, every row of them" cover={(tables) => figuresCover(report, tables, findings.workingHours)}
+          <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && printReport(reportIn(report, say))} title="Opens the browser's print dialog, which also saves as PDF">Print or save as PDF</button>
+          <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && downloadBlob(new Blob([reportHtml(reportIn(report, say))], { type: "text/html;charset=utf-8" }), `${file}.html`)} title="One file that opens in any browser">Download as web page</button>
+          {findings && report && !unready && report.sections.length > 0 && <TableExport copy={false} names={{ excel: "Figures for Excel" }} file={`${file} - figures`} label="the figures behind the report, every row of them" cover={(tables) => coverIn(figuresCover(report, tables, findings.workingHours), say)}
             tables={function* () {
               const sheets = yield* reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)));
               const all = own && !off.has("tables") ? yield* answerSlices(tables, ownTables) : null;
-              return [...[...sheets, ...(remedied && remediesPart && !off.has("remedies") ? [...(since?.length ? [sinceSheet(since, sinceTold)] : []), remediesSheet(remedied)] : []), ...asking.flatMap(({ tables: own }) => own)].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
+              return [...[...sheets, ...(remedied && remediesPart && !off.has("remedies") ? [...(since?.length ? [sinceSheet(since, sinceTold)] : []), remediesSheet(remedied)] : []), ...asking.flatMap(({ tables: own }) => own)].map((sheet) => sheetIn({ ...sheet, about: sheetWords(sheet) }, say)), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
             }} />}
         </div>
         {usual.waiting && report && <p className="filters-hint" role="status">Checking the cases against {usual.title === "Cases against the model" ? "the model" : "the usual way"}… The report can be downloaded once it is done.</p>}
@@ -226,7 +242,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
       {!ready ? <TraceLoadNote load={load} cases={data.trace_count} />
         : !report && <p className="empty-note" role="status">{begun ? "Writing the rest of the report…" : "Writing the report…"}</p>}
       {report && many && <TooManySteps data={data} />}
-      {(report ?? begun) && <Paper report={(report ?? begun)!} />}
+      {shown && <Paper report={shown} />}
     </>
   );
 }

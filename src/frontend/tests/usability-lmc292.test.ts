@@ -29,7 +29,7 @@ describe("round LM-C292: a workbook that is sent on says what it is", () => {
       ["Approvals: process report"],
       ["Log", "approvals.csv · January to June 2025"], ["", "A part of the log: 12 of 40 cases, Amount of 1,000 EUR or more."],
       ["Notes", "For Monday.\nWaits first."], ["", "Then the rest & <all>"],
-      ["In short", "Cases wait 3 days for “CFO”."],
+      ["In short", "12 cases, 2.5 days typical case duration."], ["", "Cases wait 3 days for “CFO”."],
       ["How to read it", "Durations are in hours: 24 are a day, 168 a week."], ["", "Median and typical both mean the one in the middle: half are below it, half above."], ["", "“Beyond chance” is yes where a difference is larger than luck alone would make it."],
       ["Sheet", "What it holds", "Rows"], ["Waits", "Where the time goes", "2"], ["Bob's “About”  a b", "", "1"], ["About 2", "", "0"],
     ]);

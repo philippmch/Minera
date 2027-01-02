@@ -134,7 +134,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
   if (typeof value.version !== "number" || value.version > VERSION) return { error: "it was saved by a newer version of Minera. Update Minera, or extract the log from it and open that file." };
   const options = <T>(entry: unknown) => isPlain(entry) && Object.keys(entry).length ? entry as T : undefined;
   const hours = isPlain(value.workingHours) && typeof value.workingHours.text === "string" ? { on: value.workingHours.on === true, text: value.workingHours.text, ...(value.workingHours.everyDay === true ? { everyDay: true } : {}) } : null, calendar = readCalendar(value.calendar);
-  const words = isPlain(value.report) ? { title: text(value.report.title) ?? null, notes: text(value.report.notes) ?? "" } : null;
+  const words = isPlain(value.report) ? { title: text(value.report.title) ?? null, notes: text(value.report.notes) ?? "", ...(text(value.report.caseName) !== undefined ? { caseName: text(value.report.caseName)! } : {}) } : null;
   const readPick = (entry: unknown): FilePick | undefined => {
     if (!isPlain(entry)) return undefined;
     const sheet = text(entry.sheet), list = text(entry.list), encoding = text(entry.encoding);

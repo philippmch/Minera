@@ -1473,6 +1473,18 @@ export function inShortSoFar(found: ReportFindings, before: readonly SummaryItem
   return [...stay, ...inShort(f).shown.filter((item) => (kinds.has(item.at!.kind) || beside.some((own) => written(own) === written(item))) && !there.has(written(item)))].slice(0, Math.max(MOST_SO_FAR, stay.length));
 }
 
+/**
+ * Round LM-C380: below the figures a report begins with, what they are of: somebody who was sent the file never saw the log, and "31 days
+ * typical case duration" says neither what a case is nor that half of them take longer. `column`: the one the cases were read from.
+ */
+export function readingNote(section: ReportSection, f: Pick<ReportFindings, "summary" | "reached" | "booked">, column: string | undefined): ReportSection {
+  const at = section.id === "summary" ? section.blocks.findIndex(({ kind }) => kind === "figures") : -1;
+  if (at < 0) return section;
+  const named = column && !/^case(?:[ _:.-]?(?:id|concept:name))?$/iu.test(column.trim()), timed = f.summary !== null && f.summary.max > 0 && !f.booked?.noProcess, whole = timed && !f.reached;
+  const text = [named ? `Each case is one “${column.trim()}”${whole ? ", timed from its first step to its last" : ""}.` : whole ? "Each case is timed from its first step to its last." : "", timed ? "“Typical” is the one in the middle: half of them take less, half take longer." : ""].filter(Boolean).join(" ");
+  return text ? { ...section, blocks: [...section.blocks.slice(0, at + 1), { kind: "text", small: true, text: [text] }, ...section.blocks.slice(at + 1)] } : section;
+}
+
 /** The sections that stand before everything is worked out (firstFindingSlices). */
 const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", "variants", "durations", "steps"]);
 /** Round ND: those sections and (round NF) the further ones complete by now, the summary with its figures but without what is still to be found. */
@@ -1486,10 +1498,32 @@ const SHORT_ENOUGH = 16, WORTH_A_LIST = 4;
  * Event log opens with comes first there now, with the log's figures; the rest of what was found stands below it under a heading.
  */
 export function summaryBlocks(items: readonly SummaryItem[], opened: readonly SummaryItem[]): ReportBlock[] {
+  if (!items.length) return [];
+  const parted = partedBlocks(items, opened);
+  if (parted) return parted;
   const whole: ReportBlock[] = [{ kind: "list", items: items.map(({ text }) => text) }];
   if (items.length <= SHORT_ENOUGH) return whole;
   const written = ({ text }: SummaryItem) => JSON.stringify(text), shown = new Set(opened.map(written)), first = items.filter((item) => item.at === null || shown.has(written(item))), rest = items.filter((item) => !first.includes(item));
   return rest.length < WORTH_A_LIST ? whole : [{ kind: "list", items: first.map(({ text }) => text) }, ...alsoFound(rest)];
+}
+
+/** Round LM-C380: so many lines, and so many of them that stand out, for headings of their own. */
+const FOR_PARTS = 8, FEWEST_APART = 2;
+/**
+ * Round LM-C380: as on the Event log, what stands out comes first and how the process usually goes below it. Whoever was sent the report read one
+ * list of seventeen lines, in which the second finding came after the total of the fees and the way the cases end.
+ */
+function partedBlocks(items: readonly SummaryItem[], opened: readonly SummaryItem[]): ReportBlock[] | null {
+  const { usual, apart } = inShortParts(opened), list = (own: readonly SummaryItem[]): ReportBlock[] => own.length ? [{ kind: "list", items: own.map(({ text }) => text) }] : [];
+  if (items.length < FOR_PARTS || apart.length < FEWEST_APART || !usual.length) return null;
+  const written = ({ text }: SummaryItem) => JSON.stringify(text), shown = new Set(opened.map(written)), from = items.findIndex(({ at }) => at !== null), facts = items.slice(0, from), said = apart.map(({ text }) => plainText(text)).join("\n");
+  // What is told of the same values and steps once more ("Cases going through “x” take longer", where those of the ward that all go there do) stands in its own section.
+  const again = ({ at, text }: SummaryItem): boolean => {
+    const names = plainText(text).match(/“[^”]*”/gu) ?? [], bold = text.flatMap((run) => typeof run === "string" || /“|^[\d<]/u.test(run.b) ? [] : [run.b]);
+    return at !== null && names.length > 0 && [...names, ...bold].every((name) => said.includes(name));
+  };
+  const rest = items.slice(from).filter((item) => !shown.has(written(item)) && !again(item));
+  return [...list(facts), { kind: "subheading", text: "What stands out" }, ...list(apart), { kind: "subheading", text: "How it usually goes" }, ...list(usual), ...(rest.length ? alsoFound(rest) : [])];
 }
 
 /**
@@ -1536,7 +1570,8 @@ export function reportSections(found: ReportFindings): ReportSection[] {
       ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: f.reached.name === null ? "typically until they are over" : `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: soFar(f) ? "typical duration so far" : "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
-    ...summaryBlocks(summaryItems(f), inShort(f).shown),
+    // Round LM-C380: its first line says once more how many cases and events there are, and from when to when.
+    ...summaryBlocks(summaryItems(f).slice(1), inShort(f).shown),
   ]);
 
   if (f.map) add("map", [
@@ -1763,13 +1798,16 @@ const toldOfThen = (combined: ReportFindings["combined"], { step, then, people }
 /** Round LM-C112: what systems do of each step, those most left to people first. */
 function systemBlocks(f: ReportFindings): ReportBlock[] {
   if (!f.systems) return [];
-  const { work, named, outsiders } = f.systems, said = handWords(work), names = f.data.activities.map((activity) => activity.name), shown = work.steps.slice(0, ROWS);
+  const { work, named, outsiders } = f.systems, said = handWords(work), names = f.data.activities.map((activity) => activity.name);
+  // Round LM-C380: ten lines of "0, 0, 0%" are no news: only the steps somebody else does as well, or that are all staff does of a case.
+  const mixed = work.steps.filter(({ system, outside, nobody, only }) => system + outside + nobody + only > 0), shown = mixed.slice(0, ROWS);
   return [
     { kind: "subheading", text: "People and systems" },
     { kind: "list", items: systemSentences(work, named, names, f.duration, outsiders) },
-    { kind: "table", columns: [{ header: "Step" }, { header: `By ${said.people}`, right: true }, { header: "By systems", right: true }, ...(work.outside ? [{ header: "By people outside", right: true }] : []), { header: "Systems' share", right: true }, { header: `Cases ${said.people} did only this step of`, right: true }],
-      rows: shown.map(({ step, people, system, outside, nobody, only }) => [names[step], count(people), count(system), ...(work.outside ? [count(outside)] : []), shareCell(system, people + system + outside + nobody), only ? count(only) : "–"]) },
-    ...(work.steps.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} steps ${said.people} do most often, of ${count(work.steps.length)}.`] }] : []),
+    ...(shown.length ? [{ kind: "table" as const, columns: [{ header: "Step" }, { header: `By ${said.people}`, right: true }, { header: "By systems", right: true }, ...(work.outside ? [{ header: "By people outside", right: true }] : []), { header: "Systems' share", right: true }, { header: `Cases ${said.people} did only this step of`, right: true }],
+      rows: shown.map(({ step, people, system, outside, nobody, only }) => [names[step], count(people), count(system), ...(work.outside ? [count(outside)] : []), shareCell(system, people + system + outside + nobody), only ? count(only) : "–"]) }] : []),
+    ...(mixed.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} steps ${said.people} do most often, of the ${count(mixed.length)} that are not done by ${said.people} alone.`] }]
+      : work.steps.length > mixed.length && mixed.length ? [{ kind: "text" as const, small: true, text: [`${work.steps.length - mixed.length === 1 ? "The other step is" : `The ${count(work.steps.length - mixed.length)} other steps are`} done by ${said.people} alone.`] }] : []),
   ];
 }
 

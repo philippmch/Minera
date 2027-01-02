@@ -136,6 +136,8 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
       if (full() && (all + after <= BOTTOM - TOP ? all + after : top + each.slice(from, from + 3).reduce((sum, height) => sum + height, 0)) > room()) further();
       let to = from, height = top;
       while (to < rows.length && (to === from || height + each[to] <= room())) height += each[to++];
+      // Round LM-C380: nor does one row or two go on alone: of ten paths nine stood on one slide and the tenth on the next.
+      for (const alone = rows.length - to; alone > 0 && rows.length - to < 3 && to - from > 5;) height -= each[--to];
       slide.shapes.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id()}" name="Table ${id()}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${frame(LEFT, slide.y, widths.reduce((sum, width) => sum + width, 0), height, "p")}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr${top ? ` firstRow="1"` : ""}/><a:tblGrid>${widths.map((width) => `<a:gridCol w="${emu(width)}"/>`).join("")}</a:tblGrid>${top ? line(head, top, "head") : ""}${rows.slice(from, to).map((row, at) => line(row, each[from + at], "row")).join("")}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`);
       slide.y += height + GAP + 4;
       from = to;
@@ -198,7 +200,10 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
         case "text": return text(block.text, block.small === true, leadsOn(blocks, index) && blocks[index + 1].kind !== "subheading" ? least(blocks[index + 1], noted(blocks[index + 2])) : 0);
         case "subheading": {
           // Round LM-C365: a text below it may have two or three lines: counted as one, the heading stood alone at the foot of the slide before.
-          const next = blocks[index + 1], after = next?.kind === "text" ? Math.max(30, high(plain(next.text), next.small ? SMALL : BODY, WIDTH) + GAP) + least(blocks[index + 2]) : least(next, noted(blocks[index + 2]));
+          // Round LM-C380: nor does it stand there with two texts, and the table they are about on the next slide.
+          let to = index + 1, lines = 0;
+          for (let next = blocks[to]; next?.kind === "text"; next = blocks[++to]) lines += Math.max(30, high(plain(next.text), next.small ? SMALL : BODY, WIDTH) + GAP);
+          const next = blocks[index + 1], after = next?.kind === "text" ? lines + least(blocks[to]?.kind === "subheading" ? undefined : blocks[to]) : least(next, noted(blocks[index + 2]));
           under = "";
           const fresh = slide.y > TOP && 30 + after > room();
           under = block.text;

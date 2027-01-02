@@ -69,7 +69,6 @@ const many = (list: readonly string[], name: string) => list.filter((item) => it
 describe("round LM-C65: what the report says", () => {
   it("sums the log up in sentences", () => {
     expect(listOf(reportSections(findings()), "summary")).toEqual([
-      "40 cases with 130 events from 3 March 2025 to 15 April 2025, going through 3 different steps.",
       "Half the cases finish within 3 hours, nine in ten within 7.1 days; the longest took 7.1 days.",
       "75% of the cases take the most common path (Receive <order> → Check & pack → Ship); the others all take the same other path.",
       "25% of the cases do a step more than once, most often “Check & pack” (10 cases).",
@@ -248,8 +247,7 @@ describe("round LM-C65: dates far from all the others", () => {
 
   it("are said in the report", () => {
     const found = findings({ traces: far, data: { ...data, traces: far, trace_count: 100, event_count: 300 } });
-    expect(listOf(reportSections(found), "summary").slice(0, 2)).toEqual([
-      "100 cases with 300 events from 3 March 2025 to 23 April 2025, going through 3 different steps.",
+    expect(listOf(reportSections(found), "summary").slice(0, 1)).toEqual([
       "21 events are dated far from all the others: 31 December 9999 (20 events), 1 January 1900 (1). Their 21 cases read much too long."]);
   });
 

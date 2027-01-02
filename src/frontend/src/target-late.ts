@@ -193,9 +193,9 @@ const SAME = 0.02;
 /** Round LM-C286: " With Country “UK” 9% are late, with the others 41%." */
 export const lateWithText = (often: NonNullable<LateWhy["often"]>, { late, of, lateOthers, others } = often): ComparisonText[] =>
   [" With ", { b: oftenWords(often) }, ` ${shareText(late, of)} are late, with the others ${shareText(lateOthers, others)}.`, ...withinText(often)];
-/** Round LM-C288: " Of them it is 38% with Friedhof “Südfriedhof”, 9% without." */
+/** Round LM-C288: " Among them it is above all those with Friedhof “Südfriedhof”: 38%, the rest 9%." */
 export const withinText = ({ within }: NonNullable<LateWhy["often"]>): ComparisonText[] =>
-  within ? [` Of them it is ${shareText(within.late, within.of)} ${within.label === BY ? "where done by" : "with"} `, { b: within.label === BY ? within.value : oftenWords(within) }, `, ${shareText(within.lateOthers, within.others)} ${within.label === BY ? "else" : "without"}.`] : [];
+  within ? [` Among them it is above all those ${within.label === BY ? "done by" : "with"} `, { b: within.label === BY ? within.value : oftenWords(within) }, `: ${shareText(within.late, within.of)}, the rest ${shareText(within.lateOthers, within.others)}.`] : [];
 
 /** What the cases late for a target have in common, or null while too few are late (or in time) to tell. */
 export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: SpanMeasure): Slices<LateWhy | null> {

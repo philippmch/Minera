@@ -1040,8 +1040,8 @@ export const furtherStep = (item: OutcomeStandOut, activities: readonly string[]
   if (neverCome(item) && further.held * others < further.othersHeld * cases) return `; and ${shareOfCases(cases - further.held, cases)} never come to “${activities[further.twin ?? further.step]}”, ${shareOfCases(others - further.othersHeld, others)} of the others`;
   return `; and ${shareOfCases(further.held, cases)} ${comesTo(activities, further)}, ${shareOfCases(further.othersHeld, others)} of the others`;
 };
-/** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
-export const whereWords = ({ within }: Pick<OutcomeStandOut, "within">): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
+/** "Above all with Trade “Plumbing”: 34% against 9% of the others there; elsewhere 10% against 9%.", or nothing. */
+export const whereWords = ({ within }: Pick<OutcomeStandOut, "within">): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)} against ${shareText(within.there.othersHeld, within.there.others)} of the others there; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
 /** Round LM-C213: "100% of the cases with Zahlart “Lastschrift” do “Zahlung eingegangen” before “1. Mahnung”" was of the 12% that are reminded at all: where many have not both steps it says of which it is told. */
 const MOST_HAVE_BOTH = 0.8;

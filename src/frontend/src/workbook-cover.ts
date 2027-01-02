@@ -112,7 +112,7 @@ const plain = (text: readonly ReportText[]): string => withUnits(text.map((part)
 /** The first page of the report's figures: what the report says of itself, what was noted, and "In short"; `workingHours` as the report names them. */
 export function figuresCover(report: Report, tables: readonly SheetTable[], workingHours: string | null): WorkbookCover {
   const [log, ...shown] = report.about.map(plain), blocks: readonly ReportBlock[] = report.sections.find(({ id }) => id === "summary")?.blocks ?? [];
-  const short = blocks.flatMap((block) => block.kind === "list" ? block.items.map(plain) : []);
+  const short = blocks.flatMap((block) => block.kind === "figures" ? [`${block.items.map(({ value, label }) => `${value} ${label}`).join(", ")}.`] : block.kind === "list" ? block.items.map(plain) : []);
   return { title: report.title, rows: [{ head: "Log", lines: [log, ...shown] }, { head: "Notes", lines: noteParagraphs(report.notes) }, { head: "In short", lines: short }, { head: "How to read it", lines: readLines(tables, workingHours) }] };
 }
 

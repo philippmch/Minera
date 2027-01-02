@@ -53,8 +53,8 @@ describe("round LM-C288: who of the kind that is late most often", () => {
     return inBrief(NAMES, cases);
   };
   const told = (lines: ReturnType<typeof burials>) => lines.find(({ line }) => /by their “?Burial due/.test(line))!;
-  it("is named, with how it is elsewhere", () => expect(told(burials((place) => place === "South" ? 0.38 : 0.09)).line).toMatch(/With Kind “Coffin” 1\d% are late, with the others 0%\. Of them it is [34]\d% with Cemetery “South”, \d% without\./));
-  it("and nowhere where they are late alike", () => { const { line } = told(burials(() => 0.17)); expect(line).toMatch(/With Kind “Coffin” 1\d% are late/); expect(line).not.toContain("Of them"); });
+  it("is named, with how it is elsewhere", () => expect(told(burials((place) => place === "South" ? 0.38 : 0.09)).line).toMatch(/With Kind “Coffin” 1\d% are late, with the others 0%\. Among them it is above all those with Cemetery “South”: [34]\d%, the rest \d%\./));
+  it("and nowhere where they are late alike", () => { const { line } = told(burials(() => 0.17)); expect(line).toMatch(/With Kind “Coffin” 1\d% are late/); expect(line).not.toContain("Among them"); });
   it("and the late ones can be kept from there", () => { const { line, kept } = told(burials(() => 0.17)); expect(line).toContain(`${kept!.count} are late`); });
 });
 

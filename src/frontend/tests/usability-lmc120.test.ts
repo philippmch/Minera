@@ -194,7 +194,7 @@ describe("where the cases of a value take longer", () => {
     const { there, elsewhere } = placed[0].within!;
     expect(there.median / there.othersMedian).toBeGreaterThan(1.8);
     expect(Math.abs(elsewhere.median / elsewhere.othersMedian - 1)).toBeLessThan(0.15);
-    expect(whereLongerWords(placed[0].within, hours)).toMatch(/^Above all with (Site|Specialty) “\w+”: \d+ h, the others there \d+ h; elsewhere \d+ h and \d+ h$/);
+    expect(whereLongerWords(placed[0].within, hours)).toMatch(/^Above all with (Site|Specialty) “\w+”: \d+ h against \d+ h for the others there; elsewhere \d+ h against \d+ h$/);
     // What is so everywhere has no place.
     expect(found.find((item) => item.label.startsWith("Priority"))!.within).toBeUndefined();
     expect(waitStandOutTable(found, names).columns.map((column) => column.header)).toContain("Where");

@@ -80,7 +80,7 @@ describe("tools too old for a repair", () => {
 });
 
 it("both ways alike are said once", () => {
-  expect([bothWays("4 days", "4 days"), bothWays("4 days", "5 days")]).toEqual(["4 days either way", "4 days and 5 days"]);
+  expect([bothWays("4 days", "4 days"), bothWays("4 days", "5 days")]).toEqual(["4 days either way", "4 days against 5 days"]);
   const beside = (held: number, othersHeld: number) => ({ held, cases: 100, othersHeld, others: 100 });
   expect(whereWords({ within: { label: "Channel “Fax”", there: beside(60, 11), elsewhere: beside(11, 11) } } as unknown as OutcomeStandOut)).toMatch(/elsewhere 11% either way/);
 });
