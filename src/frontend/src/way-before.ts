@@ -14,16 +14,18 @@ const FEWEST = 20, OTHERS = 5, BESIDE = 0.5, LEFT = 0.5;
  */
 export function saidByWayBefore({ names, offsets, steps }: Pick<FlatCases, "names" | "offsets" | "steps">, cases: ArrayLike<number>, at: ArrayLike<number>, own: ArrayLike<number>, does: ArrayLike<number>, but = -1): boolean {
   // By step: the cases told of and the others that had been through it, and how many of either go on so.
-  const width = names.length, came = new Float64Array(4 * width), all = [0, 0, 0, 0], seen = new Int32Array(width);
+  const width = names.length, came = new Float64Array(4 * width), straight = new Float64Array(4 * width), twoBefore = new Float64Array(4 * width), all = [0, 0, 0, 0], seen = new Int32Array(width);
   for (let place = 0; place < cases.length; place++) {
     const side = own[place] ? 0 : 2, done = does[place] ? 1 : 0;
     all[side]++; all[side + 1] += done;
     for (let event = offsets[cases[place]]; event < at[place]; event++) if (seen[steps[event]] !== place + 1) { seen[steps[event]] = place + 1; came[4 * steps[event] + side]++; came[4 * steps[event] + side + 1] += done; }
+    for (const [back, counts] of [[1, straight], [2, twoBefore]] as const) if (at[place] - back >= offsets[cases[place]]) { const step = steps[at[place] - back]; counts[4 * step + side]++; counts[4 * step + side + 1] += done; }
   }
   const gap = all[1] / all[0] - all[3] / all[2];
-  for (let step = 0; step < width; step++) {
+  // Round TA: or the step they came straight from, or the one before that: "12% of the cases with “Invoice matched” between 22:00 and 7:00 lose their discount, 2% of the others" were those that had waited for the goods, which are booked from six on.
+  for (const counts of [came, straight, twoBefore]) for (let step = 0; step < width; step++) {
     if (step === but) continue;
-    const through = [0, 1, 2, 3].map((part) => came[4 * step + part]), without = through.map((count, part) => all[part] - count);
+    const through = [0, 1, 2, 3].map((part) => counts[4 * step + part]), without = through.map((count, part) => all[part] - count);
     if (through[0] + through[2] < FEWEST || without[0] + without[2] < FEWEST) continue;
     let beside = 0, more = 0;
     for (const [cases, held, others, othersHeld] of [through, without]) if (others >= OTHERS) { beside += cases; more += held - cases * othersHeld / others; }

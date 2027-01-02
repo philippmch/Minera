@@ -215,7 +215,14 @@ function* findFew(traces: readonly Trace[], { table, running }: LogCases, breakd
       const all = new Float64Array(values.length), few = new Float64Array(values.length), rest = new Float64Array(values.length);
       let any = 0;
       for (let index = 0; index < size; index++) if (stand[index] && of[index] >= 0) { any++; all[of[index]]++; if (own[item.column.of[index]]) few[of[index]]++; else if (stand[index] === 2) rest[of[index]]++; }
-      return values.some((_, kind) => few[kind] >= OF_ONE_KIND * item.shares.cases && all[kind] <= MOST_OF_ALL * any && (rest[kind] >= AS_OFTEN * item.shares.held / item.shares.cases * (all[kind] - few[kind]) || few[kind] >= MOST_OF_KIND * all[kind]));
+      return values.some((_, kind) => few[kind] >= OF_ONE_KIND * item.shares.cases && all[kind] <= MOST_OF_ALL * any && (rest[kind] >= AS_OFTEN * item.shares.held / item.shares.cases * (all[kind] - few[kind]) || few[kind] >= MOST_OF_KIND * all[kind] || luckyThere(kind, rest[kind] / (all[kind] - few[kind]))));
+      /** Round TA: only suppliers of raw materials grant a discount that can be lost; among these alone, four of whom lost three in a hundred where the others lost one and a half are what luck makes of two dozen. */
+      function luckyThere(kind: number, share: number): boolean {
+        const there = new Set<number>();
+        for (let index = 0; index < size; index++) if (stand[index] && of[index] === kind) there.add(item.column.of[index]);
+        const luck = Math.log(BY_LUCK / there.size);
+        return !(share > 0) ? false : item.few.filter((value) => luckOf(item.held[value], item.cases[value], Math.min(0.99, share)) < luck).length < FEW;
+      }
     });
     if (!ofKind) kept.push(item);
     yield;

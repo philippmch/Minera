@@ -26,7 +26,8 @@ export interface LastOne { step: number; cases: number; median: number; each: nu
 export interface LastWith { label: string; value: string; cases: number; last: number; each: number; others: { cases: number; last: number; each: number }; }
 export interface LastOfSeveral { to: number; /** The cases that come to the step after two or more of them, and how long they take in all on average. */ cases: number; took: number; /** The one that costs most first. */ from: readonly LastOne[];
   /** Round SW: the steps of `from` only some cases have, and all cases that come to the step. */ some?: readonly number[]; all?: number; /** Round SW: whose cases wait for the first one far longer than the others. */ most?: LastWith;
-  /** Round SY: and it comes so many days after this step at the earliest (waiting-period.ts). */ period?: Pick<WaitingPeriod, "from" | "days">; }
+  /** Round SY: and it comes so many days after this step at the earliest (waiting-period.ts). */ period?: Pick<WaitingPeriod, "from" | "days">;
+  /** Round TA: most of the wait for the last one goes by before this step, with which its own way begins. */ begins?: number; }
 
 /** The steps that wait for several others, those where the last one costs the cases most first. */
 export function lastOfSeveralSlices(table: FlatCases, measure: SpanMeasure, clock: LogClock = UTC_CLOCK): Slices<LastOfSeveral[]> {
@@ -40,7 +41,7 @@ function* lastOnes(table: FlatCases, measure: SpanMeasure, clock: LogClock): Sli
   for (const { to, from, some } of joins) {
     // Round SY: whatever comes before the neighbours' two weeks are over is not what the case was waiting for.
     const period = periods.find((item) => item.to === to);
-    const place = new Int32Array(names.length).fill(-1), own = from.map(() => ({ waits: numberList(), ids: placeList() })), done = new Float64Array(from.length);
+    const place = new Int32Array(names.length).fill(-1), own = from.map(() => ({ waits: numberList(), ids: placeList(), since: numberList() })), done = new Float64Array(from.length);
     from.forEach((step, at) => { place[step] = at; });
     // Round SW: whether it is asked of a case, and which of the steps it has.
     const held = new Uint8Array(ids.length);
@@ -59,14 +60,27 @@ function* lastOnes(table: FlatCases, measure: SpanMeasure, clock: LogClock): Sli
       const first = offsets[index], end = offsets[index + 1] - 1, began = starts && starts[first] <= ends[first] ? starts[first] : ends[first];
       held[index] = 1; cases++; took += ends[end] > began ? measure(began, ends[end]) : 0;
       // Two that come at once wait for neither.
-      if (done[last] > before) { own[last].waits.push(measure(before, done[last])); own[last].ids.push(index); }
+      if (done[last] > before) { own[last].waits.push(measure(before, done[last])); own[last].ids.push(index); own[last].since.push(before); }
     } });
     if (!cases) continue;
     const ones = own.map(({ waits, ids: last }, at) => { const sorted = ascending(waits.all()); return { at, step: from[at], cases: sorted.length, median: sorted.length ? middleOf(sorted) : 0, each: sorted.reduce((sum, wait) => sum + wait, 0) / cases, ids: last.all() }; }).sort((a, b) => b.each - a.each || a.step - b.step);
-    const first = own[ones[0].at], most = ones[0].cases ? yield* mostOfAll(table, ones[0].step, held, first.ids.all(), first.waits.all(), NOTABLE * took / cases) : undefined;
-    out.push({ to, cases, took: took / cases, from: ones.map(({ at: _, ...one }) => one), ...(some ? { some } : {}), all, ...(most ? { most } : {}), ...(period ? { period: { from: period.from, days: period.days } } : {}) });
+    const first = own[ones[0].at], most = ones[0].cases ? yield* mostOfAll(table, ones[0].step, held, first.ids.all(), first.waits.all(), NOTABLE * took / cases) : undefined, begins = ones[0].cases ? beginsLate(table, from, ones[0].step, first.ids.all(), first.since.all(), first.waits.all(), measure) : undefined;
+    out.push({ to, cases, took: took / cases, from: ones.map(({ at: _, ...one }) => one), ...(some ? { some } : {}), all, ...(most ? { most } : {}), ...(period ? { period: { from: period.from, days: period.days } } : {}), ...(begins === undefined ? {} : { begins }) });
   }
   return out.sort((a, b) => b.from[0].each * b.cases - a.from[0].each * a.cases);
+}
+
+/** Round TA: the part of the cases that must come to a step meanwhile, and of the wait that must be over by then. */
+const MEANWHILE = 0.75, MOST_OF_IT = 0.6;
+/**
+ * Round TA: "“Invoice entered” is the last of them in 85% of the cases, typically 4 days after the goods" read as if whoever enters invoices took four days: for all but hours of these the invoice had not come in yet. The first
+ * step cases come to between the others and the last one, where most of the wait is over by then.
+ */
+function beginsLate({ offsets, steps, ends, names }: FlatCases, from: readonly number[], last: number, ids: Int32Array, since: Float64Array, waits: Float64Array, measure: SpanMeasure): number | undefined {
+  const held = new Int32Array(names.length), gone = new Float64Array(names.length), seen = new Int32Array(names.length).fill(-1);
+  ids.forEach((index, at) => { for (let event = offsets[index]; event < offsets[index + 1] && steps[event] !== last; event++) if (ends[event] > since[at] && seen[steps[event]] !== at) { const step = steps[event]; seen[step] = at; held[step]++; gone[step] += measure(since[at], ends[event]); } });
+  const all = waits.reduce((sum, wait) => sum + wait, 0), [first] = names.map((_, step) => step).filter((step) => !from.includes(step) && held[step] >= MEANWHILE * ids.length && gone[step] >= MOST_OF_IT * all).sort((a, b) => gone[a] - gone[b]);
+  return first;
 }
 
 /** Round SW: how many times as much waiting for the last one must cost the cases with a value as the others; what part of how long cases take it must be more; and the cases on each side, at least. */
@@ -105,12 +119,14 @@ export const toldLast = (found: readonly LastOfSeveral[]): LastOfSeveral[] => fo
 
 const listed = (words: readonly string[]) => words.length < 3 ? words.join(" and ") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 /** "“Underwriting started” waits for “Title report received”, “Income verified” and “Appraisal received”, which are done side by side. In 52% of the cases “Appraisal received” is the last of them, typically 1.9 days after the others: with it as soon as they are, cases would go on 1.1 days sooner on average." */
-export function lastOfSeveralSentence({ to, cases, from, some = [], all = cases, most: whose, period }: LastOfSeveral, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+export function lastOfSeveralSentence({ to, cases, from, some = [], all = cases, most: whose, period, begins }: LastOfSeveral, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const [most] = from, named = (which: (step: number) => boolean) => from.map(({ step }) => step).filter(which).sort((a, b) => a - b).map((step) => `“${names[step]}”`), always = named((step) => !some.includes(step));
   // Round SW: what only some cases have. Where one step is left that all have, only those wait for the last of several.
   const few = some.length > 0 && always.length === 1, last: ComparisonText = { b: `“${names[most.step]}” is the last of them in ${shareText(most.cases, cases)} of the cases` };
   const with_: ComparisonText[] = whose ? [" With ", { b: `${whose.label} “${whose.value}”` }, ` it is in ${shareText(whose.last, whose.cases)}, which costs them ${duration(whose.each)} on average, the others ${duration(whose.others.each)}.`] : [];
   const days = period ? `, and until ${period.days} days after “${names[period.from]}” are over` : "";
+  // Round TA: what the last one itself waited for.
+  if (begins !== undefined) with_.unshift(` Most of that time goes by before “${names[begins]}”.`);
   if (few) return [`“${names[to]}” waits for ${always[0]} and, in ${shareText(cases, all)} of the cases, for ${listed(named((step) => some.includes(step)))} as well${days}. Of these `, { b: `“${names[most.step]}” is the last in ${shareText(most.cases, cases)}` }, `, typically ${duration(most.median)} after the ${from.length > 2 ? "others" : "other one"}: if it were there as soon, they would go on ${duration(most.each)} sooner on average.`, ...with_];
   return [`“${names[to]}” waits for ${listed(always)}${some.length ? `, and some cases for ${listed(named((step) => some.includes(step)))} as well` : ""}, which go on side by side${days}. `, last, `, typically ${duration(most.median)} after the others: if it were there as soon as they are, cases would go on ${duration(most.each)} sooner on average.`, ...with_];
 }

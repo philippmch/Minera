@@ -6,6 +6,7 @@
 // middle one of each.
 import type { SpanMeasure } from "./attribute-breakdown";
 import { errorsAmong } from "./chance";
+import { waitsOf } from "./combined-causes";
 import { meansDiffer } from "./compare";
 import { FEWEST, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
@@ -28,6 +29,9 @@ const apart = (errors: number) => (a: Figures, b: Figures) => Math.abs(a.mean - 
 
 /** Round SY: up to this part of a period's cases may still be open for it to show that the waits are as before again: as many of these as usually come there are counted as one of the slowest. */
 const STILL_OPEN = 0.5;
+
+/** Round TA: the part of the cases with both steps that go straight from the one to the other, above which these stand for all; and how many times as much longer the others must make it. */
+const NEARLY_ALL = 0.9, MORE = 1.1;
 
 interface Found { one: number; part: LogPart | null; run: Run; /** Round SY: the change it is told instead of. */ instead?: ValueChange; }
 
@@ -58,12 +62,12 @@ export function* waitSpellSlices(cases: Pick<LogCases, "table" | "running"> & Pa
   const without = (all: Sums, own: Sums): Sums => { const less = (key: keyof Sums) => numbersOf(Float64Array, all[key], (value, at) => value - own[key][at]); return { timed: less("timed"), sums: less("sums"), squares: less("squares") }; };
   const usableOf = (from: Tally, one: number) => periods.map((_, at) => at).filter((at) => from.timed[one * count + at] > 0 && from.open[one * count + at] < UNFINISHED * from.all[at]);
   const gapOf = (own: Sums, { within, around }: Run) => over(own, within).mean - over(own, around).mean;
-  const middleTimes = (one: number, members: Int32Array | null, sides: readonly (readonly number[])[], left?: Uint8Array): number[] => {
+  const middleTimes = (one: number, members: Int32Array | null, sides: readonly (readonly number[])[], left?: Uint8Array, /** Round TA: these times of each case instead. */ waited?: Float64Array | null): number[] => {
     const side = new Int16Array(count).fill(-1), lists: number[][] = sides.map(() => []);
     sides.forEach((places, at) => { for (const place of places) side[place] = at; });
     for (let place = 0; place < (members?.length ?? size); place++) {
       const index = members ? members[place] : place, at = of[index] < 0 ? -1 : side[of[index]];
-      if (at >= 0 && !left?.[index]) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) lists[at].push(numbers[next]);
+      if (at >= 0 && !left?.[index] && waited) { if (!Number.isNaN(waited[index])) lists[at].push(waited[index]); } else if (at >= 0 && !left?.[index]) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) lists[at].push(numbers[next]);
     }
     return lists.map((list) => list.length ? middleOf(ascending(list)) : NaN);
   };
@@ -108,14 +112,28 @@ export function* waitSpellSlices(cases: Pick<LogCases, "table" | "running"> & Pa
     if (left) for (const index of part.cases) left[index] = 1;
     yield* inChunks(size, (from, last) => { for (let index = from; index < last; index++) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) spent[index] = numbers[next]; });
     const beside = new Set(around);
+    // Round TA: in a storm ships lay off the port for so long that the papers were in before they were unloaded, so that the fewest of those that waited longest went straight from “Vessel arrived” to
+    // “Unloaded”: "typically spent 11 hours", where a container came ashore after 25. Then the whole time from the one to the other counts, whatever was done meanwhile.
+    const waited = value.from === null ? null : yield* anyWay(value.from, value.to);
+    if (waited) spent.set(waited);
     for (let index = 0; index < size; index++) if (!Number.isNaN(spent[index]) && (!left || left[index])) { if (inside.has(of[index])) { behind.push(index); timed[1]++; } else if (beside.has(of[index])) timed[0]++; }
-    const mean = middleTimes(one, members, [around, within]) as [number, number], each = middleTimes(one, members, periods.map((_, at) => [at])), counted = new Set(usableOf(members ? yield* tally(members) : whole, one));
-    const cases = numbersOf(Int32Array, count, () => 0);
-    for (let index = 0; index < size; index++) if (of[index] >= 0 && !Number.isNaN(spent[index]) && (!left || left[index])) cases[of[index]]++;
+    const mean = middleTimes(one, members, [around, within], undefined, waited) as [number, number], each = middleTimes(one, members, periods.map((_, at) => [at]), undefined, waited), counted = new Set(usableOf(members ? yield* tally(members) : whole, one));
+    const held = numbersOf(Int32Array, count, () => 0);
+    for (let index = 0; index < size; index++) if (of[index] >= 0 && !Number.isNaN(spent[index]) && (!left || left[index])) held[of[index]]++;
     out.push({ spent, ...(instead ? { instead } : {}), spell: {
-      group: part?.group ?? null, when: whenWords(within, periods), from: periods[within[0]].from!, cases: [timed[0], timed[1]], mean, others: left && middleTimes(one, null, [around, within], left) as [number, number], wait: value, reasons: [{ ...value, gap: mean[1] - mean[0] }],
-      periods: periods.map(({ name }, at) => ({ name: name.short, cases: cases[at], mean: each[at], usable: counted.has(at), within: inside.has(at) })), behind: Int32Array.from(behind), within, around,
+      group: part?.group ?? null, when: whenWords(within, periods), from: periods[within[0]].from!, cases: [timed[0], timed[1]], mean, others: left && middleTimes(one, null, [around, within], left, waited) as [number, number], wait: value, reasons: [{ ...value, gap: mean[1] - mean[0] }],
+      periods: periods.map(({ name }, at) => ({ name: name.short, cases: held[at], mean: each[at], usable: counted.has(at), within: inside.has(at) })), behind: Int32Array.from(behind), within, around,
     } });
+    /** How long each case took from the one step to the other, where many do something else meanwhile and the months are further apart so; else null. */
+    function* anyWay(from: number, to: number): Slices<Float64Array | null> {
+      const all = waitsOf(cases.table, from, to, measure, true);
+      yield;
+      let straight = 0, both = 0;
+      for (let index = 0; index < size; index++) if (!Number.isNaN(all[index]) && (!left || left[index])) { both++; if (!Number.isNaN(spent[index])) straight++; }
+      if (straight >= NEARLY_ALL * both) return null;
+      const [[usual, then], [usualAll, thenAll]] = [null, all].map((waited) => middleTimes(one, members, [around, within], undefined, waited));
+      return then > usual && thenAll * usual >= MORE * then * usualAll ? all : null;
+    }
   }
   return out;
 }

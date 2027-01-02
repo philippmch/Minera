@@ -21,8 +21,8 @@ import { onlyLate, onPlanSlices, onPlanTable } from "../on-plan";
 import { noProcess } from "../booked-hours";
 import { heldUpBeside, heldUpSlices, withoutHeldUp } from "../held-up";
 import { calledOffSlices, overdueSlices, ownDateSlices } from "../overdue";
-import { itsDaySlices, onRhythm, rhythmNote } from "../before-date";
-import { setDaySlices, withoutSetDays } from "../set-days";
+import { beforeTheirDay, itsDaySlices, onRhythm, rhythmNote } from "../before-date";
+import { setDaySlices, withoutSetDays, withoutWaitsFor } from "../set-days";
 import { standstillsKeptSlices, standstillSlices, standstillTable, withoutStandstillSpells } from "../standstills";
 import { queueTable, queueWaitSlices } from "../queue-waits";
 import { weekCountTableSlices, weekTable, weekUnits } from "../week-times";
@@ -212,9 +212,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C274: the cases of a kind still at a step the others go on from, and the steps on a few set days; what only follows from either is no change.
   const heldUp = useSliced(() => !inWhole || !endings || endings.stopped?.along || mostStop(endings.stopped) ? known(null) : heldUpSlices(inWhole, measure), [inWhole, endings, measure], small);
   const setDays = useSliced(() => cases && !noProcess(traces) ? setDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);
-  const changed = useMemo(() => { if (!setDays) return { periods: null, changes: null }; const own = withoutSetDays(periods, changes, setDays); const lasting = withoutHeldUp(own.changes, heldUp ?? []);
+  const changed = useMemo(() => { if (!setDays || !itsDays) return { periods: null, changes: null }; const own = withoutSetDays(periods, changes, setDays); const lasting = withoutHeldUp(withoutWaitsFor(own.changes, beforeTheirDay(itsDays)), heldUp ?? []);
     // Round RC: until it is known whether nobody did a step then, nothing is said of months in which cases waited for it.
-    return { ...own, changes: lasting?.spells?.length && !standstills && !(filtered && !whole) ? { ...lasting, spells: undefined } : withoutStandstillSpells(lasting, standstills ?? undefined) }; }, [periods, changes, setDays, heldUp, standstills, filtered, whole]);
+    return { ...own, changes: lasting?.spells?.length && !standstills && !(filtered && !whole) ? { ...lasting, spells: undefined } : withoutStandstillSpells(lasting, standstills ?? undefined) }; }, [periods, changes, setDays, itsDays, heldUp, standstills, filtered, whole]);
   // Round LM-C262: and the steps that came in while the log went on.
   const begun = useSliced(function* () { return cases && changes && !filtered ? newStepsBesides(yield* newStepSlices(cases), changes) : null; }, [cases, changes, filtered], small);
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);

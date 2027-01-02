@@ -38,7 +38,7 @@ import { everyTimeSlices, TimesByCase, withinRoundSlices } from "./every-time";
 import { parseBusinessHours, workingSeconds } from "./business-hours";
 import { kindColumns, NO_VALUE, saysOutcome, type CaseColumn } from "./case-columns";
 import { RUNNING } from "./case-target";
-import { itsDaySlices } from "./before-date";
+import { beforeTheirDay, itsDaySlices } from "./before-date";
 import { errorsAmong } from "./chance";
 import type { CombinedCause } from "./combined-causes";
 import { sharesApart, type ComparisonText } from "./compare";
@@ -679,7 +679,9 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     joinedTo(lead, item);
     return false;
   });
-  return [...ownDays, ...early, ...shown.map((item): WeekFinding => {
+  // Round TA: nor is it the weekday what is paid in the last run before it is due waits for.
+  const byDate = new Set(ownDays.length ? beforeTheirDay(yield* itsDaySlices(table, clock, measure)) : []);
+  return [...ownDays.filter((item) => item.kind !== "days" || !byDate.has(item.step)), ...early, ...shown.map((item): WeekFinding => {
     const { best: { window, cases, held }, asked, asked: { places, cases: of }, seconds, what } = item, rest = others.get(item);
     const own = (_: number, place: number) => inside(window, places[place]), base = { window, cases, ids: Int32Array.from(new Set(of.filter(own))), ...(item.office ? { dayHours: office!.dayHours } : {}) };
     if (what.kind === "step" && (what.next || what.instead !== undefined)) return { ...base, ids: Int32Array.from(new Set(of.filter((_, place) => inside(window, places[place]) && asked.does[place]))), ...what, held };

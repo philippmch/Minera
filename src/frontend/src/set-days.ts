@@ -118,6 +118,10 @@ export function withoutSetDays<P extends GroupOverview | null, C extends LogChan
   };
 }
 
+/** Round TA: nor the waits for a day the case names (before-date.ts): what is booked later is paid on the same day, and waits less for it. How long whole cases take is still told: they may have got other days. */
+export const withoutWaitsFor = <C extends LogChanges | null>(changes: C, steps: readonly number[]): C =>
+  changes && steps.length ? { ...changes, times: changes.times.filter(({ value }) => !(value.kind === "time" && steps.includes(value.to))) } as C : changes;
+
 const inWords = (days: SetDays["days"], of: number): string => { const words = days.map(({ day, cases }) => `${dayWords(day)}${days.length > 1 ? ` (${shareText(cases, of)})` : ""}`), last = words.length - 1; return last ? `${words.slice(0, last).join(", ")} and ${words[last]}` : words[0]; };
 const NUMBERS = ["", "one", "two", "three"];
 

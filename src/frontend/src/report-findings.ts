@@ -27,9 +27,9 @@ import { valueOriginSlices } from "./value-origins";
 import { waitsBehindSlices } from "./waits-behind";
 import { calledOffSlices, overdueSlices, ownDateSlices } from "./overdue";
 import { farAheadSlices } from "./far-ahead";
-import { itsDaySlices, onRhythm, shortBeforeSlices } from "./before-date";
+import { beforeTheirDay, itsDaySlices, onRhythm, shortBeforeSlices } from "./before-date";
 import { oneWaySlices } from "./one-way";
-import { setDaySlices, withoutSetDays } from "./set-days";
+import { setDaySlices, withoutSetDays, withoutWaitsFor } from "./set-days";
 import { comparisonTables } from "./compare";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
@@ -424,7 +424,7 @@ function* restSlices(request: ReportRequest, { asked, cases, breakdowns, amount,
     rules, ownApprovals, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
-  return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
+  return { found, changes: function* () { return withoutHeldUp(withoutWaitsFor(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, beforeTheirDay(itsDays)), heldUp); } };
 }
 
 /** Round LM-C236: how long the cases are in each phase set on Timing, apart from the rest, which is not worked out anew when the phases change. */
