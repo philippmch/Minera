@@ -167,7 +167,7 @@ import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./pr
 import { isObjectCentricFile, jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { fileMended, mendedNote, MendedTable, mendedText, orMended, TOO_MANY_VALUES, tooManyValuesMessage } from "./csv-mended";
 import { processPick } from "./program-logs";
-import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
+import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, leftOutText, openableLogFile, rolesOfFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
@@ -1083,7 +1083,13 @@ export default function App() {
         // Round LM-C112: the rows of cases that come back, where the file starts with the first steps of many.
         const guessRows = await rowsToGuessBy(file, names, csvDataRows(sample ?? "", file.size > 1 << 16, FIRST_ROWS).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), usedDelimiter ?? ",");
         if (!accepts()) return;
-        if (before && !before.chosen.made) {
+        // Round LM-C370: a log of R's bupaR says itself which column is which.
+        const said = before || compareNext.current ? undefined : rolesOfFile(file);
+        if (said && Object.values(said).every(name => !name || names.includes(name))) {
+          const roles = Object.fromEntries(Object.entries(said).filter(([, name]) => name)) as MineOptions;
+          options = {...options, ...roles};
+          miningOptions = {...miningOptions, ...roles};
+        } else if (before && !before.chosen.made) {
           const roles = Object.fromEntries(Object.entries(before.chosen.roles).filter(([, name]) => name)) as MineOptions;
           columnsAs = before.log;
           options = {...options, ...roles};
@@ -2627,10 +2633,7 @@ export default function App() {
       {source && !mining && shownTab === "log" && <ReadingNotes key={`notes${cacheGeneration.current}`}>
         {leftOutColumns(source.file).length > 0 && (
           <div className="lifecycle-steps-notice" role="status">
-            <p>
-              Left out of this Parquet file: {leftOutColumns(source.file).join(", ")}. These columns hold records or lists inside
-              lists or maps, which have no one value per event; save them as text columns to keep them.
-            </p>
+            <p>{leftOutText(source.file)}</p>
           </div>
         )}
         <TextEncodingNotice file={source.file} onOpen={file => loadFile(file)} />

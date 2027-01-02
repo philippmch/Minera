@@ -97,7 +97,7 @@ const NUMBER = /^-?\d+(\.\d+)?$/;
 
 /** What a row of the table is: "sales_orders_2024.csv" -> "Sales order", "Deliveries" -> "Delivery". */
 export function tableNoun(name: string): string {
-  const file = name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?/gi, "").replace(/^.*[/\\.]/, "");
+  const file = name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|accdb|accde|mdb|mde|rds|rda|rdata|sav|zsav|dta|dbf|feather|arrow|json|jsonl|ndjson)(\.gz)?/gi, "").replace(/^.*[/\\.]/, "");
   const sap = sapDocument(file);
   if (sap) return sap;
   // Round LM-C226: "PdM_failures": the last letter of a short name is no word.

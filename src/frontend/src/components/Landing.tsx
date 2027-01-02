@@ -118,7 +118,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
             <span className="with-finger">{picking ? "Choose another file" : "Choose an event log"}</span>
           </span>
           {!picking && <span className="landing-drop-sub">
-            <span className="with-mouse">or click to browse · </span>CSV, Excel, PDF, XES, JSON and more, also several files of one log at once
+            <span className="with-mouse">or click to browse · </span>CSV, Excel, Access, PDF, XES, JSON and more, also several files of one log at once
           </span>}
         </label>
         {!picking && (onOpenFolder || onPasteText) && <div className="landing-other-ways">
@@ -227,8 +227,8 @@ function WhatToOpen() {
         <details>
           <summary>All kinds of files</summary>
           <p>
-            Tables: CSV and text with any separator, Excel (.xlsx, .xls), .ods, Parquet, JSON, databases (SQLite, .sql dumps). Event
-            logs: XES, MXML, OCEL, exports of <code>minera_export</code>. Also program and web server logs, mailboxes (.mbox) and
+            Tables: CSV and text with any separator, Excel (.xlsx, .xls), .ods, Parquet, JSON, Word and PDF tables, databases
+            (Access, SQLite, .sql dumps, dBase), files of R, SPSS, Stata and Python (.rds, .sav, .dta, .feather). Event logs: XES, MXML, OCEL, exports of <code>minera_export</code>. Also program and web server logs, mailboxes (.mbox) and
             calendars (.ics), and a .zip of any of them. Several exports of one log, a file a month, say, open as one.
           </p>
         </details>

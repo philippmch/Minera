@@ -135,7 +135,7 @@ export const isOpenMarker = (name: string): boolean => /^~\$/.test(name);
 const isClutter = (entry: Named) =>
   /(^|\/)__MACOSX\//.test(entry.path) || entry.name.startsWith(".") || isOpenMarker(entry.name) || /^(thumbs\.db|desktop\.ini)$/i.test(entry.name);
 
-const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz|hl7)$/i;
+const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|accdb|accde|mdb|mde|rds|rda|rdata|sav|zsav|dta|dbf|feather|arrow|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz|hl7)$/i;
 /** Names that may hold a log, but just as often a read-me, metadata or a model: taken only when nothing else is a log. */
 const MAYBE_LOG = /\.(txt|json|xml|db|db3|sql|gz|html?|mht|mhtml)$/i;
 /** Round LM-C369: a list printed to a PDF or kept in a Word document; beside any of the others it is the manual. */
@@ -219,7 +219,7 @@ export function archivePickFile(archive: File, paths: readonly string[]): File {
 
 /** Round LM-C29: a table log (CSV, TSV, Excel, Parquet), as opposed to XES or object-centric. */
 export const isTableLogName = (name: string): boolean => kindOf(name) === "table";
-const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|pdf|docx)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : isProgramLogName(name) ? "lines" : isHl7Name(name) ? "messages" : isMailName(name) ? "mails" : isCalendarName(name) ? "calendar" : "other";
+const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|accdb|accde|mdb|mde|rds|rda|rdata|sav|zsav|dta|dbf|feather|arrow|pdf|docx)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : isProgramLogName(name) ? "lines" : isHl7Name(name) ? "messages" : isMailName(name) ? "mails" : isCalendarName(name) ? "calendar" : "other";
 /** "orders_2024-01.csv" and "orders_2024-02.csv": parts of one export, told by the same name apart from numbers. */
 const partKey = (name: string) => isHl7Name(name) ? "messages" : /\.eml$/i.test(name) ? "mails" : (isProgramLogName(name) ? name.replace(/\.gz$/i, "").replace(/([._-]\d[\d._-]*)+$/, "") : name).toLowerCase().replace(/\d+/g, "#");
 /** Logs all of one kind (tables or XES), which open together as one log. */

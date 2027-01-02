@@ -18,7 +18,7 @@ const SHORTEST = 3;
 
 export interface NamedTable { name: string; names: readonly string[]; called?: string }
 
-const rawWords = (name: string): string[] => name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/\\]/, "")
+const rawWords = (name: string): string[] => name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|accdb|accde|mdb|mde|rds|rda|rdata|sav|zsav|dta|dbf|feather|arrow|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/\\]/, "")
   .replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").split(/[^\p{L}\d]+/u).filter((word) => plain(word) !== "");
 /** The words of a table's name without those that say how its file came about, or that `shared` says every table has at that end. */
 function ownWords(name: string, shared: { first?: string; last?: string; lead?: number } = {}): string[] {

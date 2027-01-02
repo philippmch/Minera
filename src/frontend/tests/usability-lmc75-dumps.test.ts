@@ -77,7 +77,8 @@ ALTER TABLE ONLY public.history
   it("says why a file is none", async () => {
     await expect(openableLogFile(new File(["CREATE TABLE a(id int);"], "schema.sql"))).rejects.toThrow("holds no rows of a table");
     await expect(openableLogFile(new File(["PGDMP\u0001\u000e"], "shop.sql"))).rejects.toThrow("pg_restore");
-    await expect(openableLogFile(new File(["x"], "shop.accdb"))).rejects.toThrow("this database file cannot be opened directly");
+    await expect(openableLogFile(new File(["x"], "shop.bak"))).rejects.toThrow("this database file cannot be opened directly");
+    await expect(openableLogFile(new File(["x"], "shop.accdb"))).rejects.toThrow("this Access");
   });
 });
 

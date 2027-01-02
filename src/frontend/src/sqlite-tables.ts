@@ -337,7 +337,7 @@ function namesOf({ table, names, rows }: Loaded): { key: number; shown: string[]
   if (!rows.length || rows.length > NAMES_TABLE) return null;
   const stored = table.columns.filter((column) => column.stored), keys = stored.filter((column) => column.primaryKey).length;
   // Round LM-C86: a table made without naming its key ("CREATE TABLE statuses (id int, name varchar(30))") goes by its "id" or "status_id", another one on every row.
-  const own = [/^id$/i, new RegExp(`^${singular(plain(table.name))}(id|key|no|nr)$`, "i")].map((named) => stored.findIndex((column) => named.test(column.name) || named.test(plain(column.name)))).find((at) => at >= 0) ?? -1;
+  const own = [/^id$/i, new RegExp(`^${singular(plain(unmarked(table.name)))}(id|key|no|nr)$`, "i")].map((named) => stored.findIndex((column) => named.test(column.name) || named.test(plain(column.name)))).find((at) => at >= 0) ?? -1;
   const key = keys ? stored.findIndex((column) => column.primaryKey === 1) : own >= 0 && new Set(rows.map((row) => row[own])).size === rows.length ? own : -1;
   if (key < 0 || keys > 1) return null;
   // A table with dates of its own (orders, tickets) holds things that happen, not names.
@@ -360,6 +360,8 @@ function namesOf({ table, names, rows }: Loaded): { key: number; shown: string[]
   return null;
 }
 
+/** "tblStatus", "tbl_status": without the word for a table. */
+const unmarked = (name: string) => name.replace(/^tbl_?(?=\p{L})/iu, "");
 const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const singular = (word: string) => word.replace(/ies$/, "y").replace(/(ss|tus|x|ch|sh)es$/, "$1").replace(/([^s])s$/, "$1");
 
@@ -369,7 +371,7 @@ function showNames(tables: Loaded[]): { meanings: Map<Loaded, Array<ReadonlyMap<
   const byName = new Map(tables.map((loaded) => [loaded.table.name.toLowerCase(), loaded]));
   const known = new Map(tables.map((loaded) => [loaded, namesOf(loaded)] as const));
   const used = new Map<Loaded, string>();
-  const called = ({ table }: Loaded) => [singular(plain(table.name)), singular(plain(table.name.replace(/^[^_]+_/, "")))];
+  const called = ({ table }: Loaded) => [table.name, table.name.replace(/^[^_]+_/, ""), unmarked(table.name)].map((name) => singular(plain(name)));
   for (const loaded of tables) {
     const stored = loaded.table.columns.filter((column) => column.stored);
     stored.forEach((column, at) => {
@@ -430,7 +432,10 @@ const cell = (text: string) => /[",\r\n]/.test(text) || text !== text.trim() ? `
 /** The tables that are not a framework's own, and those with rows by the name they are shown and picked by. */
 export function countedTables(file: TableSource) {
   const kept = file.tables.filter((table) => !HOUSEKEEPING.test(table.name) && !isSignIn(table)), prefix = sharedPrefix(kept.map((table) => table.name).filter((name) => name !== "auth_user"));
-  const shownName = (table: DatabaseTable) => prefix && table.name.startsWith(prefix) ? table.name.slice(prefix.length) : table.name;
+  // Round LM-C370: Access's tables are often called "tblOrders", to be told from its queries and forms.
+  const own = (name: string) => prefix && name.startsWith(prefix) ? name.slice(prefix.length) : unmarked(name), taken = new Map<string, number>();
+  for (const { name } of kept) taken.set(own(name), (taken.get(own(name)) ?? 0) + 1);
+  const shownName = (table: DatabaseTable) => taken.get(own(table.name)) === 1 ? own(table.name) : table.name;
   return { kept, shownName, counted: kept.map((table) => ({ table, name: shownName(table), rows: file.count(table) })).filter(({ rows }) => rows > 0) };
 }
 

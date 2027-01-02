@@ -2,7 +2,7 @@
 // with zstd by default and browsers' DecompressionStream does not read it.
 // Frames without a dictionary only, which is what Parquet writers produce.
 
-const ERR = "damaged zstd data in the Parquet file";
+const ERR = "damaged zstd data in this file";
 
 /** Bits read forward, least significant first (FSE table descriptions). */
 class ForwardBits {

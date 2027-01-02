@@ -35,7 +35,7 @@ time.
 
 | Area | Included |
 | --- | --- |
-| Logs and models | CSV, XES and gzip XES import and export, Excel (.xlsx, .xls), OpenDocument (.ods), Word (.docx) and PDF tables, Parquet, MXML, SQLite databases and SQL dumps import; OCEL 2.0 as JSON, XML, SQLite and CSV; PNML, BPMN, PTML, POWL and DFG models |
+| Logs and models | CSV, XES and gzip XES import and export, Excel (.xlsx, .xls), OpenDocument (.ods), Word (.docx) and PDF tables, Parquet, MXML, SQLite and Microsoft Access databases, SQL dumps, and the files of R, SPSS, Stata, dBase and Arrow import; OCEL 2.0 as JSON, XML, SQLite and CSV; PNML, BPMN, PTML, POWL and DFG models |
 | Discovery | Alpha and Alpha+, Inductive, Heuristics, ILP, genetic, directly-follows graphs, POWL, Declare, Log Skeleton, footprints, transition systems, temporal profiles |
 | Conformance | Token-based replay; alignments on Petri nets, process trees and DFGs, including decomposed alignments; Declare, Log Skeleton and temporal-profile checks; rules in words (paid only after approved, entered and approved by different people, nothing twice) with the cases that break them; fitness, precision, generalisation and simplicity |
 | Performance and people | Timing and performance spectra, batches, resource profiles, social and organisational networks |

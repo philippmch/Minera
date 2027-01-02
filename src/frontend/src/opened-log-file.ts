@@ -91,6 +91,8 @@ import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { DUMP_LIMIT, readDump } from "./sql-dump";
 import { columnsOf, countedTables, databaseSheets, isOcelDatabase, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
 import { databaseView, databaseViews, preparedLog, type DatabaseView } from "./sqlite-views";
+import { isOtherProgramName, otherProgramEnding, otherProgramTables, tableCsvSlices } from "./other-programs";
+import { tableSource, type NamedRoles } from "./data-tables";
 import { isJsonRecordsName, jsonPick, jsonPickFile, isObjectCentricFile, jsonRecordsTable, keepJsonTableNote, markObjectCentricFile, recordsTable } from "./json-table";
 import { isKnownXml, isModelXml, xmlDocumentSlices, XML_LIMIT, xmlText } from "./xml-records";
 
@@ -190,18 +192,18 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "this is a drawing of a process, not an event log. Open an event log first; Conformance can then check it against this drawing.";
   if (/\.pptx?$/i.test(name))
     return "this is a presentation, not an event log. Open a CSV, Excel, XES or OCEL file; if a process is drawn on a slide, Conformance can then check the log against it.";
-  if (/\.(mdb|accdb|bak|mdf|frm|ibd|dmp|dump)$/i.test(name))
-    return "this database file cannot be opened directly (SQLite files and .sql dumps can). Export the table with the log as CSV, or the database as an .sql dump, and open that file.";
+  if (/\.(bak|mdf|frm|ibd|dmp|dump)$/i.test(name))
+    return "this database file cannot be opened directly (Access, SQLite and dBase files and .sql dumps can). Export the table with the log as CSV, or the database as an .sql dump, and open that file.";
   if (/\.(pst|ost|msg)$/i.test(name))
     return "Outlook's own files cannot be opened directly. In Outlook choose File, Open & Export, Import/Export, and export the folder as comma separated values, or save the calendar as .ics, and open that file.";
-  if (/\.(feather|arrow|orc|avro|pkl|pickle|rds|rda|rdata|sav|dta|sas7bdat|h5|hdf5?|dbf)$/i.test(name))
-    return "this kind of data file cannot be opened directly (CSV, Excel, Parquet, JSON and SQLite can). Write the table as CSV or Parquet with the program that made it, in Python as df.to_csv(\"log.csv\", index=False), and open that file.";
+  if (/\.(orc|avro|pkl|pickle|por|sas7bdat|xpt|h5|hdf5?)$/i.test(name))
+    return "this kind of data file cannot be opened directly (CSV, Excel, Parquet, Feather, JSON and the files of R, SPSS and Stata can). Write the table as CSV or Parquet with the program that made it, in Python as df.to_csv(\"log.csv\", index=False), and open that file.";
   if (/\.(doc|odt|rtf|pages)$/i.test(name))
     return "this kind of document cannot be opened directly (.docx can). Save it as .docx, or copy its table into a spreadsheet, and open that file.";
   if (/\.(png|jpe?g|heic|webp|gif|svg)$/i.test(name))
     return "this is not an event log. Open a CSV, Excel, XES or OCEL file.";
-  if (/\.(7z|rar|bz2|xz)$/i.test(name))
-    return "this archive format cannot be opened directly (.zip, .tar.gz and .gz can). Extract the log from it and open that file.";
+  if (/\.(7z|rar|xz)$/i.test(name))
+    return "this archive format cannot be opened directly (.zip, .tar.gz, .gz and .bz2 can). Extract the log from it and open that file.";
   return null;
 }
 
@@ -467,6 +469,30 @@ async function databaseLog(file: File, source: TableSource, signal?: AbortSignal
   return log;
 }
 
+/** Round LM-C370: what Access, R, SPSS, Stata, dBase or Arrow keeps, as the log it holds. */
+async function otherProgramLog(file: File, signal?: AbortSignal): Promise<File> {
+  // Places in the file that lie outside of it: nobody can do anything with the browser's words for that.
+  try { return await otherProgramTable(file, signal); }
+  catch (cause) { if (cause instanceof RangeError || cause instanceof TypeError) throw new Error("this file is damaged, or was still being written when it was copied. Copy or save it once more, and open that file."); throw cause; }
+}
+async function otherProgramTable(file: File, signal?: AbortSignal): Promise<File> {
+  const held = await otherProgramTables(file, encodingPick(file)), picked = sheetPicks.get(file);
+  signal?.throwIfAborted();
+  if ("database" in held) { const log = await databaseLog(file, held.database, signal); if (log) return log; throw new Error("the object-centric tables in this database cannot be read from it. Export them as an OCEL file, and open that."); }
+  const { tables } = held, filled = tables.filter((table) => table.rows > 0), rest = filled.length ? filled : tables;
+  // bupaR's logs say of themselves that they are; any other are looked through as the tables of a database.
+  const one = rest.length === 1 ? rest[0] : rest.find((table) => picked === undefined ? table.roles : table.name === picked);
+  if (!one) return (await databaseLog(file, tableSource(rest), signal))!;
+  const log = await csvFile(await inSlices(tableCsvSlices(one), signal), `${file.name}.csv`, signal);
+  if (one.skipped.length) leftOut.set(log, one.skipped);
+  if (one.roles) namedRoles.set(log, one.roles);
+  if (rest.length > 1) workbookNotes.set(log, { workbook: file, opened: [one.name], rows: one.rows, others: rest.filter((table) => table !== one).map(({ name, rows }) => ({ name, rows })), picked: picked !== undefined, page: true });
+  return log;
+}
+const namedRoles = new WeakMap<File, NamedRoles>();
+/** The columns a file itself names as the case, the step and its time (a log of R's bupaR). */
+export const rolesOfFile = (file: File): NamedRoles | undefined => namedRoles.get(file);
+
 /** Round LM-C82: an XML export's records as a table; an error in words where it holds none. */
 async function xmlTable(file: File, signal?: AbortSignal): Promise<File> {
   if (file.size > XML_LIMIT) throw new Error("this XML file is larger than the browser can read (256 MB). Export the log as CSV and open that file, or in several smaller files.");
@@ -521,7 +547,7 @@ async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
 }
 
 /** The endings the rest of this file reads, or says of why not. */
-const KNOWN_ENDING = /\.(?:csv|tsv|txt|text|tab|psv|dsv|dat|prn|lst|asc|rpt|md|markdown|xes|mxml|xml|xmlocel|json|jsonl|ndjson|jsonocel|xls|xlt|xlsx|xlsm|xlsb|ods|htm|html|mht|mhtml|docx|pdf|parquet|sql|sqlite3?|db|db3|s3db|sdb|zip|gz|tgz|tar|log|out|hl7|mbox|eml|ics|ical|vcs)$/i;
+const KNOWN_ENDING = /\.(?:csv|tsv|txt|text|tab|psv|dsv|dat|prn|lst|asc|rpt|md|markdown|xes|mxml|xml|xmlocel|json|jsonl|ndjson|jsonocel|xls|xlt|xlsx|xlsm|xlsb|ods|htm|html|mht|mhtml|docx|pdf|parquet|accdb|accde|mdb|mde|rds|rda|rdata|sav|zsav|dta|dbf|feather|arrow|sql|sqlite3?|db|db3|s3db|sdb|zip|gz|bz2|tgz|tar|log|out|hl7|mbox|eml|ics|ical|vcs)$/i;
 /** Whether the lines are rows of one table: nearly all with the same number of separators, two or more. */
 function alikeLines(text: string, cut: boolean): boolean {
   const lines = text.replace(/^\uFEFF/, "").split(/\r\n?|\n/), rows = (cut && lines.length > 3 ? lines.slice(0, -1) : lines).filter((line) => line.trim() !== "");
@@ -540,6 +566,8 @@ export async function missingEnding(file: File): Promise<string | null> {
   if (named && KNOWN_ENDING.test(file.name)) return null;
   const bytes = new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer());
   if (isSqliteHead(bytes)) return ".sqlite";
+  const other = otherProgramEnding(bytes);
+  if (other) return other;
   // A program's own archive (.pbix, .vsdx) is no workbook.
   if (isWorkbookBytes(bytes)) return named && bytes[0] === 0x50 && !/xl\/|opendocument\.spreadsheet/.test(new TextDecoder("latin1").decode(bytes)) ? null : ".xlsx";
   const start = new TextDecoder("latin1").decode(bytes).replace(/^(?:ï»¿)?\s+|^ï»¿/, ""), wide = bytes[0] === 0xff && bytes[1] === 0xfe || bytes[0] === 0xfe && bytes[1] === 0xff;
@@ -554,6 +582,12 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   if (unsupported) throw new Error(unsupported);
   const ending = isProgramLogName(file.name) || isHl7Name(file.name) || isMailName(file.name) || isCalendarName(file.name) ? null : await missingEnding(file);
   if (ending) return convertedLogFile(keepEncodingPick(file, new File([file], `${file.name}${ending}`, { lastModified: file.lastModified })), signal);
+  // Round LM-C370: packed with bzip2.
+  if (/\.bz2$/i.test(file.name)) {
+    const unpacked = await inSlices((await import("./bunzip2")).bunzip2Slices(new Uint8Array(await file.arrayBuffer())), signal);
+    return openableLogFile(keepEncodingPick(file, new File([unpacked], file.name.replace(/\.bz2$/i, ""), { lastModified: file.lastModified })), signal);
+  }
+  if (isOtherProgramName(file.name)) return otherProgramLog(file, signal);
   // Round LM-C26: a zip archive opens the log inside (parts of one export as one log).
   if (isZipName(file.name)) {
     const files = await archiveLogFiles(file, signal);
@@ -828,8 +862,9 @@ export function keepSourceNotes(from: File, to: File): File {
 
 /** Round LM-C5: a file rewritten from an opened one (its times made readable) names the same left-out columns. */
 export function keepLeftOutColumns(from: File, to: File): File {
-  const skipped = leftOut.get(from);
+  const skipped = leftOut.get(from), roles = namedRoles.get(from);
   if (skipped) leftOut.set(to, skipped);
+  if (roles) namedRoles.set(to, roles);
   keepEncodingNote(from, to);
   keepOwnColumns(from, to);
   markClosing(to, closingOf(from));
@@ -907,11 +942,18 @@ export function leftOutColumns(file: File | null | undefined): string[] {
   return (file && leftOut.get(file)) ?? [];
 }
 
+/** Round LM-C370: the same, and why. */
+export function leftOutText(file: File): string {
+  const names = leftOutColumns(file).join(", ");
+  return /\.dbf\.csv$/i.test(file.name) ? `Left out of this table: ${names}. Long texts are in a file of their own beside it (.dbt or .fpt), which is not read.`
+    : `Left out of this file: ${names}. These columns hold records, or lists inside lists or maps, which have no one value per event; save them as text columns to keep them.`;
+}
+
 /**
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|pdf|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|prn|lst|asc|rpt|tab|md|markdown|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)\.txt$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|accdb|accde|mdb|mde|rds|rda|rdata|sav|zsav|dta|dbf|feather|arrow|xlsx|xlsm|xlsb|xls|xlt|ods|docx|pdf|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|prn|lst|asc|rpt|tab|md|markdown|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)\.txt$/i, ".$1");
 
 /** The name to show for an opened source. */
 export const sourceDisplayName = (file: File): string => isObjectCentricFile(file) ? file.name.replace(/\.gz$/i, "") : file.name;
