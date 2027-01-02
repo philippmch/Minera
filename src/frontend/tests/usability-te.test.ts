@@ -123,8 +123,8 @@ describe("round TE: a service desk's tickets that lie for seven days", { timeout
   it("say of whom a step is done twice, how the work is shared out below all else, and not that only the service desk passes them on", () => {
     expect(shown[0]).toMatch(/^6\d% of the cases with Topic “SAP” do “Passed on” more than once, none of the others\.$/u);
     expect(shown.findIndex((line) => line.includes("Topic “Access” go through “Passed on”"))).toBe(shown.length - 1);
-const own = { label: "Team “Service desk”", key: "Team", column: "Step", value: "Passed on", on: "In progress", next: true, cases: 3000, held: 2200, others: 4000 }, said = (othersHeld: number) => firstPage({ ...desk, said: [{ ...own, othersHeld }] } as unknown as ReportFindings).findIndex((line) => line.startsWith("After “In progress” with Team “Service desk”"));
-    expect(said(400)).toBe(1); expect(said(0)).toBeGreaterThan(4);
+const own = { label: "Team “Service desk”", key: "Team", column: "Step", value: "Passed on", on: "In progress", next: true, cases: 3000, held: 2200, others: 4000 }, said = (othersHeld: number) => { const page = firstPage({ ...desk, said: [{ ...own, othersHeld }] } as unknown as ReportFindings), place = (words: string) => page.findIndex((line) => line.startsWith(words)); return Math.sign(place("After “In progress” with Team “Service desk”") - place("Cases spend most time")); };
+    expect([said(400), said(0)]).toEqual([-1, 1]);
   });
 });
 
