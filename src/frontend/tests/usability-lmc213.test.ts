@@ -125,7 +125,7 @@ describe("a step that comes several times in a row", () => {
   const list = (onCountOnce?: () => void) => renderToStaticMarkup(createElement(VariantList, { data, selected: null, onSelect: () => {}, onCountOnce })).replace(/<[^>]*>/g, "");
 
   it("can be counted once where that leaves far fewer paths", () => {
-    expect(repeatedPaths(saves)).toEqual({ step: 1, cases: 110, paths: 1 });
+    expect(repeatedPaths(saves)).toMatchObject({ step: 1, cases: 110, paths: 1 });
     expect(list(() => {})).toContain("110 cases have a step several times in a row, most often “Saved”. If that counts once, one path is left. Count it once");
     expect(list()).not.toContain("Count it once");
   });

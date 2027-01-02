@@ -35,7 +35,7 @@ import { FILTER_NAMES } from "./case-groups";
 import { answersNote } from "./asked-after";
 import type { DaysGroup } from "./days-group";
 import { type HandsGroup, handsGroupWords, isHandsGroup } from "./hands-group";
-import { groupsCovering, pathsOnce, stepRounds, type StepRun, stepRuns } from "./step-runs";
+import { groupsCovering, pathsOnce, repeatedPaths, stepRounds, type StepRun, stepRuns } from "./step-runs";
 import type { AttributeValueRow, DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, reachedWords, waitWords } from "./attribute-breakdown";
 import { ownStandOutSentence, timeLost, withoutOwnLonger, type OwnStandOut } from "./own-standouts";
@@ -505,8 +505,10 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources" | "conformance" | "behavior" | "improve"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string; /** Round LM-C273: it tells cases far apart, which a line of its kind before it is not to hide. */ strong?: boolean; /** Round LM-C322: it says which cases end otherwise than the rest, not how they all do. */ apart?: true }
 const SLOW_PART = "Why the slowest cases take so long", OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
-export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C328: the columns that say which of several processes a case is of, on the line that tells them. */ kinds?: readonly string[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases; /** Round LM-C327: or the parts it names, each to be kept by itself. */ parts?: readonly { name: string; cases: FoundCases }[]; /** Round QN: the main steps of a log whose cases hardly share a path. */ steps?: Pick<MainStepsPaths, "steps" | "without">; /** Round RB: other values the same cases have ("Trade “Damp and mould”", which one contractor does all of), for no other line to tell of them again. */ also?: readonly string[] }
+export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C328: the columns that say which of several processes a case is of, on the line that tells them. */ kinds?: readonly string[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases; /** Round LM-C327: or the parts it names, each to be kept by itself. */ parts?: readonly { name: string; cases: FoundCases }[]; /** Round QN: the main steps of a log whose cases hardly share a path. */ steps?: Pick<MainStepsPaths, "steps" | "without">; /** Round LM-C379: most cases have steps several times in a row, and the filter that counts those once would leave far fewer paths. */ once?: true; /** Round RB: other values the same cases have ("Trade “Damp and mould”", which one contractor does all of), for no other line to tell of them again. */ also?: readonly string[] }
 
+/** Round LM-C379: the part of the cases that must have a step several times in a row for that to be why hardly two take the same path. */
+const RUNS_IN = 0.5;
 /** Round LM-C309: the part of the cases that must have waited between two steps for that to be where cases wait, up to three of them. */
 const HARDLY_ANY_WAIT = 0.005;
 /** Round LM-C136: of all the cases' time, what must go by for somebody's being slower for it to be told among the first things. */
@@ -865,7 +867,13 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
         : covering === data.variants.length || covering === 1 ? `; the others take ${count(data.variants.length - 1)} different paths.`
           : `; ${count(covering)} of the ${count(data.variants.length)} different paths cover 80%.${onceWords(data)}`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
-    const main = mainSteps(data), told = items.at(-1);
+    const told = items.at(-1), runs = told && ownPaths(data) ? repeatedPaths(data.variants) : null;
+    // Round LM-C379: a reader writes down a pallet as often as it sees it: 298 paths for 300 pallets, and the filter that helps stood below the map.
+    if (runs && told && runs.cases >= RUNS_IN * data.trace_count) {
+      told.once = true;
+      told.text = [...told.text.map((run) => typeof run === "string" ? run.replace(onceWords(data), "") : run), ` ${shareText(runs.cases, data.trace_count)} have a step several times in a row, most often “${activityNames[runs.step]}”. Counted once, ${runs.paths === 1 ? "one path is left" : `${count(runs.paths)} paths are left, and ${shareText(runs.most, data.trace_count)} of the cases take the same`}.`];
+    }
+    const main = told?.once ? null : mainSteps(data);
     if (main && told) { told.steps = main; told.text = [...told.text, ` ${main.steps.length} of the ${main.steps.length + main.without.length} steps are done once by most cases, the others at any time between them.`]; }
   } else if (top) {
     // Round LM-C275: that a stop ends with the machine running again is no news; until it is known what else there is to say, it is left out too.

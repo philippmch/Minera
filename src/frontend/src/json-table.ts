@@ -506,6 +506,19 @@ export async function jsonArrayTable(file: File, signal?: AbortSignal): Promise<
   return writer.rows ? writer.file(`${file.name}.csv`, signal) : null;
 }
 
+/** Records below which a list that never holds two things says little. */
+const LONE_RECORDS = 10;
+/** Round LM-C379: the keys whose lists never hold more than one value ("category": ["invoice"] of a mail service): each was "[invoice]" in every sentence. */
+function loneLists(items: readonly Json[]): Set<string> {
+  const lists = new Map<string, number>(), others = new Set<string>();
+  for (const item of items) if (isObject(item)) for (const key in item) {
+    const value = item[key];
+    if (others.has(key) || value === null) continue;
+    if (Array.isArray(value) && value.length < 2 && !(value[0] instanceof Object)) { if (value.length) lists.set(key, (lists.get(key) ?? 0) + 1); } else others.add(key);
+  }
+  return new Set([...lists].filter(([key, held]) => held >= LONE_RECORDS && !others.has(key)).map(([key]) => key));
+}
+
 /** Whether text holds one JSON value per line (two or more lines that each parse as a record). */
 function looksLikeJsonLines(head: string): boolean {
   const lines = head.split("\n").map(line => line.trim()).filter(Boolean).slice(0, 3);
@@ -737,13 +750,14 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
     const stepped = await steppedLists(recordLists(value), file, false, signal);
     if (stepped) return stepped;
   }
+  const lone = nested ? new Set<string>() : loneLists(items);
   const forEachRow = async (use: (fields: Map<string, string>) => void) => {
     let read = 0;
     for (const item of items) {
       if (++read % 64 === 0) await turn();
       const record = nested && nested.length > 1 ? withItsLists(item) : recordOf(item);
       if (!record) continue;
-      if (!nested) { use(flattenRecord(record)); continue; }
+      if (!nested) { use(flattenRecord(lone.size ? Object.fromEntries(Object.entries(record).map(([key, value]) => [key, lone.has(key) && Array.isArray(value) ? value[0] ?? null : value])) : record)); continue; }
       for (const fields of eventsWithin(record, nested)) use(fields);
     }
   };

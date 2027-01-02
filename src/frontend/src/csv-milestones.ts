@@ -23,6 +23,7 @@ import { clinicalDay, patientDates } from "./clinical-subjects";
 import { KIND_STEP } from "./kind-codes";
 import { BED_STEP } from "./bed-moves";
 import { KIND_TIME } from "./kinds-time";
+import { MADE_UP_DAY } from "./made-up-day";
 import { sageColumns } from "./csv-sage";
 import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
@@ -420,6 +421,8 @@ const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g
 /** Round LM-C62: a code ("#1001", "SO-4711"), as Shopify names its orders in a column "Name". */
 const CODE = /^#?[A-Z]{0,6}[-_ ]?\d{2,}$/i;
 
+/** Round LM-C379: the start that a race's splits are counted from (csv-relative-times.ts) is a moment, and not the day of the others. */
+const MADE_UP_START = `${MADE_UP_DAY} 00:00:00`;
 /** A day without a time ("2025-03-04", or its midnight as a workbook or a city's data portal writes it). */
 const isDay = (value: string) => !/\d:\d\d|\dT\d|\d{9}/.test(value) || /[ T](0?0:00(:00(\.0+)?)?Z?|12:00(:00)? ?AM)$/i.test(value);
 const dayPart = (value: string) => value.trim().split(/[ T](?=\d)/)[0];
@@ -690,7 +693,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
       if (filled < values.length && !why) fillers = true;
       if (!why && filled >= rows.length * 0.2) common++;
       const none = why ?? (filled ? undefined : "empty" as const);
-      dates.push({ name, filled, step: !none, ...(none ? { why: none } : {}), ...(far ? { far } : {}), ...(values.every(isDay) ? { days: true } : {}), ...wordsAmong(values) });
+      dates.push({ name, filled, step: !none, ...(none ? { why: none } : {}), ...(far ? { far } : {}), ...(values.every(isDay) && !values.every((value) => value === MADE_UP_START) ? { days: true } : {}), ...wordsAmong(values) });
       return;
     }
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}), ...(notesNameSteps(values) ? { said: true } : {}) }); return; }
@@ -1138,9 +1141,21 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique) && !(unique.length && onlySorts(rows, names.indexOf(named), dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name))))) return null;
   // Round LM-C216: the id a table begins with ("SalesOrderID"), not another one a row beside it ("PurchaseOrderNumber").
   const begins = unique.find((id) => id.name === names[0] && !/^(?:row|sys|record|line)?[ _]?(?:id|key|no|nr|uuid|guid)$/i.test(id.name.trim()) && !whoseCase(id.name));
-  const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) ?? titleAgain(names, rows, dates, dayFirst) : undefined);
+  const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) ?? titleAgain(names, rows, dates, dayFirst) ?? toldOf(names, rows, dates) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler, ...lastDay(names, rows, dates, dayFirst), ...calledOff(names, rows, dates, dayFirst), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
+}
+
+/**
+ * Round LM-C379: whose history a cell tells ("Applied (4 Apr 2026) > Phone Screen (6 Apr 2026)" beside "Candidate"), in a table without an id: the first column
+ * that says another thing on each row. The history itself was proposed as the case, and no time was found.
+ */
+function toldOf(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): string | undefined {
+  if (!dates.some((date) => date.said && date.step)) return undefined;
+  return names.find((name, at) => {
+    const values = rows.map((row) => (row[at] ?? "").trim());
+    return !dates.some((date) => date.name === name) && values.every((value) => value && value.length <= 80 && !looksLikeDate(value)) && new Set(values).size === values.length && !/^(?:age|score|salary|amount|price|total|phone|mobile|telefon)/.test(plain(name.trim()));
+  });
 }
 
 /** Whether no two rows have the same number and version. */

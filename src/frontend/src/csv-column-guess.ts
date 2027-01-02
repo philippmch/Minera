@@ -387,7 +387,8 @@ const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|
 // Round LM-C278: "Klart senast" of a Swedish landlord's repairs, "Svar senest", "Määräaika"; "Senast ändrad" is when something last happened.
 // Round LM-C298: "Agreed arrival" of a callout is what was agreed, "Price agreed" and "Agreed on" that it was.
 // Round LM-C330: a port call's "ETB" (when the ship was to berth), "ETC" (to be done loading) and "ETS" (to sail), and "ETA Pilot Station": every ship "went through ETB". "ETA updated" is something done.
-const PLANNED_HINT = /[a-z][ _-](?:senast|senest)$|^(?:agreed|vereinbart(?:e[rs]?)?)[ _-](?!on$|at$|by$|am$|price|terms|amount|preis)[a-z]|maaraaika|maarapaiva|viimeistaan|streefdatum|liefertermin|forvent(?:et|ede)|forvantad|(?:^|[^a-z])estimad[oa](?:[^a-z]|$)|(?:^|[^a-z])best[ _-]before|mindesthaltbar|(?:^|[^a-z])promised?(?:[^a-z]|$)|(?:^|[^a-z])(?:need(?:ed)?|want(?:ed)?)[ _-](?:by|on|for|until|date)|zugesagt|versprochen|toegezegd|beloofd|(?:^|[^a-z])prometid|(?:^|[^a-z])(?:complete|deliver|arrive|pick ?up|ship)[ _-]?(?:after|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et(?:[a-d]|s)$|(?:^|[^a-z])et[abd][ _-](?!updat|chang|confirm|sen[dt]|given|revis|receiv)[a-z]|plan|schedul|(?:^|[^a-z])sched(?:[^a-z]|$)|target|(^|[^a-z])(due|limit)([^a-z]|$)|(?:date|fecha|data)[ _-](?:limite?|tope|butoir)|(?:^|[^a-z])(?:delai|plazo)(?:[^a-z]|$)|expected|(?:^|[^a-z])(?:anticipated|projected|voraussichtlich\w*)(?:[^a-z]|$)|(?:^|[^a-z])proposed[ _-](?:start|begin|end|finish|completion|close|closing|delivery|arrival|departure|opening)(?:[^a-z]|$)|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim|(?:^|[^a-z])requested[ _-](?:start|begin|end|finish|completion|delivery|arrival|departure|pick[ _-]?up|ship(?:ping|ment)?|dispatch|collection)(?:[^a-z]|$)/;
+// Round LM-C379: "EDD" of a ward book, when a patient is expected to go home, and "Date Required" of a site's questions: each was a step every case went through.
+const PLANNED_HINT = /[a-z][ _-](?:senast|senest)$|^(?:agreed|vereinbart(?:e[rs]?)?)[ _-](?!on$|at$|by$|am$|price|terms|amount|preis)[a-z]|maaraaika|maarapaiva|viimeistaan|streefdatum|liefertermin|forvent(?:et|ede)|forvantad|(?:^|[^a-z])estimad[oa](?:[^a-z]|$)|(?:^|[^a-z])best[ _-]before|mindesthaltbar|(?:^|[^a-z])promised?(?:[^a-z]|$)|(?:^|[^a-z])(?:need(?:ed)?|want(?:ed)?)[ _-](?:by|on|for|until|date)|zugesagt|versprochen|toegezegd|beloofd|(?:^|[^a-z])prometid|(?:^|[^a-z])(?:complete|deliver|arrive|pick ?up|ship)[ _-]?(?:after|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et(?:[a-d]|s)$|(?:^|[^a-z])et[abd][ _-](?!updat|chang|confirm|sen[dt]|given|revis|receiv)[a-z]|plan|schedul|(?:^|[^a-z])sched(?:[^a-z]|$)|target|(^|[^a-z])(due|limit)([^a-z]|$)|(?:date|fecha|data)[ _-](?:limite?|tope|butoir)|(?:^|[^a-z])(?:delai|plazo)(?:[^a-z]|$)|expected|(?:^|[^a-z])(?:anticipated|projected|voraussichtlich\w*)(?:[^a-z]|$)|(?:^|[^a-z])proposed[ _-](?:start|begin|end|finish|completion|close|closing|delivery|arrival|departure|opening)(?:[^a-z]|$)|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|(?:^|[^a-z])date[ _-](?:required|needed|wanted)$|^e[cd]d$|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim|(?:^|[^a-z])requested[ _-](?:start|begin|end|finish|completion|delivery|arrival|departure|pick[ _-]?up|ship(?:ping|ment)?|dispatch|collection)(?:[^a-z]|$)/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
@@ -1279,10 +1280,15 @@ function stepMarksColumn(names: readonly string[], rows: readonly string[][], ac
 /** A step written as a code: a number, up to three capitals, or capitals with digits ("10", "E", "A04", "ME-21"). */
 export const STEP_CODE = /^(?:\d+|[A-Z]{1,3}|(?=.*\d)[A-Z0-9._-]{1,10})$/;
 /** Round LM-C328: under a name that says so ("Activity Code"), a longer word in capitals is one too: "RNEW", "SUBM" beside "Renewal review started". */
-const CODES_NAMED = /(?:^|[^a-z])(?:codes?|cd|kurzel|kz|schlussel)$/, NAMED_CODE = /^[A-Z0-9][A-Z0-9_./-]{0,11}$/;
+const CODES_NAMED = /(?:^|[^a-z])(?:codes?|cd|kurzel|kz|schlussel)$/, NAMED_CODE = /^[A-Z0-9][A-Z0-9_./=&+*-]{0,11}$/;
 /** Round LM-C334: how a workflow engine names its steps for itself (Flowable's "TASK_DEF_KEY_" "assessClaim" beside "NAME_" "Assess claim"). */
 const KEYS_NAMED = /(?:^|[^a-z])(?:key|id)_?$/, NAMED_KEY = /^\p{L}[\p{L}\d_.-]*$/u;
 export const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|benennung|omschrijving|naam|libelle|(^|[^a-z])nom([^a-z]|$)|nombre|meaning/;
+
+/** Round LM-C379: the part of the codes that must have a text of their own: a patent office has two for "Email Notification" ("EML_NTR", "EML_NTF"). */
+const OWN_TEXTS = 0.8;
+/** What a code and its text are of: "event" of "eventCode" and "eventDescriptionText". */
+const nameStem = (name: string): string => folded(name.trim().replace(/([a-z\d])([A-Z])/g, "$1 $2")).replace(/(?:[ _.-]*(?:codes?|cd|descriptions?|descr?|text|txt|name|label|title))+$/, "");
 
 /**
  * Round LM-C66: the column that says in words what the activity column's codes stand for ("Step" 10, 20, 30 beside "Step
@@ -1309,15 +1315,15 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
   return names.find((name, index) => {
     if (index === at || skip.includes(name) || !(hinted(name, CODE_TEXT_HINT) || name.trim().toLowerCase().startsWith(`${stem} `))) return false;
     if (personNamed(name) && !name.trim().toLowerCase().startsWith(stem)) return false;
-    const textOf = new Map<string, string>(), codeOf = new Map<string, string>();
+    const textOf = new Map<string, string>(), codeOf = new Map<string, string>(), shared = named && hinted(name, CODE_TEXT_HINT) && nameStem(name) === nameStem(activity!);
     for (let row = 0; row < rows.length; row += 1) {
       const code = codes[row], text = (rows[row][index] ?? "").trim();
       if (code === "" && text === "") continue;
       if (code === "" || text === "" || looksLikeDate(text) || NUMBER.test(text)) return false;
-      if ((textOf.get(code) ?? text) !== text || (codeOf.get(text) ?? code) !== code) return false;
+      if ((textOf.get(code) ?? text) !== text || (codeOf.get(text) ?? code) !== code && !shared) return false;
       textOf.set(code, text); codeOf.set(text, code);
     }
-    return [...codeOf.keys()].some(text => !isCode(text));
+    return codeOf.size >= textOf.size * OWN_TEXTS && [...codeOf.keys()].some(text => !isCode(text));
   }) ?? counted;
 }
 

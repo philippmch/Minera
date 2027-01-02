@@ -825,7 +825,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     }
     if (visiting) {
       const start = combined ? split?.start?.name : startColumn ?? undefined;
-      const parts = await fileWithVisits(opened, preview.delimiter ?? ",", {of: whole ? null : caseColumn ?? null, time: options.timestampColumn!, ...(start ? {start} : {})}, pause);
+      // Round LM-C379: with how long each step took, the time of a step is its end now: a night that ends at midnight was the next day's, 186 days of a logbook for the 180 offered.
+      const began = took?.side === "start" && timeName ? timeName : null;
+      const parts = await fileWithVisits(opened, preview.delimiter ?? ",", {of: whole ? null : caseColumn ?? null, time: began ?? options.timestampColumn!, ...(start && !began ? {start} : {})}, pause);
       opened = parts.file; options = {...options, caseColumn: parts.column};
     }
     // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.

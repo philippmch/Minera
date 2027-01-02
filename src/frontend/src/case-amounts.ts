@@ -15,6 +15,7 @@ import { areDates, areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt, leanLog } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { writtenAsCodes } from "./measures";
 import { leftToPay } from "./left-to-pay";
 import { onlyOpen } from "./still-open";
 import { LIFECYCLE_COMPLETE, LIFECYCLE_START, findStartSource, SEEN_UNTIL } from "./step-durations";
@@ -296,7 +297,9 @@ function sameLength(values: ReadonlySet<number>): boolean {
   return digits > 0;
 }
 
-interface Seen { level: "case" | "event"; key: string; filled: number; numbers: number; kind: Kind }
+interface Seen { level: "case" | "event"; key: string; filled: number; numbers: number; kind: Kind; /** As written, some of them. */ texts: Set<string> }
+/** Round LM-C379: so many are looked at for whether they are written as codes are: a ferry's sailings "0630", "0900" and "1300" went in the range "900 – 1,499". */
+const TEXTS = 200;
 /** Where an amount stands: a column, or two that are its sides, and how a case's or an event's cells read. */
 interface Source { id: string; level: "case" | "event"; key: string; kind: Kind; words: readonly string[]; read: (cells: Record<string, string | null | undefined>) => number; names?: AmountSides["names"]; /** What its column says, and nothing else. */ alone?: true }
 
@@ -356,10 +359,12 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
         if (own) { others.set(id, { level, key, ...own, filled: 0, numbers: 0, values: new Set(), before: "", of: -1, varies: false }); see(level, key, value, of); } else skipped.add(id);
         return;
       }
-      seen.set(id, column = { level, key, filled: 0, numbers: 0, kind });
+      seen.set(id, column = { level, key, filled: 0, numbers: 0, kind, texts: new Set() });
     }
     column.filled++;
-    if (NUMBER.test(value.trim())) column.numbers++;
+    const own = value.trim();
+    if (NUMBER.test(own)) column.numbers++;
+    if (column.texts.size < TEXTS) column.texts.add(own);
   };
   const step = Math.max(1, Math.floor(size / SAMPLED)), sampled: Record<string, string | null | undefined>[] = [];
   for (let index = 0; index < size; index += step) {
@@ -372,7 +377,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   yield;
   // Round LM-C326: "Price" beside "OrderQty" is what one share costs: "Price: 562,480 in all" added up the prices of 6,000 orders.
   const ofEach = [...seen.values()].some(({ key, kind }) => kind === 1 && wordsOf(key).some((word) => PIECES.test(word)));
-  const numbers = [...seen].filter(([, column]) => column.numbers >= 0.95 * column.filled && !(ofEach && priceAlone(column.key)))
+  const numbers = [...seen].filter(([, column]) => column.numbers >= 0.95 * column.filled && !(ofEach && priceAlone(column.key)) && !(column.kind === 0 && writtenAsCodes(column.key, [...column.texts])))
     // A case's own amount before the same one on its events.
     .filter(([, column]) => column.level === "case" || !seen.has(`case:${column.key}`)).map(([, column]) => column);
   // Which side an amount is on, where another column says so and the amounts themselves have no sign.

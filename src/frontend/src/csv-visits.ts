@@ -46,7 +46,7 @@ export interface VisitColumns {
 export interface Comings { groups: { of: string; from: number[]; to: number[]; /** What a day begins by: the offset the time is written with. */ zone: number[]; rows: number[]; steps: string[] }[]; /** Whether the times say more than the day. */ clock: boolean; rows: number; }
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
-const COMES_BACK = /(^|[^a-z])(user|personal ?(?:nummer|nr|no)|pernr|staff ?(?:id|no|number)|username|login|visitor|besucher|customer|kunde|client|member|mitglied|account|konto|device|gerat|badge|card ?holder|card ?(?:number|no)|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot|employee|mitarbeiter|person|player|student)([^a-z]|$)/;
+const COMES_BACK = /(^|[^a-z])(user|personal ?(?:nummer|nr|no)|pernr|staff ?(?:id|no|number)|username|login|visitor|besucher|customer|kunde|client|member|mitglied|account|konto|device|gerat|badge|card ?holder|card ?(?:number|no)|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot|employee|mitarbeiter|person|player|student|(?:licen[cs]e ?|number ?)?plates?|kennzeichen|kenteken|matricula|immatriculation|targa)([^a-z]|$)/;
 /** Whether a column names someone or something (a place is neither) that comes back again and again, and is no case by itself. */
 export const comesBack = (name: string): boolean => !/(^|[^a-z])(loan|darlehens?\p{L}*|kredit\p{L}*|mortgage|hypothek|lease|leasing|contract|vertrag|claim|ticket|order|case|session|door|gate|reader|room|zone|station|location)([^a-z]|$)/u.test(plain(name)) && (personNamed(name) || machineNamed(name) || COMES_BACK.test(plain(name)));
 /** Whose way over weeks and months is a case as well: a pause is offered, and not taken by itself. */
@@ -54,6 +54,15 @@ const HAS_A_WAY = /(^|[^a-z])(customer|kunde|client|member|mitglied|employee|mit
 /** Round LM-C110: what a time clock writes ("Clock In", "Meal Start", "Kommen"): each shift from coming to going is a case, not all an employee ever worked. */
 const PUNCH = /^(?:(?:clock|punch|check|badge|sign|log|tap|shift|day|work|time)(?:ed)?[ _-]?(?:in|out|start|end)|in|out|(?:in|out)[ _-]?punch|(?:end |start |begin )?(?:of )?(?:unpaid |paid |rest )?(?:meal|break|lunch|rest|pause)(?:[ _-]?(?:start|end|in|out|begin|beginn|ende))?|(?:pausen?)[ -]?(?:beginn|ende|start)|kommen|gehen|kommt|geht|dienst(?:beginn|ende)|arbeits(?:beginn|ende)|entrada|salida|entrée|sortie|ingresso|uscita|inkomend|uitgaand)$/i;
 const punches = (rows: readonly string[][], step: number): boolean => { const said = step < 0 ? [] : rows.map((row) => cellOf(row, step)).filter(Boolean); return said.length >= 10 && new Set(said).size > 1 && said.filter((value) => PUNCH.test(value)).length >= said.length * 0.9; };
+/** Round LM-C379: what a lorry driver's logbook writes ("Off Duty", "Sleeper Berth", "Driving", "On Duty"; "OFF", "SB", "D", "ON"): each day of a driver is a case. The lorry was one, over weeks and several drivers. */
+const DUTY = /^(?:off[ -]?duty|sleeper(?:[ -]?berth)?|driving|on[ -]?duty(?: \(?not driving\)?| \(?nd\)?)?|personal (?:conveyance|use)|yard moves?|off|sb|d|dr|on|pc|ym|lenkzeit|lenken|ruhezeit|bereitschaft|andere arbeiten|sonstige arbeit)$/i, DUTY_KINDS = 3;
+/** The column of whoever's duty each row tells, where a table is such a logbook. */
+function dutyOf(names: readonly string[], rows: readonly string[][], step: string | undefined, resource: string | undefined): string | null {
+  const at = step === undefined ? -1 : names.indexOf(step), said = at < 0 ? [] : rows.map((row) => cellOf(row, at)).filter(Boolean);
+  if (said.length < 10 || new Set(said).size < DUTY_KINDS || said.filter((value) => DUTY.test(value)).length < said.length * 0.9) return null;
+  const filled = (name: string) => rows.filter((row) => cellOf(row, names.indexOf(name))).length >= rows.length * 0.9;
+  return [resource, ...names].find((name): name is string => name !== undefined && name !== step && names.includes(name) && personNamed(name) && filled(name)) ?? null;
+}
 export const hasAWay = (name: string): boolean => HAS_A_WAY.test(plain(name));
 /** What does the steps of its cases itself, where nobody else is named. */
 const DOES_STEPS = /(^|[^a-z])(device|gerat|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot)([^a-z]|$)/;
@@ -365,11 +374,11 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
     const all = await readComings(file, delimiter, { ...columns, of: roles.caseColumn }, roles.activityColumn), pause = namesGivenAgain(all);
     if (pause !== null) return { of: roles.caseColumn, pause, comings: all, roles: { ...roles }, again: "name" };
   }
-  const of = columns ? comingsColumn(names, rows, roles) : undefined;
+  const duty = columns && dutyOf(names, rows, roles.activityColumn, roles.resourceColumn), of = duty ? duty : columns ? comingsColumn(names, rows, roles) : undefined;
   if (of === undefined || !columns) return null;
   const computer = eventNumberColumns(names), comings = await readComings(file, delimiter, { ...columns, of }, computer?.source ?? roles.activityColumn);
   // Round LM-C309: a company car's trips are a way from place to place each day.
-  const own = roles.caseColumn === of, found = own && tripRoles(names, rows)?.caseColumn === of ? EACH_DAY : own && punches(rows, roles.activityColumn ? names.indexOf(roles.activityColumn) : -1) ? shiftPause(comings) : own && of !== null && hasAWay(of) ? null : likelyPause(comings);
+  const own = !duty && roles.caseColumn === of, found = duty ? EACH_DAY : own && tripRoles(names, rows)?.caseColumn === of ? EACH_DAY : own && punches(rows, roles.activityColumn ? names.indexOf(roles.activityColumn) : -1) ? shiftPause(comings) : own && of !== null && hasAWay(of) ? null : likelyPause(comings);
   // Nothing better than the column guessed; an event's number is worse than the days, though.
   const code = !!computer || roles.caseColumn === undefined || !own && !!roles.activityColumn && namesStep(rows, names.indexOf(roles.caseColumn), names.indexOf(roles.activityColumn));
   // Round LM-C163: users who each go through every step once ("signup", "email_verified", "subscribed") are the cases: by days "subscribed" stood alone.

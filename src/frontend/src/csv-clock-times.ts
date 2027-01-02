@@ -7,6 +7,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
 import { datesOfNoRow, forEachPieceOf, plainClock, unixTimeUnit } from "./csv-date-time";
 import { looseTimeText } from "./loose-times";
+import { splitTimes } from "./csv-relative-times";
 import { MADE_UP_DAY } from "./made-up-day";
 
 export { MADE_UP_DAY };
@@ -26,7 +27,24 @@ export function clockMinutes(value: string): number {
   return (half ? hour % 12 + (half === "p" ? 12 : 0) : hour) * 60 + Number(match[2]) + Number(match[3] ?? 0) / 60;
 }
 
-export interface ClockColumns { columns: string[]; caseColumn?: string; }
+export interface ClockColumns { columns: string[]; caseColumn?: string; /** Round LM-C379: each row is a case of its own, with a column for each step. */ eachRow?: true }
+
+/** Columns of one row for its steps, and the part of the rows whose clock goes on through them without a night between. */
+const ALONG = 3, GOES_ON = 0.8;
+/**
+ * Round LM-C379: whether the clocks of a row go on from column to column ("Arrived, Triage, Doctor, Discharge" of a ward's board), whatever the columns are called:
+ * of these only "Arrived" was taken for a time, and the nurse for the step.
+ */
+function goesAlong(rows: readonly string[][], at: readonly number[]): boolean {
+  let on = 0, told = 0;
+  for (const row of rows) {
+    const times = at.map((index) => clockMinutes(row[index] ?? "")).filter((time) => !Number.isNaN(time));
+    if (times.length < 2) continue;
+    told++;
+    if (times.every((time, index) => !index || time >= times[index - 1])) on++;
+  }
+  return at.length >= ALONG && told >= rows.length * 0.5 && on >= told * GOES_ON;
+}
 
 /** The columns that hold the time of day of a table that says of no row which day it was; null for any other. */
 export function clockColumns(names: readonly string[], rows: readonly string[][]): ClockColumns | null {
@@ -41,7 +59,8 @@ export function clockColumns(names: readonly string[], rows: readonly string[][]
     if (values.filter(looksLikeDate).length >= values.length * 0.5) return null;
     if (TIME_NAME.test(name) || /date|datum|day|tag|fecha/i.test(name)) if (unixTimeUnit(rows, at) !== null || values.every((value) => /^\d{8}(\d{4,6})?$|^\d{5}([.,]\d+)?$/.test(value))) return null;
   }
-  if (!found.length) return null;
+  if (!found.length || splitTimes(names, rows)) return null;
+  if (goesAlong(rows, found) && !found.every((at) => TIME_NAME.test(names[at]))) return { columns: found.map((at) => names[at]), eachRow: true };
   const caseColumn = guessCsvRoles(names.map((name, at) => found.includes(at) ? `${name} time` : name), rows).caseColumn, caseAt = names.indexOf(caseColumn ?? "");
   // A name that says nothing of a time ("Score 3:12") is one only where it goes on within the cases.
   const kept = found.filter((at) => {
@@ -147,7 +166,7 @@ export async function fileWithClockTimes(file: File, sample: string, truncated: 
   await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) rows.push(csvHeaderNames(record, delimiter)); });
   const at = found.columns.map((name) => names.indexOf(name)), dayAt = dayColumn(names, rows), caseAt = found.caseColumn === undefined ? -1 : names.indexOf(found.caseColumn);
   const weekdays = dayAt >= 0 && !/\d/.test(rows[0][dayAt]), weeks = weekdays ? weeksOf(names, rows, rows.map((row) => dayNumber(row[dayAt])), caseAt) : undefined;
-  const times = dayAt >= 0 ? onNamedDays(rows, at, dayAt, weeks) : onDays(rows, at, caseAt);
+  const times = dayAt >= 0 ? onNamedDays(rows, at, dayAt, weeks) : found.eachRow ? onDays(rows.map((row, index) => [...names.map((_, column) => row[column] ?? ""), String(index)]), at, names.length) : onDays(rows, at, caseAt);
   const day = (dayAt >= 0 && !/\d/.test(rows[0][dayAt]) ? null : dayOfName(file.name)) ?? MADE_UP_DAY, start = Date.parse(`${day}T00:00:00Z`);
   const parts: string[] = [`${names.map((name) => cell(name, delimiter)).join(delimiter)}\n`];
   for (let from = 0; from < rows.length; from += 20_000) parts.push(rows.slice(from, from + 20_000).map((row, index) => {

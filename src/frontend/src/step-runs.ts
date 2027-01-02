@@ -42,8 +42,8 @@ export function stepRounds(runs: readonly StepRun[], same: (one: number, other: 
   return rounds;
 }
 
-/** `step`: the one that most cases have several times in a row; `cases`: how many have any; `paths`: the paths left if each run counts once. */
-export interface RepeatedPaths { step: number; cases: number; paths: number; }
+/** `step`: the one that most cases have several times in a row; `cases`: how many have any; `paths`: the paths left if each run counts once; `most`: how many cases take the most common of those. */
+export interface RepeatedPaths { step: number; cases: number; paths: number; most: number; }
 
 /** Paths below which nobody loses the overview; the part of the cases that must repeat a step; the part of the paths that may be left. */
 const PATHS = 10, REPEATING = 0.1, LEFT = 0.5;
@@ -53,7 +53,7 @@ const MORE_THAN_RUNS = 0.8;
 /** Null where the paths would hardly be fewer. */
 export function repeatedPaths(variants: readonly { activities: readonly number[]; count: number }[]): RepeatedPaths | null {
   if (variants.length < PATHS) return null;
-  const left = new Set<string>(), withRun = new Map<number, number>();
+  const left = new Map<string, number>(), withRun = new Map<number, number>();
   let cases = 0, all = 0;
   for (const { activities, count } of variants) {
     const runs = stepRuns(activities.length, (one, other) => activities[one] === activities[other]);
@@ -61,12 +61,13 @@ export function repeatedPaths(variants: readonly { activities: readonly number[]
     for (const step of repeated) withRun.set(step, (withRun.get(step) ?? 0) + count);
     if (repeated.size) cases += count;
     all += count;
-    left.add(runs.map(({ at }) => activities[at]).join());
+    const path = runs.map(({ at }) => activities[at]).join();
+    left.set(path, (left.get(path) ?? 0) + count);
     if (left.size > LEFT * variants.length) return null;
   }
   if (cases < REPEATING * all) return null;
   const [step] = [...withRun].reduce((most, item) => item[1] > most[1] ? item : most);
-  return { step, cases, paths: left.size };
+  return { step, cases, paths: left.size, most: [...left.values()].reduce((most, count) => Math.max(most, count), 0) };
 }
 
 /** Round LM-C215: the paths that are one if every run and every round of steps counts once: `members` are their places among the variants. */

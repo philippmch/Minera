@@ -1900,7 +1900,8 @@ export default function App() {
     putFilters({...others, ...(keepActivities ? {keepActivities: keepActivities.filter((name) => !names.includes(name))} : {}), removeActivities: [...new Set([...removeActivities, ...names])]});
   };
   // Round ON: where a log has too many different steps for a model.
-  const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), drop: dropSteps, busy: mining } : null;
+  const countOnce = source && source.lifecycles.length < 2 && !appliedFilters?.consecutiveGrouping ? () => putFilters({...(appliedFilters ?? {}), consecutiveGrouping: "first"}) : undefined;
+  const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), drop: dropSteps, once: countOnce, busy: mining } : null;
   // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
   // attribute filter on the resource (beside other resources kept there), or by id when that filter holds another column.
   const keepResource = (name: string, keep: boolean) => {
@@ -3275,7 +3276,7 @@ export default function App() {
           />
           <div className="variants-side">
             <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined}
-              onCountOnce={source && source.lifecycles.length < 2 && !appliedFilters?.consecutiveGrouping ? () => putFilters({...appliedFilters, consecutiveGrouping: "first"}) : undefined} busy={mining} fileBase={tableFileBase} />
+              onCountOnce={countOnce} busy={mining} fileBase={tableFileBase} />
           </div></>}
           <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits}
             waitUnit={mapWorking?.starts ? `${mapWorking.measure ? "working hours" : "hours"}, to the next step's start` : undefined} />
