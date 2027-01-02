@@ -8,7 +8,8 @@ import type { Figure } from "./cross-table";
 import { OBJECT_TYPE_COLORS } from "./object-type-colors";
 import { remedyWords, type Remedy } from "./remedies";
 import type { Kept } from "./remedy-effects";
-import { REPORT_SECTIONS, type ReportSection, type ReportText } from "./report";
+import { REPORT_SECTIONS, type ReportBlock, type ReportSection, type ReportText } from "./report";
+import { SINCE_TITLE } from "./remedy-since-report";
 import { barsPicture } from "./report-pictures";
 import { shareText } from "./share-words";
 import { hours, type SheetTable } from "./sheet-export";
@@ -43,12 +44,13 @@ export function remedyBars({ bands, outcome: { cases } }: Pick<RemedyTold, "band
 export const BARS_TITLE = "How many cases take how long";
 
 interface Written { remedies: readonly Remedy[]; each: ReadonlyMap<string, RemedyTold | null>; all: RemedyTold | null; keyOf: (remedy: Remedy) => string; schedule: WorkingSchedule | null; duration: Words; }
-export function remediesSection({ remedies, each, all, keyOf, schedule, duration }: Written): ReportSection | null {
+export function remediesSection({ remedies, each, all, keyOf, schedule, duration }: Written, since: readonly ReportBlock[] = []): ReportSection | null {
   if (!all || !remedies.length) return null;
   const targets = all.outcome.targets, rows = remedies.flatMap((remedy) => { const told = each.get(keyOf(remedy)); return told ? [{ name: remedyWords(remedy, schedule), outcome: told.outcome }] : []; });
   const line = (name: string, { changed, median, mean, targets: kept }: RemedyTold["outcome"]) => [name, count(changed), duration(median[1]), changed ? duration(mean[0] - mean[1]) : "–", ...kept.map(({ then }) => keptShare(then))];
   const bars = remedyBars(all);
   return { id: "remedies", title: REPORT_SECTIONS.find(({ id }) => id === "remedies")!.title, blocks: [
+    ...(since.length ? [{ kind: "subheading" as const, text: SINCE_TITLE }, ...since, { kind: "subheading" as const, text: "What it would bring" }] : []),
     { kind: "text", text: togetherSentences(all, rows.length, duration).flatMap((own, at) => at ? [" ", ...own] : own) },
     { kind: "table", columns: [{ header: "What would change" }, { header: "Cases it changes", right: true }, { header: "Typical case then", right: true }, { header: "Saved on average", right: true }, ...targets.map(({ target }) => ({ header: targetShareHead(target), right: true }))],
       rows: [["As it was", "", duration(all.outcome.median[0]), "", ...targets.map(({ now }) => keptShare(now))], ...rows.map(({ name, outcome }) => line(name, outcome)), ...(rows.length > 1 ? [line("All of it together", all.outcome)] : [])] },

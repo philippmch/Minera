@@ -175,6 +175,7 @@ import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { TablesView } from "./components/TablesView";
 import { RemediesView } from "./components/RemediesView";
+import { CarriedRemedies } from "./components/RemediesSince";
 import { showTimeColumns, timeColumnsOf } from "./time-columns";
 import { showCasesOf } from "./cases-again";
 import { nameTaken, withColumnChanged, type AddedColumn } from "./added-columns";
@@ -2773,6 +2774,7 @@ export default function App() {
             if (setup?.compare) setCompareChoice(setup.compare);
             if (!hasActiveFilters(filters) && !hasActiveMinerOptions(filters)) { setCarriedFilters(null); return; }
             seedForm(filters); applyFilters(filters); }}
+          brought={carriedFilters.setup?.remedies?.length ? <CarriedRemedies data={data} remedies={carriedFilters.setup.remedies} filtered={partShown} wholeId={wholeId} /> : undefined}
           onDismiss={() => setCarriedFilters(null)} />
       )}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}

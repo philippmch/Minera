@@ -930,6 +930,11 @@ together from the log's own finished cases, and says how many more would keep th
 targets. The report, its presentations and workbook, a saved analysis and the next
 export of the process take it along; "If shorter?" on Timing opens it with that
 wait.
+The next export then says whether it has come about: how many keep to each change
+since the day the earlier log ended, beside how many did then, month by month, and
+how many cases are over in time beside what was hoped for. Only what began long
+enough before the log ends is counted. The notice that offers the earlier export's
+settings, the top of "In short", the report and its workbook say so too.
 
 A column of one's own can be added to the open log (**Add a column…** on the
 Event log, in Cases by attribute and in Tables): late or not, a margin, the

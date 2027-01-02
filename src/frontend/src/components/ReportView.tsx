@@ -35,9 +35,11 @@ import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { TooManySteps } from "./TooManySteps";
 import { useUsualWay } from "./useUsualWay";
+import { useRemediesSince } from "./useRemediesSince";
 import { useRemedyEffects } from "./useRemedyEffects";
 import { useGroupings } from "./useGroupings";
-import { remedyKey, useRemedies } from "../remedies";
+import { remedyKey, useRemedies, type Remedy } from "../remedies";
+import { sinceBlocks, sinceSheet } from "../remedy-since-report";
 import { remediesSection, remediesSheet } from "../remedies-report";
 import { logDateOnly } from "../attribute-breakdown";
 import { withSection, type CheckRequests } from "../usual-way";
@@ -66,6 +68,7 @@ function Paper({ report }: { report: Report }) {
   return <div className="report-paper" ref={host} />;
 }
 
+const NO_REMEDIES: readonly Remedy[] = [];
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
 export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, onShowRemedies, rowsOverdue, checks = null }: {
   data: MineraExport;
@@ -134,9 +137,11 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const groups = useGroupsSection({ data, available: checks !== null && !many, traces, ready, small }), asking = [usual, groups];
   // Round LM-C376: what the changes ticked under "What would help" would bring.
   const [remedies] = useRemedies(shownLogName(data.dataset)), meant = remedies.length > 0 && !many, cases = useGroupings({ data, traces, ready, filtered, wholeId, needed: ready && meant, listed: false, since: null });
-  const onlyDays = useMemo(() => ready && meant && logDateOnly(traces, cases.clock), [ready, meant, traces, cases.clock]), { each: changes, all: changed } = useRemedyEffects(cases, { together: remedies, days: onlyDays });
-  const unchanged = meant && !(changes && changed), remedied = useMemo(() => meant && changes && changed ? { remedies: changed.remedies, each: changes, all: changed.told, keyOf: remedyKey, schedule: cases.schedule } : null, [meant, changes, changed, cases.schedule]);
-  const remediesPart = useMemo(() => remedied && remediesSection({ ...remedied, duration: cases.duration }), [remedied, cases.duration]);
+  const onlyDays = useMemo(() => ready && meant && logDateOnly(traces, cases.clock), [ready, meant, traces, cases.clock]), { basis, each: changes, all: changed } = useRemedyEffects(cases, { together: remedies, days: onlyDays }), since = useRemediesSince(cases, basis, meant ? remedies : NO_REMEDIES);
+  const unchanged = meant && !(changes && changed && since), remedied = useMemo(() => meant && changes && changed ? { remedies: changed.remedies, each: changes, all: changed.told, keyOf: remedyKey, schedule: cases.schedule } : null, [meant, changes, changed, cases.schedule]);
+  // Round LM-C377: and first whether what was proposed with an earlier export has come about.
+  const sinceTold = { name: shownLogName(data.dataset), clock: cases.clock, schedule: cases.schedule };
+  const remediesPart = useMemo(() => remedied && since && remediesSection({ ...remedied, duration: cases.duration }, since.flatMap((told) => sinceBlocks({ ...sinceTold, told, duration: cases.duration, filtered }))), [remedied, since, cases.duration, filtered]); // eslint-disable-line react-hooks/exhaustive-deps
   const noted = useCaseNotes(shownLogName(data.dataset)), noteMarks = useNoteMarks(shownLogName(data.dataset)), reviews = useReview(shownLogName(data.dataset)), notesPart = useMemo(() => ready ? caseNotesSection(noted, traces, tables.duration, tables.schedule?.measure, noteAuthors({ notes: noted, marks: noteMarks }, myName()), reviews) : null, [noted, noteMarks, reviews, ready, traces, tables.duration, tables.schedule]);
   const sections = useMemo(() => findings && !waiting && !unchanged ? withSection(withSection(withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null), notesPart), remediesPart) : null, [remediesPart, unchanged, notesPart, held, findings, many, waiting, own, usual.section, groups.section]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
@@ -208,7 +213,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
             tables={function* () {
               const sheets = yield* reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)));
               const all = own && !off.has("tables") ? yield* answerSlices(tables, ownTables) : null;
-              return [...[...sheets, ...(remedied && remediesPart && !off.has("remedies") ? [remediesSheet(remedied)] : []), ...asking.flatMap(({ tables: own }) => own)].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
+              return [...[...sheets, ...(remedied && remediesPart && !off.has("remedies") ? [...(since?.length ? [sinceSheet(since, sinceTold)] : []), remediesSheet(remedied)] : []), ...asking.flatMap(({ tables: own }) => own)].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
             }} />}
         </div>
         {usual.waiting && report && <p className="filters-hint" role="status">Checking the cases against {usual.title === "Cases against the model" ? "the model" : "the usual way"}… The report can be downloaded once it is done.</p>}

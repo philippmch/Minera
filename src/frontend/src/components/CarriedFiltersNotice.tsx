@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { withUnits } from "../unit-words";
 import { carriedFiltersOffer, type CarriedFilters } from "../carry-filters";
 import { setupPhrases } from "../log-setups";
@@ -12,7 +12,7 @@ import { timeFrameWords } from "../filter-summary";
  * them this log does not have. Round LM-C76: also those of an earlier export
  * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, gone, held, onKeep, onHold, onCompare, onTogether, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, gone, held, onKeep, onHold, onCompare, onTogether, onDismiss, brought }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
@@ -29,6 +29,8 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   /** Round QW: what was found of this log's cases when they were held against the earlier export; `onKeep` filters it to the unusual ones. */
   held?: Pick<HeldBeside, "ids" | "against"> | null;
   onKeep?: () => void;
+  /** Round LM-C377: whether what was proposed with the earlier export has come about, in words. */
+  brought?: ReactNode;
   /** Round QU: holds the cases of the later export against the earlier one's: which do what none did there, which take far longer. */
   onHold?: { later: string; earlier: string; go: () => void };
   /** Puts the two logs side by side, while the earlier one is still held by the page. */
@@ -62,7 +64,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
         {onlyColumns ? added.map(({ name }) => `“${name}”`).join(", ") : offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "its settings were changed"}.</>}
         {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : onlyColumns ? ", so cases may have nothing in them" : ""}.</>}
         {gone && <> {gone.gone ? <><strong>{gone.gone.toLocaleString("en-US")}</strong> of the {gone.cases.toLocaleString("en-US")} cases open then {gone.gone === 1 ? "is" : "are"} no longer in it.</> : <>All {gone.cases.toLocaleString("en-US")} cases open then are still in it.</>}</>}
-        {held && held.against === carried.from && <> {held.ids.length ? <><strong>{held.ids.length.toLocaleString("en-US")} {held.ids.length === 1 ? "case" : "cases"}</strong> of {dataset} {held.ids.length === 1 ? "is" : "are"} unusual beside it; the <a href="#/view/report">report</a> says why.</> : <>No case of {dataset} is unusual beside it.</>}</>}
+        {held && held.against === carried.from && <> {held.ids.length ? <><strong>{held.ids.length.toLocaleString("en-US")} {held.ids.length === 1 ? "case" : "cases"}</strong> of {dataset} {held.ids.length === 1 ? "is" : "are"} unusual beside it; the <a href="#/view/report">report</a> says why.</> : <>No case of {dataset} is unusual beside it.</>}</>}{brought}
       </p>
       <span className="carried-filters-actions">
         {gone && onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Which cases of ${carried.from} are closed, which moved on and which stand where they stood`}>What happened since?</button>}

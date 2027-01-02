@@ -12,7 +12,25 @@ import type { WorkingSchedule } from "./working-hours";
 /** No longer wait than so from `step` to `to`; `step` no longer repeated; not done at all; or done within so much time. */
 export type RemedyKind = "wait" | "once" | "without" | "work";
 const KINDS: readonly RemedyKind[] = ["wait", "once", "without", "work"];
-export interface Remedy { kind: RemedyKind; step: string; to?: string; amount?: string; unit?: TargetUnit; }
+export interface Remedy { kind: RemedyKind; step: string; to?: string; amount?: string; unit?: TargetUnit; /** Round LM-C377: how it was when it was proposed. */ was?: RemedyWas; }
+/**
+ * Round LM-C377: how things stood in the log a change was proposed with, for the next export to be held against (remedy-since.ts).
+ * It goes wherever the change goes: to the next export, into a saved analysis, along with renamed steps.
+ */
+export interface RemedyWas {
+  /** The log, and its last time (ms): what comes after it is "since". */
+  log: string; until: number;
+  /** The log was filtered then; how many hours a day had, where working hours were counted. */
+  part?: true; hours?: number;
+  /** The limit as proposed: another may be typed since. */
+  amount?: string; unit?: TargetUnit;
+  /** Of so many times (or cases) so many kept to it; what half of them took at most (seconds), absent where unknown. */
+  cases: number; kept: number; typical?: number;
+  /** Of a step done over again, or done at all: what nine in ten of those come within (calendar seconds). */
+  within?: number;
+  /** What all changes proposed together were to bring: the cases over within a limit (the target where one was set), as it was and as was hoped. */
+  all?: { changes: number; amount: string; unit: TargetUnit; target?: true; cases: number; kept: number; hoped: number };
+}
 export const MOST_REMEDIES = 12;
 
 /** Two with one key are the same change with another limit. */
@@ -34,11 +52,23 @@ export function remedyWords(remedy: Remedy, schedule: DayHours): string {
   return kind === "once" ? `“${step}” is done once, not again` : `“${step}” is no longer done`;
 }
 
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+function readWas(value: unknown): RemedyWas | undefined {
+  const plain = (item: unknown) => (typeof item === "object" && item !== null ? item : {}) as Partial<RemedyWas> & Partial<NonNullable<RemedyWas["all"]>>;
+  const { log, until, part, hours, amount, unit, cases, kept, typical, within, all } = plain(value), whole = plain(all);
+  if (typeof log !== "string" || typeof until !== "number" || !Number.isFinite(until) || !isCount(cases) || !isCount(kept)) return undefined;
+  const limit = (own: { amount?: unknown; unit?: unknown }) => typeof own.amount === "string" && TARGET_UNITS.includes(own.unit as TargetUnit) ? { amount: own.amount, unit: own.unit as TargetUnit } : null, over = limit(whole);
+  return { log, until, ...(part ? { part: true } : {}), ...(isCount(hours) && hours > 0 ? { hours } : {}), ...limit({ amount, unit }), cases, kept, ...(isCount(typical) ? { typical } : {}), ...(isCount(within) ? { within } : {}),
+    ...(over && isCount(whole.changes) && isCount(whole.cases) && isCount(whole.kept) && isCount(whole.hoped) ? { all: { changes: whole.changes, ...over, ...(whole.target ? { target: true as const } : {}), cases: whole.cases, kept: whole.kept, hoped: whole.hoped } } : {}) };
+}
+/** The changes alone, for whatever asks only what they are. */
+export const withoutWas = (remedies: readonly Remedy[]): Remedy[] => remedies.map(({ was: _was, ...remedy }) => remedy);
+
 export function readRemedies(value: unknown): Remedy[] {
   const seen = new Set<string>();
   return (Array.isArray(value) ? value as Partial<Remedy>[] : []).flatMap((item): Remedy[] => {
     if (!item || typeof item !== "object" || !KINDS.includes(item.kind!) || typeof item.step !== "string") return [];
-    const { kind, step, to, amount, unit } = item, remedy: Remedy = { kind: kind!, step, ...(kind === "wait" ? { to: typeof to === "string" ? to : "" } : {}), ...(hasLimit({ kind: kind! }) ? { amount: typeof amount === "string" ? amount : "", unit: TARGET_UNITS.includes(unit!) ? unit! : "days" } : {}) };
+    const { kind, step, to, amount, unit } = item, was = readWas(item.was), remedy: Remedy = { kind: kind!, step, ...(kind === "wait" ? { to: typeof to === "string" ? to : "" } : {}), ...(hasLimit({ kind: kind! }) ? { amount: typeof amount === "string" ? amount : "", unit: TARGET_UNITS.includes(unit!) ? unit! : "days" } : {}), ...(was ? { was } : {}) };
     const key = remedyKey(remedy);
     if (!remedyReady(remedy) || seen.has(key)) return [];
     seen.add(key);

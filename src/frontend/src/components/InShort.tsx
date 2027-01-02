@@ -7,6 +7,7 @@ import { foundBefore, soonFindingSlices } from "../report-findings";
 import { tooManySteps } from "../finding-help";
 import { known, SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
+import { useRemedies, type Remedy } from "../remedies";
 import { VIEWS } from "../tools";
 import { oddLines } from "../usual-lines";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
@@ -17,6 +18,7 @@ import { openAtPart } from "./PageSections";
 import { TooManySteps } from "./TooManySteps";
 import { useOddCases, useWayBeside } from "./useOddCases";
 import { useReportFindings } from "./useReportFindings";
+import { useSinceHeadline } from "./RemediesSince";
 import { useSliced } from "./useSliced";
 import { withUnits } from "../unit-words";
 
@@ -63,7 +65,9 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   const odd = useOddCases({ data, traces, wanted: said !== null && said !== false && !filtered, logEnd: logSpan?.[1] ?? null }), besideWay = useWayBeside({ traces, whole: filtered ? wholeFlatCases(wholeId) : null, wanted: said !== null && said !== false && filtered });
   const oddly = useMemo(() => said ? [...oddLines(odd, said.shown, { traces, names: data.activities.map(({ name }) => name) }), ...(besideWay ? [besideWay] : [])] : [], [odd, said, besideWay, traces, data.activities]);
   const keep = onFilter && ((cases: FoundCases) => onFilter(cases.request(traces)));
-  if (said && !said.shown.length && !oddly.length) return null;
+  // Round LM-C377: what was proposed with an earlier export comes first: whether it has come about is what this one was opened for.
+  const [remedies] = useRemedies(shownLogName(data.dataset)), since = useSinceHeadline({ data, remedies: wanted && painted ? remedies : NO_REMEDIES, filtered, wholeId }), proposed: SummaryItem[] = since ? [{ at: { view: "improve" }, text: since }] : [];
+  if (said && !said.shown.length && !oddly.length && !proposed.length) return null;
   return (
     <details className="panel in-short reveal" open={open} aria-label="In short" onToggle={(event) => {
       const now = event.currentTarget.open;
@@ -71,7 +75,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
     }}>
       <summary><h2>In short</h2></summary>
       {said ? <>
-        <Parts items={[...said.shown, ...oddly]} hold={setTargets} keep={keep} busy={busy} />
+        <Parts items={[...proposed, ...said.shown, ...oddly]} hold={setTargets} keep={keep} busy={busy} />
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
       </> : few ? <>
         {few.length > 0 && <Sentences items={few} hold={setTargets} keep={keep} busy={busy} />}
@@ -83,7 +87,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
     </details>
   );
 }
-const NONE: readonly string[] = [];
+const NONE: readonly string[] = [], NO_REMEDIES: readonly Remedy[] = [];
 
 interface Acts { items: readonly SummaryItem[]; hold: (targets: NonNullable<SummaryItem["hold"]>) => void; keep?: (cases: FoundCases) => void; busy: boolean }
 /** What stands out before the rest of it is folded; one line more is not worth a click. */

@@ -9,6 +9,7 @@ import { caseTarget, targetInLine, type TargetSetting } from "./case-target";
 import { LONGEST_NAME, LONGEST_NOTE, type MarkedNotes, type NoteMark } from "./case-notes";
 import type { AnalysisSetup } from "./analysis-file";
 import { readPartOf, type PartOf } from "./part-analysis";
+import { withoutWas } from "./remedies";
 import type { ReportWords } from "./report-words";
 import { readStored, removeStored, writeStored } from "./storage";
 
@@ -96,7 +97,9 @@ const PARTS = ["targets", "rules", "tables", "remedies", "phases", "ends", "syst
 /** Only what the file has something else for: what it says nothing of stays as it is here. */
 export function gaveWay(here: GaveWay, file: Pick<AnalysisSetup, "targets" | "rules" | "tables" | "remedies" | "phases" | "ends" | "systems" | "report">): GaveWay | null {
   const lost: GaveWay = {};
-  for (const part of PARTS) if (setting(here[part]) && setting(file[part]) && JSON.stringify(here[part]) !== JSON.stringify(file[part])) Object.assign(lost, { [part]: here[part] });
+  // Round LM-C377: how things stood when a change was proposed is no other change.
+  const written = (from: Pick<GaveWay, typeof PARTS[number]>, part: typeof PARTS[number]) => JSON.stringify(part === "remedies" ? withoutWas(from.remedies ?? []) : from[part]);
+  for (const part of PARTS) if (setting(here[part]) && setting(file[part]) && written(here, part) !== written(file, part)) Object.assign(lost, { [part]: here[part] });
   const own = here.report;
   if (own && file.report && (own.title?.trim() && own.title !== file.report.title || own.notes.trim() && own.notes !== file.report.notes)) lost.report = own;
   return Object.keys(lost).length ? lost : null;

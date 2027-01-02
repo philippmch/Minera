@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { TargetResult } from "../case-target";
 import { leaverSlices } from "../how-far";
-import { hasLimit, remedyKey, remedyLimit, remedyReady, type Remedy } from "../remedies";
+import { hasLimit, remedyKey, remedyLimit, remedyReady, withoutWas, type Remedy } from "../remedies";
 import { chainSlices, effectSlices, finishedOnly, outcomeOf, suggestedSlices, type Chains, type Outcome } from "../remedy-effects";
 import { known, type Slices } from "../slices";
 import type { useGroupings } from "./useGroupings";
@@ -10,7 +10,7 @@ import { durationBuckets, workingBuckets, type DurationBucket } from "../timing-
 
 /** What a change, or several together, comes to; `places`: the cases it changes; `bands`: how many take how long, now and then. */
 export interface RemedyTold { outcome: Outcome; places: Int32Array; bands: { label: string; now: number; then: number }[]; }
-interface Basis { chains: Chains; counts: (index: number) => boolean; }
+export interface Basis { chains: Chains; counts: (index: number) => boolean; }
 
 /** Answers by the targets they are held to: another limit for one change leaves the others as they were. */
 const answers = new WeakMap<Basis, { results: readonly TargetResult[]; told: Map<string, RemedyTold | null> }>();
@@ -46,7 +46,7 @@ export function useRemedyEffects({ flat, measure, running, results, small, sched
   }, [flat, measure, running], small);
   const suggested = useSliced(() => basis && suggest ? suggestedSlices(basis.chains, basis.counts, { dayHours: schedule?.dayHours ?? 24, days }) : known(null), [basis, suggest, schedule, days], small);
   const ready = together.filter(remedyReady), shown = useMemo(() => { const seen = new Set<string>(); return [...together, ...suggested ?? [], ...alsoShown].filter((remedy) => { const key = remedyKey(remedy); return !seen.has(key) && seen.add(key); }); }, [together, suggested, alsoShown]);
-  const worded = (own: readonly Remedy[]) => JSON.stringify(own);
+  const worded = (own: readonly Remedy[]) => JSON.stringify(withoutWas(own));
   const each = useSliced(function* () {
     if (!basis || !results) return null;
     const told = new Map<string, RemedyTold | null>();
