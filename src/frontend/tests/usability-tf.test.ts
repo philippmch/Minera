@@ -84,7 +84,9 @@ describe("round TF: who left, and whose cases then lie", () => {
   });
   it("but not of whoever hands the cases over in time, nor where many leave at once", () => {
     expect(leftOf(deals({ after: "handed" }))).toEqual([]);
-    expect(leftOf(deals({ gone: ["Ines", "Marcus", "Jana"] }))).toEqual([]);
+    // Round TH: where many leave at once and their cases lie, that is one line; where these are handed over it is work organised anew.
+    expect(leftOf(deals({ gone: ["Ines", "Marcus", "Jana"], after: "handed" }))).toEqual([]);
+    expect(leftOf(deals({ gone: ["Ines", "Marcus", "Jana"] })).map(({ whose }) => whose?.left?.people)).toEqual([3]);
     expect(leftOf(deals({ gone: [] }))).toEqual([]);
   });
   it("explains why the cases of whoever took over take longer, if that is most of it", () => {

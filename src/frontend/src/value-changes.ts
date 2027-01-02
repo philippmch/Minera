@@ -32,7 +32,7 @@ import { stepsInTurn } from "./side-by-side";
 import { caseTimesWalk } from "./step-spans";
 import { originShares, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
-import { sparedTimeText, type SparedTime } from "./times-spared";
+import { sparedTimeText, type OnlyThose, type SparedTime } from "./times-spared";
 import { windowWords } from "./week-times";
 
 /** A number a case has: what it is worth, or the time it spends between two steps (`from` null: on step `to` itself). */
@@ -60,6 +60,8 @@ export interface ValueChange {
   doer?: ChangeDoer;
   /** Round LM-C284: the one kind of cases that waits no longer than before (times-spared.ts). */
   spared?: SparedTime;
+  /** Round TH: of a group's wait, the value of another column whose cases among them it is (times-spared.ts). */
+  only?: OnlyThose;
   /** Round LM-C106: other amounts of the cases that go with this one, and changed as it did. */
   beside?: readonly string[];
   /** Round LM-C106: which other changes of the log it comes from. */

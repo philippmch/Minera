@@ -4,8 +4,12 @@
 // found again among a dozen to keep the 53; "48% of the cases with no PO Number are blocked" had no link at all, being told once more
 // further down the same page. Every sentence that is about some of the cases knows them now, by the value they have where the filters can
 // say it (a saved filter set and the next export then find theirs), else by their ids.
-import { PERIOD_KEEP_VALUES, type AttributeValueRow, type BreakdownFilterRequest } from "./attribute-breakdown";
+import { PERIOD_KEEP_VALUES, requestTest, type AttributeValueRow, type BreakdownFilterRequest } from "./attribute-breakdown";
 import type { CaseGroup } from "./case-groups";
+import type { FlatCases } from "./flat-cases";
+import { placeList } from "./number-list";
+import type { OutcomeStandOut } from "./outcomes";
+import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
 /** The cases a finding is about. */
@@ -30,6 +34,20 @@ export function casesWithValue({ key, level, row, label }: OfValue, total: numbe
 export function casesAt(places: ArrayLike<number>, words: string, total: number, parts?: (traces: readonly Trace[]) => BreakdownFilterRequest["parts"] | null): FoundCases | undefined {
   if (!places.length || places.length >= total) return undefined;
   return { count: places.length, words, request: (traces) => picked(words, Array.from(places, (index) => traces[index].case_id), traces, parts?.(traces) ?? undefined) };
+}
+
+/**
+ * Round TH: the places of the cases behind "39% of the cases with Customer type “Household” that come to “First reminder” go on to “Second reminder”": "Keep only those 249,508" under it kept every household,
+ * three in four of which pay in time and never see a reminder. By what is counted among them (`after`), which the same finding has in all its copies.
+ */
+export function* cameCasesSlices(items: readonly Pick<OutcomeStandOut, "key" | "level" | "row" | "after">[], { offsets, steps }: Pick<FlatCases, "offsets" | "steps">, traces: readonly Trace[]): Slices<Map<object, Int32Array>> {
+  const found = new Map<object, Int32Array>();
+  for (const { key, level, row, after } of items) if (after) {
+    const has = requestTest({ key, level, row }), places = placeList();
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === after.step) { if (has(traces[index])) places.push(index); break; } });
+    found.set(after, places.all());
+  }
+  return found;
 }
 
 /** Those with these ids. */

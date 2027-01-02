@@ -40,6 +40,7 @@ import { workOverTimeTable } from "./work-over-time-table";
 import { combinedSlices, fewSlices, lateBesideFew, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, onlyTheirsOf, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, tailsBesideFew, weekBesideFew, weekToldSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, casesLast, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
 import { fewTable, type FewOfMany } from "./few-of-many";
+import { cameCasesSlices } from "./finding-cases";
 import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { longTailSlices } from "./long-tails";
@@ -68,6 +69,7 @@ import { oneOwnerLog, ownerEndSlices } from "./owner-cases";
 import { bookedSheets, bookedSlices, hoursColumn, noProcess } from "./booked-hours";
 import { resourceWorkSlices } from "./resource-work";
 import { ownStandOutTable } from "./own-standouts";
+import { changesInWhole, handsInWhole, setDaysInWhole } from "./held-in-whole";
 import { resourceWaitSlices, type SlowHands } from "./resource-waits";
 import type { HandsNext } from "./hands-next";
 import type { SheetTable } from "./sheet-export";
@@ -309,7 +311,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   for (const item of hands?.slow ?? []) { const found = yield* slowHandsCases(item, cases.table); if (found) handsCases.set(item, found); }
   for (const item of hands?.next ?? []) { const found = yield* handsNextCases(item, cases.table); if (found) handsCases.set(item, found); }
   return {
-    waitsBehind: yield* waitsBehindSlices(cases, differences.found.lateOutcomes ?? [], measure, traces, differences.found.outcomes), handsCases, ...known, origins: yield* valueOriginSlices(cases.table, [...differences.found.longer.filter(({ step }) => step === null), ...differences.found.waitingLonger.filter(({ onStep }) => !onStep)]), ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], daysGroups: yield* daysGroupSlices(cases.table, differences.found.weekTimes ?? [], differences.found.waitingLonger), ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
+    waitsBehind: yield* waitsBehindSlices(cases, differences.found.lateOutcomes ?? [], measure, traces, differences.found.outcomes), handsCases, outcomeCases: yield* cameCasesSlices(differences.found.outcomes ?? [], cases.table, traces), ...known, origins: yield* valueOriginSlices(cases.table, [...differences.found.longer.filter(({ step }) => step === null), ...differences.found.waitingLonger.filter(({ onStep }) => !onStep)]), ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], daysGroups: yield* daysGroupSlices(cases.table, differences.found.weekTimes ?? [], differences.found.waitingLonger), ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
   };
 }
 
@@ -386,7 +388,10 @@ function peopleFindings(request: ReportRequest, cases: LogCases, measure: Measur
   const { data, traces } = request, any = Boolean(data.resources?.resources.length), { named, outsiders } = whoIs(request);
   return {
     people: function* () { return any ? yield* resourceWorkSlices(traces, asked.activities, asked) : null; },
-    hands: function* () { return any ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map(plainName), named.map(plainName), asked) : null; },
+    hands: function* () {
+      const hands = any ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map(plainName), named.map(plainName), asked) : null;
+      return request.byTime ? yield* handsInWhole(hands, cases.table.names, request.whole ?? null, measure) : hands;
+    },
   };
 }
 
@@ -404,7 +409,9 @@ function* restSlices(request: ReportRequest, { asked, cases, breakdowns, amount,
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   // Round LM-C274: where cases just leave off on the way nothing holds them up.
   const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);
-  const setDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
+  const ownDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
+  // Round TH: nor what comes only of the filters' pick of cases that took or waited long.
+  const names = cases.table.names, whole = request.whole ?? null, setDays = request.byTime ? yield* setDaysInWhole(ownDays, names, whole, clock) : ownDays;
   const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), farAhead = yield* farAheadSlices(inWhole, onPlan);
   const itsDays = noProcess(traces) ? [] : yield* itsDaySlices(cases.table, clock, measure), saidSteps = inWhole.table.dates?.size ? yield* withSaidSteps(traces, inWhole.table, inWhole.running, breakdowns) : null, shortBefore = yield* shortBeforeSlices(saidSteps ? { ...inWhole, table: { ...inWhole.table, ...saidSteps.table } } : inWhole, clock, farAhead, saidSteps?.said);
   const { named, outsiders, nobodyIs } = whoIs(request);
@@ -437,7 +444,10 @@ function* restSlices(request: ReportRequest, { asked, cases, breakdowns, amount,
     rules, ownApprovals, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
-  return { found, changes: function* () { return withoutHeldUp(withoutWaitsFor(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, beforeTheirDay(itsDays)), heldUp); } };
+  return { found, changes: function* () {
+    const changes = withoutHeldUp(withoutWaitsFor(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: names, logSpan: request.logSpan, measure: schedule?.measure }), ownDays).changes, beforeTheirDay(itsDays)), heldUp);
+    return request.byTime ? yield* changesInWhole(changes, names, cases.table.ids, whole, clock) : changes;
+  } };
 }
 
 /** Round LM-C236: how long the cases are in each phase set on Timing, apart from the rest, which is not worked out anew when the phases change. */

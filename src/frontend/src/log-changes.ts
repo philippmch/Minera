@@ -26,7 +26,7 @@ import { RUNNING, type TargetResult } from "./case-target";
 import { inBrief, inFull, texts, timeWords, type ComparisonText, type Told } from "./compare";
 import { changeTold, sinceName, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
-import { sparedOfWholeSlices, sparedTimeText, withSparedTimesSlices } from "./times-spared";
+import { sparedOfWholeSlices, sparedTimeText, withOnlyThoseSlices, withSparedTimesSlices } from "./times-spared";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import { lastDoneSlices } from "./last-done";
 import type { LogClock } from "./log-clock";
@@ -294,6 +294,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (found.times.length && held.length) found.times = yield* notOfSameCasesSlices(found.times, held, cases.table.ids.length);
   const twice = held.filter((part) => onlyThatWait(part, found.times));
   if (twice.length > 1) found.parts = held.filter((part) => !twice.includes(part));
+  if (found.parts.length) found.parts = yield* withOnlyThoseSlices(found.parts, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), cases, when, clock, measure);
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
   // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
   const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;

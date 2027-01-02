@@ -42,6 +42,8 @@ export interface WaitingPeriod {
   ids: Int32Array;
   /** Round TG: in so many of the cases with both steps the second one is the last of all. */
   last: number;
+  /** Round TH: these are only some of the cases, others never come to both steps. */
+  some?: true;
   /** Round TE: only cases that come to nothing else for so long end up there: how many come to the first step at all, what most of the others go on to, and within how many days nearly all of them have. */
   unanswered?: { of: number; steps: number[]; within: number; exactly: boolean };
 }
@@ -166,7 +168,7 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
   } });
   const unanswered = new Map<number, WaitingPeriod["unanswered"]>();
   for (const item of told) if (item.rare) unanswered.set(item.to, yield* goOn(table, item, dayOf));
-  return told.filter(({ sum, took, ids }) => ids.length >= FEWEST && sum >= WORTH * took).map(({ waits, ids, sum, took, rare, on, ...item }) => ({ ...item, ...(unanswered.get(item.to) && { unanswered: unanswered.get(item.to) }), idle: ids.length, waited: middleOf(ascending(waits.all())), each: sum / item.cases, took: took / item.cases, ids: ids.all() })).sort((a, b) => b.each * b.cases - a.each * a.cases).slice(0, MOST);
+  return told.filter(({ sum, took, ids }) => ids.length >= FEWEST && sum >= WORTH * took).map(({ waits, ids, sum, took, rare, on, ...item }) => ({ ...item, ...(unanswered.get(item.to) && { unanswered: unanswered.get(item.to) }), ...(item.cases < NEARLY_ALL_CASES * size && { some: true as const }), idle: ids.length, waited: middleOf(ascending(waits.all())), each: sum / item.cases, took: took / item.cases, ids: ids.all() })).sort((a, b) => b.each * b.cases - a.each * a.cases).slice(0, MOST);
 }
 
 /**
@@ -248,13 +250,17 @@ export const waitingPeriodSentence = (item: WaitingPeriod, names: readonly strin
   // Round TF: and what most come to holds their cases up as any other set time does.
   if (item.unanswered) return [...unansweredSentence(item, item.unanswered, names), ...(cases >= GO_ON * item.unanswered.of ? [weighs(item, duration, `Without these ${days} days such cases`)] : [])];
   const first = `“${names[to]}” comes ${days} days after “${names[from]}” at the earliest`, but = sooner ? `, in all but ${sooner === 1 ? "one case" : `${sooner.toLocaleString("en-US")} cases`}` : "";
+  // Round TH: one invoice in 26 is reminded by letter and waits 20 days for it: "Without these 20 days cases would take 11.2 days on average instead of 31", beside an average of 12 days, was of these.
+  const those = item.some ? "such cases" : "cases";
   // Round TE: "In 100% of the cases all else was done by then, typically 7 days before" are seven days in which nothing is done.
-  if (idle >= NOTHING_ELSE * cases && waited >= NOTHING_ELSE * days * DAY / 1000) return [{ b: first }, `${but}, and nothing else is done in that time.${weighs(item, duration)}`];
-  return [{ b: first }, `${but}. In ${shareText(idle, cases)} of the cases all else was done by then, typically ${duration(waited)} before: they waited for nothing but these days.${weighs(item, duration, "Without waiting for them cases")}`];
+  if (idle >= NOTHING_ELSE * cases && waited >= NOTHING_ELSE * days * DAY / 1000) return [{ b: first }, `${but}, and nothing else is done in that time.${weighs(item, duration, `Without these ${days} days ${those}`)}`];
+  return [{ b: first }, `${but}. In ${shareText(idle, cases)} of the cases all else was done by then, typically ${duration(waited)} before: they waited for nothing but these days.${weighs(item, duration, `Without waiting for them ${those}`)}`];
 };
 /** Round TE: how much of the time these cases take the days are: a service desk's tickets "take 9.3 days", and are solved after two. */
-const weighs = ({ days, each, took }: WaitingPeriod, duration: (seconds: number) => string, without = `Without these ${days} days cases`): string => muchOfIt(each, took) ? ` ${without} would take ${duration(took - each)} on average instead of ${duration(took)}.` : "";
+const weighs = ({ each, took }: WaitingPeriod, duration: (seconds: number) => string, without: string): string => muchOfIt(each, took) ? ` ${without} would take ${duration(took - each)} on average instead of ${duration(took)}.` : "";
 const muchOfIt = (each: number, took: number) => each >= MUCH_OF_IT * took && took > each;
+/** Round TH: from this part of all cases on a set time is told as one of the cases, without saying that it is of some. */
+const NEARLY_ALL_CASES = 0.75;
 const NOTHING_ELSE = 0.95;
 const MUCH_OF_IT = 0.3;
 /** Round TE: "“Quote closed” comes exactly 14 days after “Quote sent”, in 10% of the cases that come to it. 95% of the others go on to “Accepted” or “Declined” within 4 days." */

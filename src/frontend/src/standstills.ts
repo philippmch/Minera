@@ -45,7 +45,7 @@ export interface Standstill {
    * Round SS: the one person (no `label`) or machine that did not do it, while the others did. `away`: that person did nothing else in the log either.
    * `also`: other steps whose cases waited for the same one in these days.
    */
-  whose?: { label?: string; value: string; away?: true; also?: readonly { step: number; cases: number }[]; /** Round TF: that person does nothing any more (who-left.ts): who went on with most of the cases, by how many they were shared, and how many still wait. */ left?: { by?: string; /** Round TG: the two who shared them. */ and?: string; others: number; waiting: number; /** But for a step or two. */ hardly?: true; /** The step that cases still begin with in that name. */ begins?: number } };
+  whose?: { label?: string; value: string; away?: true; also?: readonly { step: number; cases: number }[]; /** Round TF: that person does nothing any more (who-left.ts): who went on with most of the cases, by how many they were shared, and how many still wait. */ left?: { /** Round TH: how many left together, where `value` names several. */ people?: number; by?: string; /** Round TG: the two who shared them. */ and?: string; others: number; waiting: number; /** But for a step or two. */ hardly?: true; /** The step that cases still begin with in that name. */ begins?: number } };
   /** How long the cases that came to it meanwhile typically waited, or have waited so far, and all others. */
   waited: number; usual: number;
   /** Those cases, by their places in the log, and how long each waited. */
@@ -104,7 +104,10 @@ export function* standstillsKeptSlices(whole: LogCases["table"], kept: LogCases[
   const places = new Map<string, number>(), here = new Int32Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) places.set(kept.ids[index], index); });
   yield* inChunks(whole.ids.length, (from, to) => { for (let index = from; index < to; index++) { const place = places.get(whole.ids[index]); if (place !== undefined) here[place] = index; } });
+  // Round TH: kept because they lay when a team closed: that its people did nothing any more is no news of them.
+  const asked = all.filter(({ ids, whose }) => whose?.left && ids.length >= size && ids.reduce((sum, index) => sum + Number(places.has(whole.ids[index])), 0) === size);
   return mostOf(all.flatMap((item) => {
+    if (item.whose?.left && asked.some((other) => together(other, item))) return [];
     const at = Array.from(item.ids.keys()).filter((place) => places.has(whole.ids[item.ids[place]]));
     if (at.length < WAITED || at.length === size) return [];
     const waits = Float64Array.from(at, (place) => item.waits[place]), waited = middleOf(inOrder(Float64Array.from(waits))), step = kept.names.indexOf(whole.names[item.step]);
@@ -126,9 +129,11 @@ const together = (a: Standstill, b: Standstill) => Math.min(a.next, b.next) - Ma
 
 /** Round SS: those of one person or machine: one line for all steps of the same days, without those whose cases are told of already. */
 function partsOf(found: readonly Found[], told: readonly Standstill[]): Standstill[] {
-  const groups: { items: Found[]; weight: number }[] = [];
+  const groups: { items: Found[]; weight: number }[] = [], closed = found.filter(({ whose }) => whose?.left && whose.label !== undefined);
   for (const item of found) {
     const ids = new Set(item.ids);
+    // Round TH: the team says it in a word, its people do not.
+    if (item.whose!.left?.people && closed.some((other) => together(other, item) && 2 * other.ids.reduce((sum, index) => sum + Number(ids.has(index)), 0) >= ids.size)) continue;
     if (told.some((other) => together(other, item) && 2 * other.ids.reduce((sum, index) => sum + Number(ids.has(index)), 0) >= ids.size)) continue;
     const group = groups.find(({ items: [first] }) => first.whose!.label === item.whose!.label && first.whose!.value === item.whose!.value && together(first, item));
     if (group) { group.items.push(item); group.weight += item.weight; } else groups.push({ items: [item], weight: item.weight });
@@ -477,9 +482,9 @@ const restedWords = (step: string, { last, next, still }: Standstill, clock: Log
 export function standstillSentence(item: Standstill, names: readonly string[], clock: LogClock, duration: (seconds: number) => string): ComparisonText[] {
   const { where, still, by, whose, waited, usual, ids } = item, cases = `${ids.length.toLocaleString("en-US")} cases`;
   if (whose?.left) {
-    const { by, and, others, waiting, begins, hardly } = whose.left, named = (value: string) => whose.label === undefined ? value : `“${value}”`, whoLeft = whoseWords(whose), little = hardly ? "hardly anything" : "nothing", but = begins === undefined ? "" : ` but “${names[begins]}”`, day = dayWords(clockDay(clock, item.last)), goOn = and !== undefined ? `${named(by!)} and ${named(and)} went on with them` : by ? `${named(by)} went on with them` : `${others > 1 ? `${others} others` : "others"} went on with them`;
-    return still ? [{ b: `${whoLeft} has done ${little}${but} since ${day}` }, `: ${cases} that were ${whose.label === undefined ? `${whose.value}’s` : `with ${whoLeft}`} still wait, typically for ${duration(waited)} so far instead of ${duration(usual)}.`]
-      : [{ b: `${whoLeft} did ${little}${but} after ${day}` }, `: ${cases} waited until ${goOn}, most from ${dayWords(clockDay(clock, item.next)).replace(day.slice(-5), "")} on, typically ${duration(waited)} instead of ${duration(usual)}.${waiting ? ` ${waiting.toLocaleString("en-US")} more still wait.` : ""}`];
+    const { by, and, others, waiting, begins, hardly, people } = whose.left, named = (value: string) => whose.label === undefined ? value : `“${value}”`, whoLeft = whoseWords(whose), little = hardly ? "hardly anything" : "nothing", but = begins === undefined ? "" : ` but “${names[begins]}”`, day = dayWords(clockDay(clock, item.last)), goOn = and !== undefined ? `${named(by!)} and ${named(and)} went on with them` : by ? `${named(by)} went on with them` : `${others > 1 ? `${others} others` : "others"} went on with them`;
+    return still ? [{ b: `${whoLeft} ${people ? "have" : "has"} done ${little}${but} since ${day}` }, `: ${cases} that were ${people ? "theirs" : whose.label === undefined ? `${whose.value}’s` : `with ${whoLeft}`} still wait, typically for ${duration(waited)} so far instead of ${duration(usual)}.`]
+      : [{ b: `${whoLeft} did ${little}${but} after ${day}` }, `: ${cases} waited until ${goOn}, most from ${dayWords(clockDay(clock, item.next)).replace(day.slice(-5), "")} on, typically ${duration(waited)} instead of ${duration(usual)}.${waiting ? ` ${waiting.toLocaleString("en-US")} more still ${waiting === 1 ? "waits" : "wait"}.` : ""}`];
   }
   if (whose) {
     const step = `“${stepOf(item, names)}”`, days = daysBetween(clock, item.last, item.next), { also = [] } = whose;

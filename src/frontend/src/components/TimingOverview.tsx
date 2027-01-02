@@ -38,6 +38,7 @@ import { useSliced } from "./useSliced";
 import { lastOfSeveralSlices, lastOfSeveralTable } from "../last-of-several";
 import { LastOfSeveralSteps } from "./LastOfSeveralSteps";
 import { SetTimes } from "./SetTimes";
+import { changesInWhole, setDaysInWhole } from "../held-in-whole";
 import { lastingPeriodSlices, waitingPeriodTable } from "../waiting-period";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
@@ -195,7 +196,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   useAskAhead(load.status === "ready", wanted);
   const allChanges = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases), wanted) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   // Round LM-C292: but for what the filters themselves bring about.
-  const changes = useMemo(() => allChanges && filters?.length ? withoutConditionChanges(allChanges, filters) : allChanges, [allChanges, filters]);
+  const ownChanges = useMemo(() => allChanges && filters?.length ? withoutConditionChanges(allChanges, filters) : allChanges, [allChanges, filters]);
+  // Round TH: nor of cases picked by how long they took or waited what their pick alone brings about.
+  const changes = useSliced(function* () { return ownChanges && cases && byTime ? yield* changesInWhole(ownChanges, cases.table.names, cases.table.ids, whole, clock) : ownChanges; }, [ownChanges, cases, byTime, whole, clock], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round SV: and which of the steps going on side by side the next one waits for.
   const lasts = useSliced(() => cases ? lastOfSeveralSlices(cases.table, measure, clock) : known(null), [cases, clock, measure], small);
@@ -212,10 +215,12 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const overdue = useSliced(function* () { if (!inWhole || !results || !onPlan) return null; const own = yield* ownDateSlices(inWhole, targetSettings, measure), dues = [...own ? [own.result] : [], ...results]; return yield* overdueSlices(inWhole, dues, onPlan.filter(({ label }) => !dues.some(({ target }) => target.due?.label === label)), dues.length || onPlan.length ? yield* calledOffSlices(traces, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure })) : null); }, [inWhole, results, onPlan, measure], small);
   // Round LM-C274: the cases of a kind still at a step the others go on from, and the steps on a few set days; what only follows from either is no change.
   const heldUp = useSliced(() => !inWhole || !endings || endings.stopped?.along || mostStop(endings.stopped) ? known(null) : heldUpSlices(inWhole, measure), [inWhole, endings, measure], small);
-  const setDays = useSliced(() => cases && !noProcess(traces) ? setDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);
-  const changed = useMemo(() => { if (!setDays || !itsDays) return { periods: null, changes: null }; const timed = byTime ? withoutPickedTimes(periods, changes) : { periods, changes }; const own = withoutSetDays(timed.periods, timed.changes, setDays); const lasting = withoutHeldUp(withoutWaitsFor(own.changes, beforeTheirDay(itsDays)), heldUp ?? []);
+  const ownDays = useSliced(() => cases && !noProcess(traces) ? setDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);
+  // Round TH: nor what comes only of the filters' pick of cases that took or waited long.
+  const setDays = useSliced(function* () { return ownDays && cases && byTime ? yield* setDaysInWhole(ownDays, cases.table.names, whole, clock) : ownDays; }, [ownDays, cases, byTime, whole, clock], small);
+  const changed = useMemo(() => { if (!setDays || !itsDays) return { periods: null, changes: null }; const timed = byTime ? withoutPickedTimes(periods, changes) : { periods, changes }; const own = withoutSetDays(timed.periods, timed.changes, ownDays ?? setDays); const lasting = withoutHeldUp(withoutWaitsFor(own.changes, beforeTheirDay(itsDays)), heldUp ?? []);
     // Round RC: until it is known whether nobody did a step then, nothing is said of months in which cases waited for it.
-    return { ...own, changes: lasting?.spells?.length && !standstills && !(filtered && !whole) ? { ...lasting, spells: undefined } : withoutStandstillSpells(lasting, standstills ?? undefined) }; }, [periods, changes, setDays, itsDays, heldUp, standstills, filtered, whole, byTime]);
+    return { ...own, changes: lasting?.spells?.length && !standstills && !(filtered && !whole) ? { ...lasting, spells: undefined } : withoutStandstillSpells(lasting, standstills ?? undefined) }; }, [periods, changes, setDays, itsDays, heldUp, standstills, filtered, whole, byTime, ownDays]);
   // Round LM-C262: and the steps that came in while the log went on.
   const begun = useSliced(function* () { return cases && changes && !filtered ? newStepsBesides(yield* newStepSlices(cases), changes) : null; }, [cases, changes, filtered], small);
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);

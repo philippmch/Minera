@@ -255,6 +255,8 @@ export interface ReportFindings {
   resourceWaits?: ResourceWaits | null;
   /** Round RB: the cases each of its findings is about (hands-cases.ts). */
   handsCases?: ReadonlyMap<SlowHands | HandsNext, HandsCases>;
+  /** Round TH: the cases behind an outcome that is told of those that come to a step, by its `after`. */
+  outcomeCases?: ReadonlyMap<object, Int32Array>;
   /** Round LM-C214: the teams that those are whom a step waits for longer. */
   handsGroups?: readonly HandsGroup[];
   /** Round LM-C255: the cases that wait longer because one person does the step on certain days only (days-group.ts). */
@@ -1094,7 +1096,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   };
   const byWaits = (item: OutcomeStandOut) => item.before === undefined && !item.after ? waitBehindWords(f.waitsBehind, item.label, item.step, activityNames) : "";
   const storyOf = (story: Story) => { items[items.length - 1].story = story; }, whoseOf = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return { label: item.label, share: held / cases, beside: othersHeld / others }; };
-  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here" | "slight") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind, ...(kind === "plain" && (meantToBe(item) || onlyOthersDo(item)) && { laid: true as const }) }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}${comesWords(item, activityNames, duration)}${againToo(item)}.${item.within || item.except ? ` ${whereWords(item)}` : ""}${byWaits(item)}`]); of(casesWithValue(item, total)); items[items.length - 1].about = item.step; if (item.also?.length) items.at(-1)!.also = item.also; storyOf({ leads: { step: item.step, ...(item.before !== undefined && { before: item.before }) }, ...(item.after && { given: { step: item.after.step } }), whose: whoseOf(item) }); };
+  // Round TH: those that come to the step it is counted from, where not all with the value do.
+  const theirsOf = (item: OutcomeStandOut) => { const came = item.after && f.outcomeCases?.get(item.after); return came && came.length < item.row.cases ? casesAt(came, `cases with ${item.label}${outcomeAmong(item, activityNames)}`, total) : casesWithValue(item, total); };
+  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here" | "slight") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind, ...(kind === "plain" && (meantToBe(item) || onlyOthersDo(item)) && { laid: true as const }) }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}${comesWords(item, activityNames, duration)}${againToo(item)}.${item.within || item.except ? ` ${whereWords(item)}` : ""}${byWaits(item)}`]); of(theirsOf(item)); items[items.length - 1].about = item.step; if (item.also?.length) items.at(-1)!.also = item.also; storyOf({ leads: { step: item.step, ...(item.before !== undefined && { before: item.before }) }, ...(item.after && { given: { step: item.after.step } }), whose: whoseOf(item) }); };
   // Round TA: that 97% of the invoices without an order are sent for approval is how they are meant to go, and stood before whose prices differ.
   function meantToBe(item: OutcomeStandOut): boolean { const { held, cases } = outcomeCounts(item); return held >= NEARLY_ALL_OF_THEM * cases && !endsThere(data, item.step); }
   // Round TE: nor that 12% of the tickets for access are passed on, as all the others are: what the service desk settles by itself stays there.
