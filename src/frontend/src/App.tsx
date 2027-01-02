@@ -149,7 +149,7 @@ import { carriedWithoutFilters } from "./filter-form-seed";
 import { withDraft, type FormDraft } from "./form-draft";
 import { addressedLog, useLogAddress } from "./log-address";
 import { entryOf, entryStep, filterEntry, filtersAt } from "./filter-entries";
-import { filterParts, filtersApplied, NO_HISTORY, sameOptions, type FilterHistory, type FilterPart } from "./filter-parts";
+import { casesPickedByTime, filterParts, filtersApplied, NO_HISTORY, sameOptions, type FilterHistory, type FilterPart } from "./filter-parts";
 import { fileWithPlainNames, withNumberedColumns } from "./csv-headerless";
 import { fileWithStepClocks, stepClocksText } from "./csv-step-clocks";
 import { fileOfTablesApart } from "./csv-tables-apart";
@@ -2977,7 +2977,7 @@ export default function App() {
     emptied && source ? <NoCasesLeft parts={filterParts(appliedFilters ?? {}, ownNames())} total={source.totalCases ?? 0} busy={mining} onPut={putFilters} onChange={(part) => setPartRequest((last) => ({ part, serial: (last?.serial ?? 0) + 1 }))}
       onCount={(filters, signal) => countFilters(filters, signal).then((counted) => counted?.whole?.cases ?? null)}
       onUndo={undoTo ? () => { stepFilters.current("undo"); } : undefined} onClear={() => putFilters(carriedWithoutFilters(appliedFilters ?? {}))} /> :
-    <LogShownContext.Provider value={{ data, filters: filterWords, allCases: partShown ? source?.totalCases ?? data.trace_count : null }}>
+    <LogShownContext.Provider value={{ data, filters: filterWords, allCases: partShown ? source?.totalCases ?? data.trace_count : null, byTime: partShown && casesPickedByTime(appliedFilters) }}>
       {shownTab === "log" && (
         <main className="layout-log">
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} part={partShown} filterWords={filterWords} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={partShown ? source?.totalCases ?? data.trace_count : null}

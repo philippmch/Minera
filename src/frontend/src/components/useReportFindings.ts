@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useCaseRules } from "../case-rules";
 import { useCaseTargets } from "../case-target";
 import { useCompareChoice } from "../compare-choice";
@@ -14,6 +14,7 @@ import { known } from "../slices";
 import { useSystemMarks } from "../system-work";
 import type { MineraExport, Trace } from "../types";
 import { useWorkingHours } from "../working-hours";
+import { LogShownContext } from "./LogShown";
 import { useAmountPicks } from "./AmountSelect";
 import { useComparison } from "./useComparison";
 import { sameList, useSliced } from "./useSliced";
@@ -32,10 +33,10 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
 }): { request: ReportRequest; first: ReportFindings | null; each: ReportFindings | null; beside: Pick<ReportFindings, "comparison" | "duration"> | null | undefined; findings: ReportFindings | null } {
   const [working] = useWorkingHours();
   const name = shownLogName(data.dataset), [targets] = useCaseTargets(name), [rules] = useCaseRules(name), [systemMarks] = useSystemMarks(name);
-  const whole = filtered ? wholeFlatCases(wholeId) : null, allAmounts = whole?.amounts, amountPicks = useAmountPicks();
-  const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, whole };
+  const whole = filtered ? wholeFlatCases(wholeId) : null, allAmounts = whole?.amounts, byTime = useContext(LogShownContext)?.byTime, amountPicks = useAmountPicks();
+  const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, byTime, map, mapNote, targets, rules, systemMarks, allAmounts, whole };
   // Round ND: the hours a log's cases keep are found a few seconds after it opens; where they do not count the work was begun again.
-  const asked = [ready, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, whole, amountPicks];
+  const asked = [ready, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, byTime, map, mapNote, targets, rules, systemMarks, allAmounts, whole, amountPicks];
   // Round OP: with too many different steps what is known at once is all there is.
   const many = tooManySteps(data);
   const first = useSliced(() => ready && begins && !many ? firstFindingSlices(request) : known(null), [begins, ...asked], small);

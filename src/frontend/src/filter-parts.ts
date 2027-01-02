@@ -12,6 +12,12 @@ import { withColumnChanged } from "./added-columns";
 export type AppliedOptions = FilterOptions & MinerOptions;
 type Key = keyof FilterOptions;
 
+/** Words of cases that were kept for how long they took or waited: "cases that lay after Elena Fuchs did nothing any more", "cases that waited for “Screened” by Jonas Weil between 1 Jul and 27 Jul 2026". */
+const OF_TIME = /\b(?:lay|wait|waits|waited|waiting|took|takes|take|longer|late|overdue|slow|slowest|sooner|days)\b/u;
+/** Round TG: whether the filters pick cases by how long they took or waited (a Keep on those that lay): what such cases have in common may be no more than that. */
+export const casesPickedByTime = (filters: AppliedOptions | null | undefined): boolean => Boolean(filters && (filters.keepCaseIds?.length && OF_TIME.test(filters.keepCaseIdsText ?? "") || filters.removeCaseIds?.length && OF_TIME.test(filters.removeCaseIdsText ?? "") || filters.stepSpan
+  || [filters.caseDurationMin, filters.caseDurationMax, filters.pathMinPerformance, filters.pathMaxPerformance].some((limit) => limit !== undefined)));
+
 /** The options that make up one filter each, in the order describeFilters says them. */
 export const FAMILIES: readonly (readonly Key[])[] = [
   ["topVariants"], ["minVariantFrequency"], ["variantCoverage"], ["timeFrom", "timeTo", "timeMode"],

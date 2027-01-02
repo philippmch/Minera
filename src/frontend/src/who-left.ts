@@ -5,6 +5,9 @@
 // somebody's first one that the same person nearly always does as well. The first of these after the last day is looked at, when somebody did it, and how long the case had waited.
 // Whoever hands everything over in time leaves no such trace, and is not told of.
 //
+// Round TG: a team whose office is closed, or a provider that is given up, leaves as one: of the twelve agents of "Lisbon" two were told of, with 22 and 21 cases, and the 231 of the team nowhere. So the
+// columns that say with whom or what a step was done are asked the same as the names.
+//
 // A step or two may still be written down for them weeks later, and that is no coming back (`strays`). The leads of partners are still created in that rep's name afterwards, as nobody told the system: whoever only begins cases any more does not go on with them either.
 import type { SpanMeasure } from "./attribute-breakdown";
 import { clockOffset, type LogClock } from "./log-clock";
@@ -31,11 +34,11 @@ const MANY = 0.2, WITHIN = 7;
 const THEIRS = 0.8, SO_OFTEN = 10;
 /** How many times as long as usual the cases must lie, from the last day on too; and the part of the others' that may have lain as long then. */
 const FAR = 2, OTHERS_LIE = 0.4;
-/** The part of the cases that somebody went on with at once, and no end of it; what one person must have gone on with to be named, and what makes another one of several. */
-const AT_ONCE = 0.05, ONE = 0.6, ONE_OF = 0.05;
+/** The part of the cases that somebody went on with at once, and no end of it; what one person must have gone on with to be named, and what makes another one of several; and the part two must have shared to be named both. */
+const AT_ONCE = 0.05, ONE = 0.6, TWO = 0.95, ONE_OF = 0.05;
 
 /** Those who left, as standstills: the time from their last step to when others went on with their cases. */
-export function* whoLeftSlices({ offsets, steps, ends, starts, people, names }: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<(Standstill & { weight: number })[]> {
+export function* whoLeftSlices({ offsets, steps, ends, starts, people, names }: FlatCases, clock: LogClock, measure: SpanMeasure, /** What `people` are, where it is no one's name: "Team". */ label?: string): Slices<(Standstill & { weight: number })[]> {
   const size = offsets.length - 1, width = names.length, count = people?.names.length ?? 0;
   if (!people || count < 2 || count > MOST_PEOPLE || width > MOST_STEPS) return [];
   const who = people.of, moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at], dayOf = (time: number) => Math.floor((time + clockOffset(clock, time) * 60_000) / DAY);
@@ -149,10 +152,10 @@ export function* whoLeftSlices({ offsets, steps, ends, starts, people, names }: 
     const begun = new Int32Array(width);
     for (let index = 0; index < size; index++) { const at = offsets[index]; if (at < offsets[index + 1] && who[at] === person && moment(at) > last) begun[steps[at]]++; }
     const begins = Math.max(...begun);
-    const [most] = [...doers].sort(([, a], [, b]) => b - a), others = [...doers.values()].filter((times) => times >= ONE_OF * counted.length).length, spelled = people!.spelled ?? people!.names;
+    const [most, second] = [...doers].sort(([, a], [, b]) => b - a), others = [...doers.values()].filter((times) => times >= ONE_OF * counted.length).length, spelled = people!.spelled ?? people!.names;
     return {
       step: many.indexOf(Math.max(...many)), last, next: then, ...(still ? { still: true as const } : {}), waited, usual: usually, ids: Int32Array.from(counted, ({ index }) => index), waits: Float64Array.from(times), weight: counted.length * (waited - usually),
-      whose: { value: spelled[person], away: true, left: { ...(most && most[1] >= ONE * counted.length ? { by: spelled[most[0]] } : {}), others, ...(strays[person] ? { hardly: true as const } : {}), ...(begins ? { begins: begun.indexOf(begins) } : {}), waiting: still ? 0 : waiting.length } },
+      whose: { ...(label === undefined ? {} : { label }), value: spelled[person], away: true, left: { ...(most && most[1] >= ONE * counted.length ? { by: spelled[most[0]] } : second && most[1] + second[1] >= TWO * counted.length ? { by: spelled[most[0]], and: spelled[second[0]] } : {}), others, ...(strays[person] ? { hardly: true as const } : {}), ...(begins ? { begins: begun.indexOf(begins) } : {}), waiting: still ? 0 : waiting.length } },
     };
 
     /** How long it takes them to go on from a step. */

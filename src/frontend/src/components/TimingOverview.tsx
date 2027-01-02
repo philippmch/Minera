@@ -1,11 +1,12 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useContext, useMemo, useState } from "react";
+import { LogShownContext } from "./LogShown";
 import { CardRows } from "./CardRows";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { type DurationBucket, dayDuration, longDuration, caseDurationSlices, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type CaseDuration, type Measure, type WaitingStep } from "../timing-overview";
 import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
-import { withoutConditionChanges } from "../condition-names";
+import { withoutConditionChanges, withoutPickedTimes } from "../condition-names";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
 import { GrowingWaits, HeldUpCases, ItsDaySteps, NewSteps, OnPlanTimes, OverdueCases, QueueWaits, SetDaySteps, Standstills } from "./QueueWaits";
@@ -37,7 +38,7 @@ import { useSliced } from "./useSliced";
 import { lastOfSeveralSlices, lastOfSeveralTable } from "../last-of-several";
 import { LastOfSeveralSteps } from "./LastOfSeveralSteps";
 import { SetTimes } from "./SetTimes";
-import { waitingPeriodSlices, waitingPeriodTable } from "../waiting-period";
+import { lastingPeriodSlices, waitingPeriodTable } from "../waiting-period";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
@@ -158,7 +159,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const itsDays = useSliced(() => cases && !noProcess(traces) ? itsDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);
   const rhythm = useMemo(() => onRhythm(itsDays, activityNames), [itsDays, activityNames]), roundsNote = rhythmNote(itsDays, activityNames);
   const stays = useSliced(() => !startSource && endings && itsDays ? stepStaySlices(activityNames, traces, measure, Infinity, asked, rhythm) : known(null), [startSource, endings, activityNames, asked, itsDays, rhythm, traces, measure], small);
-  const whole = filtered ? wholeFlatCases(wholeId) : null;
+  const whole = filtered ? wholeFlatCases(wholeId) : null, byTime = useContext(LogShownContext)?.byTime;
   const inWhole = useSliced(() => cases ? casesInWholeSlices(whole, cases) : known(null), [cases, whole], small && smallBeside(whole));
   const results = useSliced(() => inWhole ? targetsOfLogSlices(inWhole, targets, measure) : known(null), [inWhole, targets, measure], small);
   // Round LM-C71: what the late cases have in common, and by how much they miss their date.
@@ -199,7 +200,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round SV: and which of the steps going on side by side the next one waits for.
   const lasts = useSliced(() => cases ? lastOfSeveralSlices(cases.table, measure, clock) : known(null), [cases, clock, measure], small);
   // Round SY: and the set times that must go by before a step.
-  const setTimes = useSliced(() => cases ? waitingPeriodSlices(cases.table, clock, measure) : known(null), [cases, clock, measure], small);
+  const setTimes = useSliced(() => cases ? lastingPeriodSlices(cases.table, clock, measure, byTime ? whole : null) : known(null), [cases, clock, measure, byTime, whole], small);
   // Round LM-C118: and what comes of the cases that waited long.
   const lateOutcomes = useSliced(() => cases ? longWaitSlices(wanted, cases, clock, schedule?.dayHours ?? null) : known(null), [cases, clock, measure, schedule], small);
   // Round LM-C157: and where it is the cases in front of them they wait for. Those the filters leave out wait as well, and nobody knows of them here.
@@ -212,9 +213,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C274: the cases of a kind still at a step the others go on from, and the steps on a few set days; what only follows from either is no change.
   const heldUp = useSliced(() => !inWhole || !endings || endings.stopped?.along || mostStop(endings.stopped) ? known(null) : heldUpSlices(inWhole, measure), [inWhole, endings, measure], small);
   const setDays = useSliced(() => cases && !noProcess(traces) ? setDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);
-  const changed = useMemo(() => { if (!setDays || !itsDays) return { periods: null, changes: null }; const own = withoutSetDays(periods, changes, setDays); const lasting = withoutHeldUp(withoutWaitsFor(own.changes, beforeTheirDay(itsDays)), heldUp ?? []);
+  const changed = useMemo(() => { if (!setDays || !itsDays) return { periods: null, changes: null }; const timed = byTime ? withoutPickedTimes(periods, changes) : { periods, changes }; const own = withoutSetDays(timed.periods, timed.changes, setDays); const lasting = withoutHeldUp(withoutWaitsFor(own.changes, beforeTheirDay(itsDays)), heldUp ?? []);
     // Round RC: until it is known whether nobody did a step then, nothing is said of months in which cases waited for it.
-    return { ...own, changes: lasting?.spells?.length && !standstills && !(filtered && !whole) ? { ...lasting, spells: undefined } : withoutStandstillSpells(lasting, standstills ?? undefined) }; }, [periods, changes, setDays, itsDays, heldUp, standstills, filtered, whole]);
+    return { ...own, changes: lasting?.spells?.length && !standstills && !(filtered && !whole) ? { ...lasting, spells: undefined } : withoutStandstillSpells(lasting, standstills ?? undefined) }; }, [periods, changes, setDays, itsDays, heldUp, standstills, filtered, whole, byTime]);
   // Round LM-C262: and the steps that came in while the log went on.
   const begun = useSliced(function* () { return cases && changes && !filtered ? newStepsBesides(yield* newStepSlices(cases), changes) : null; }, [cases, changes, filtered], small);
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);

@@ -22,14 +22,14 @@ export interface StepMeans {
 const MOST_COLUMNS = 6, MOST_VALUES = 300, SAMPLED = 400;
 
 /** Who did each step, and the columns that say with what or where it was done. `apart`: columns whose cases are looked at already. */
-export function* stepMeansSlices({ names, offsets, steps, people, ids }: FlatCases, apart: ReadonlySet<string>): Slices<StepMeans[]> {
-  const means: StepMeans[] = people && people.names.length > 1 && people.names.length <= MOST_VALUES ? [{ values: people.spelled ?? people.names, of: people.of }] : [], traces = casesOfTable({ steps });
+export function* stepMeansSlices({ names, offsets, steps, people, ids }: FlatCases, apart: ReadonlySet<string>, /** Round TG: these columns alone, and not the people. */ only?: ReadonlySet<string>): Slices<StepMeans[]> {
+  const means: StepMeans[] = !only && people && people.names.length > 1 && people.names.length <= MOST_VALUES ? [{ values: people.spelled ?? people.names, of: people.of }] : [], traces = casesOfTable({ steps });
   if (!traces || traces.length !== ids.length || names.length < 2) return means;
   const keys = new Set<string>(), every = Math.max(1, Math.floor(traces.length / SAMPLED)), known = new Set(people?.names), source = findStartSource(traces);
   for (let index = 0; index < traces.length; index += every) { const { events } = traces[index]; if (events.length) for (const key in columnsOf(events[Math.floor(index / every) % events.length])) keys.add(key); }
   for (const key of keys) {
     if (means.length > MOST_COLUMNS) break;
-    if (apart.has(key) || saysOutcome(key) || stepStartNamed(key)) continue;
+    if (apart.has(key) || only && !only.has(key) || saysOutcome(key) || stepStartNamed(key)) continue;
     const places = new Map<string, number>(), values: string[] = [], of = new Int32Array(steps.length).fill(-1), coded = codedColumn(traces, key), byCode = coded ? new Int32Array(coded.texts.length + 1).fill(-2) : null;
     if (coded && coded.texts.length > MOST_VALUES) continue;
     const placeOf = (text: string | null | undefined) => {

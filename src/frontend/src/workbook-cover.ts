@@ -132,7 +132,7 @@ function readLines(tables: readonly SheetTable[], workingHours: string | null): 
 }
 
 /** The log a table is of, and the filters it is seen through, as the app shows them. */
-export interface LogShown { data: MineraExport; filters: readonly string[]; /** Its cases without the filters, where those leave some out. */ allCases: number | null; }
+export interface LogShown { data: MineraExport; filters: readonly string[]; /** Its cases without the filters, where those leave some out. */ allCases: number | null; /** Round TG: the filters pick cases by how long they take (filter-parts.ts). */ byTime?: boolean; }
 
 /**
  * Round LM-C293: what a workbook of the variants, of Timing or of a comparison says of itself. They were a table alone:

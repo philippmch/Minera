@@ -772,7 +772,14 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration), sharedBy(share));
   // Round LM-C140: a review now stands before every denial, and those with one take longer: that denied cases do is the same change.
   const stepNamed = ({ ofStep, origins }: PartChange) => Boolean(ofStep && origins?.length && origins.every(({ deed }) => all.some((share) => !share.group && share.deed === deed && share.takes)));
-  for (const part of changes.parts) if (part !== main && !stepNamed(part)) tell(true, partTold(part), partOf(part.group));
+  // Round TG: those taxed in Cyprus and those taxed in Malta take four days longer since September, for one and the same new check: that was two of the first page's lines.
+  const further = changes.parts.filter((part) => part !== main && !stepNamed(part)), said = new Set<PartChange>();
+  for (const part of further) if (!said.has(part)) {
+    const twins = further.filter((other) => other !== part && !said.has(other) && sameChange(part, other)), told = partTold(part);
+    if (!twins.length) { tell(true, told, partOf(part.group)); continue; }
+    for (const twin of twins) { said.add(twin); partTold(twin); }
+    tell(true, { ...told, why: [...told.why, ` Those with ${twins.map(({ group, mean }) => `“${valueOf(group)![1]}” take ${duration(Math.abs(mean[1] - mean[0]))} ${mean[1] > mean[0] ? "longer" : "less"}`).join(", those with ")}.`] }, { group: bothOf([part, ...twins].map(({ group }) => group)) });
+  }
   for (const spell of passedSpells(changes, names, duration)) tell(true, spell.told, { places: spell.behind, words: spell.cases }, spell);
   // The first two in short; "What changed" has them all.
   // Round ST: that it takes 5.6 minutes until the report is sent, 29 before, and that 78% of the normal results are released by themselves since then, are one change: told with the time where it
@@ -796,6 +803,20 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   for (const spell of passedShares(changes, names, duration)) tell(false, spell.told, { places: spell.behind, words: spell.cases }, spell);
   return out;
 }
+
+/** The column of a part and its value: "cases with Tax residence “Malta”". */
+const valueOf = ({ name: { words } }: CaseGroup): [string, string] | null => { const found = /^(cases with [^“]+ )“([^”]+)”$/u.exec(words); return found && [found[1], found[2]]; };
+/** Round TG: whether two values of one column changed by one and the same thing, at the same time and the same way. */
+function sameChange(one: PartChange, other: PartChange): boolean {
+  const [a, b] = [valueOf(one.group), valueOf(other.group)], [[own, ...more], [theirs, ...others]] = [one.origins ?? [], other.origins ?? []];
+  return a !== null && b !== null && a[0] === b[0] && Math.abs(one.at - other.at) <= 1 && one.mean[1] > one.mean[0] === other.mean[1] > other.mean[0] && Boolean(one.ended) === Boolean(other.ended)
+    && own !== undefined && theirs !== undefined && !more.length && !others.length && own.deed === theirs.deed && own.more === theirs.more;
+}
+/** The cases of several values of a column. */
+const bothOf = (groups: readonly CaseGroup[]): CaseGroup => {
+  const values = groups.map((group) => valueOf(group)!), listed = values.map(([, value]) => `“${value}”`), words = `${values[0][0]}${listed.slice(0, -1).join(", ")} or ${listed.at(-1)}`;
+  return { id: groups.map(({ id }) => id).join(" "), name: { short: words.replace(/^cases with /u, ""), words }, cases: groups.reduce((sum, { cases = 0 }) => sum + cases, 0), holds: (index) => groups.some(({ holds }) => holds(index)) };
+};
 
 /** Round LM-C128: the limits that moved, told first: somebody decided them, and the cases they spare are quicker for it. */
 export const limitMoves = ({ steps }: LogChanges): readonly ShareChange[] => steps.filter(({ limit }) => limit);

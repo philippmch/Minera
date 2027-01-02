@@ -1363,6 +1363,8 @@ export const withoutSaidOfDay = (combined: readonly CombinedCause[], week: reado
   if (!waits || !day || !other) return true;
   const isIt = (item: WithWhom) => other.kind === "who" ? [item.by?.name, item.sent?.name].some((name) => name?.trim().toLowerCase() === other.name.trim().toLowerCase()) : (other.kind === "value" || other.kind === "on") && item.where?.label === other.key && `“${item.where.value}”`.split(/(?<=”)(?:, | or )(?=“)/u).includes(other.words);
   // Round LM-C307: or how long a step itself takes: calls lie in the queue "Billing" on a Monday.
+  // Round TG: or the step is done for them on a few days only: "Cases with Account type “Premium” that start on a Thursday typically take 7.4 days", as those are approved on Tuesdays and Thursdays.
+  if (week.some((item) => item.kind === "days" && (item.by || item.where) && (waits.to === item.step || waits.from === null && waits.to === null) && isIt(item as WithWhom))) return false;
   return !week.some((item) => (item.kind === "wait" ? item.from === waits.from && item.to === waits.to : item.kind === "work" && waits.from === null && item.step === waits.to) && item.window.unit === "day" && isIt(item as WithWhom));
 });
 

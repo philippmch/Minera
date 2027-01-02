@@ -27,7 +27,7 @@ import type { LogCases } from "./over-time";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { inOrder } from "./sorted";
-import { stepMeansSlices } from "./step-means";
+import { stepMeansSlices, type StepMeans } from "./step-means";
 import { middleOf } from "./timing-overview";
 import { whoLeftSlices } from "./who-left";
 
@@ -45,7 +45,7 @@ export interface Standstill {
    * Round SS: the one person (no `label`) or machine that did not do it, while the others did. `away`: that person did nothing else in the log either.
    * `also`: other steps whose cases waited for the same one in these days.
    */
-  whose?: { label?: string; value: string; away?: true; also?: readonly { step: number; cases: number }[]; /** Round TF: that person does nothing any more (who-left.ts): who went on with most of the cases, by how many they were shared, and how many still wait. */ left?: { by?: string; others: number; waiting: number; /** But for a step or two. */ hardly?: true; /** The step that cases still begin with in that name. */ begins?: number } };
+  whose?: { label?: string; value: string; away?: true; also?: readonly { step: number; cases: number }[]; /** Round TF: that person does nothing any more (who-left.ts): who went on with most of the cases, by how many they were shared, and how many still wait. */ left?: { by?: string; /** Round TG: the two who shared them. */ and?: string; others: number; waiting: number; /** But for a step or two. */ hardly?: true; /** The step that cases still begin with in that name. */ begins?: number } };
   /** How long the cases that came to it meanwhile typically waited, or have waited so far, and all others. */
   waited: number; usual: number;
   /** Those cases, by their places in the log, and how long each waited. */
@@ -135,7 +135,7 @@ function partsOf(found: readonly Found[], told: readonly Standstill[]): Standsti
   }
   // A machine and the one person who works it are the same pause.
   const kept: typeof groups = [];
-  for (const group of groups.sort((a, b) => b.weight - a.weight)) { const [first] = group.items, ids = new Set(first.ids); if (!kept.some(({ items: [other] }) => other.step === first.step && together(other, first) && 2 * other.ids.reduce((sum, index) => sum + Number(ids.has(index)), 0) >= ids.size)) kept.push(group); }
+  for (const group of groups.sort((a, b) => b.weight - a.weight)) { const [first] = group.items, ids = new Set(first.ids); if (!kept.some(({ items: [other] }) => (other.step === first.step || other.whose!.left && first.whose!.left) && together(other, first) && 2 * other.ids.reduce((sum, index) => sum + Number(ids.has(index)), 0) >= ids.size)) kept.push(group); }
   return kept.slice(0, PARTS_TOLD).map(({ items: [{ weight: _, among: __, ...first }, ...others] }) => ({ ...first, ...(others.length ? { whose: { ...first.whose!, also: others.map(({ step, ids }) => ({ step, cases: ids.length })) } } : {}) }));
 }
 
@@ -215,13 +215,33 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
       yield;
     }
   }
-  if (!notSince) { yield* ofEachOne(); found.push(...yield* whoLeftSlices(table, clock, measure)); }
+  if (!notSince) {
+    const means = yield* ofEachOne();
+    found.push(...yield* whoLeftSlices(table, clock, measure));
+    // Round TG: and the team whose office is closed.
+    const ended = yield* endedColumns();
+    if (ended.size) means.push(...yield* stepMeansSlices(table, new Set(means.flatMap(({ label }) => label ?? [])), ended));
+    for (const { label, values, of } of means) if (label !== undefined) { found.push(...yield* whoLeftSlices({ ...table, people: { names: values, of } }, clock, measure, label)); yield; }
+  }
   found.sort((a, b) => b.weight - a.weight);
   return found;
 
+  /** Round TG: a team sees nearly all of its cases through, so its column tells cases apart. Which of these have a value that no case begins with any more, while others do: what was done with it is asked step by step then. */
+  function* endedColumns(): Slices<Set<string>> {
+    const ended = new Set<string>();
+    for (const { label, values, of } of columns) {
+      const many = new Int32Array(values.length), latest = new Float64Array(values.length).fill(-Infinity);
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const value = of[index], time = offsets[index] < offsets[index + 1] ? moment(offsets[index]) : NaN; if (value < many.length) { many[value]++; if (time > latest[value]) latest[value] = time; } } });
+      const stopped = latest.filter((time, value) => many[value] >= FEWEST && final - time >= DAYS * DAY).length;
+      if (stopped && many.some((count, value) => count >= FEWEST && final - latest[value] < DAYS * DAY)) ended.add(label);
+    }
+    return ended;
+  }
+
   /** Round SS: the same of each person, and of each machine, room or team a step was done with, beside the others who do it. */
-  function* ofEachOne(): Slices<void> {
-    for (const { label, values, of } of yield* stepMeansSlices(table, new Set(columns.filter(({ changes }) => !changes).map((column) => column.label)))) {
+  function* ofEachOne(): Slices<StepMeans[]> {
+    const means = yield* stepMeansSlices(table, new Set(columns.filter(({ changes }) => !changes).map((column) => column.label)));
+    for (const { label, values, of } of means) {
       const many = new Int32Array(values.length * width), lists: { step: number; value: number; events: Int32Array }[] = [], list = new Int32Array(many.length).fill(-1);
       yield* inChunks(steps.length, (from, to) => { for (let at = from; at < to; at++) if (of[at] >= 0) many[of[at] * width + steps[at]]++; });
       for (let step = 0; step < width; step++) if (wanted[step]) for (let value = 0; value < values.length; value++) {
@@ -239,6 +259,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
         yield;
       }
     }
+    return means;
   }
 
   function ofThese(step: number, events: Int32Array, where?: string, among?: (index: number) => boolean, whose?: { label?: string; value: string; looked: number; of: (at: number) => boolean }): Found[] {
@@ -444,6 +465,8 @@ const daysBetween = (clock: LogClock, last: number, next: number): string => {
   return `between ${from.slice(0, 4) === to.slice(0, 4) ? dayWords(from).replace(/ \d{4}$/, "") : dayWords(from)} and ${dayWords(to)}`;
 };
 
+/** "Ravi Nair", "Team “Lisbon”". */
+const whoseWords = ({ label, value }: { label?: string; value: string }) => label === undefined ? value : `${label} “${value}”`;
 const stepOf = ({ step, name }: Pick<Standstill, "step" | "name">, names: readonly string[]) => name ?? names[step];
 
 /** What was not done, and when: "“Refund approved” was not done between 1 Aug and 25 Aug 2025", "“Inspected” has not been done since 31 Oct 2025". */
@@ -454,9 +477,9 @@ const restedWords = (step: string, { last, next, still }: Standstill, clock: Log
 export function standstillSentence(item: Standstill, names: readonly string[], clock: LogClock, duration: (seconds: number) => string): ComparisonText[] {
   const { where, still, by, whose, waited, usual, ids } = item, cases = `${ids.length.toLocaleString("en-US")} cases`;
   if (whose?.left) {
-    const { by, others, waiting, begins, hardly } = whose.left, little = hardly ? "hardly anything" : "nothing", but = begins === undefined ? "" : ` but “${names[begins]}”`, day = dayWords(clockDay(clock, item.last)), goOn = by ? `${by} went on with them` : `${others > 1 ? `${others} others` : "others"} went on with them`;
-    return still ? [{ b: `${whose.value} has done ${little}${but} since ${day}` }, `: ${cases} that were ${whose.value}’s still wait, typically for ${duration(waited)} so far instead of ${duration(usual)}.`]
-      : [{ b: `${whose.value} did ${little}${but} after ${day}` }, `: ${cases} waited until ${goOn}, most from ${dayWords(clockDay(clock, item.next)).replace(day.slice(-5), "")} on, typically ${duration(waited)} instead of ${duration(usual)}.${waiting ? ` ${waiting.toLocaleString("en-US")} more still wait.` : ""}`];
+    const { by, and, others, waiting, begins, hardly } = whose.left, named = (value: string) => whose.label === undefined ? value : `“${value}”`, whoLeft = whoseWords(whose), little = hardly ? "hardly anything" : "nothing", but = begins === undefined ? "" : ` but “${names[begins]}”`, day = dayWords(clockDay(clock, item.last)), goOn = and !== undefined ? `${named(by!)} and ${named(and)} went on with them` : by ? `${named(by)} went on with them` : `${others > 1 ? `${others} others` : "others"} went on with them`;
+    return still ? [{ b: `${whoLeft} has done ${little}${but} since ${day}` }, `: ${cases} that were ${whose.label === undefined ? `${whose.value}’s` : `with ${whoLeft}`} still wait, typically for ${duration(waited)} so far instead of ${duration(usual)}.`]
+      : [{ b: `${whoLeft} did ${little}${but} after ${day}` }, `: ${cases} waited until ${goOn}, most from ${dayWords(clockDay(clock, item.next)).replace(day.slice(-5), "")} on, typically ${duration(waited)} instead of ${duration(usual)}.${waiting ? ` ${waiting.toLocaleString("en-US")} more still wait.` : ""}`];
   }
   if (whose) {
     const step = `“${stepOf(item, names)}”`, days = daysBetween(clock, item.last, item.next), { also = [] } = whose;
@@ -481,11 +504,11 @@ export function behindStandstill({ step, ids, waited, usual, whose }: Standstill
  * Round RC: what changed, without the months that were such a pause. "In short" left them out already, and Timing and the report said on one page that
  * cases with Risk “Medium” started in August took 4.9 days longer by the wait for the review, and that the one who does the reviews was away then.
  */
-export function withoutStandstillSpells<C extends { spells?: readonly Parameters<typeof behindStandstill>[1][]; parts?: readonly OfOnesCases[] } | null | undefined>(changes: C, standstills: readonly Standstill[] | undefined): C {
-  const spells = changes?.spells?.filter((spell) => !standstills?.some((item) => behindStandstill(item, spell))), parts = changes?.parts?.filter((part) => !standstills?.some((item) => behindLeaving(item, part)));
-  if ((!spells || spells.length === changes!.spells!.length) && (!parts || parts.length === changes!.parts!.length)) return changes;
+export function withoutStandstillSpells<C extends { spells?: readonly Parameters<typeof behindStandstill>[1][]; parts?: readonly OfOnesCases[]; kinds?: readonly { group: unknown; held: readonly [number, number]; deed: { kind: string; group?: { name: { words: string } } } }[] } | null | undefined>(changes: C, standstills: readonly Standstill[] | undefined): C {
+  const spells = changes?.spells?.filter((spell) => !standstills?.some((item) => behindStandstill(item, spell))), parts = changes?.parts?.filter((part) => !standstills?.some((item) => behindLeaving(item, part))), kinds = changes?.kinds?.filter((kind) => !standstills?.some((item) => saysLeaving(item, kind)));
+  if ((!spells || spells.length === changes!.spells!.length) && (!parts || parts.length === changes!.parts!.length) && (!kinds || kinds.length === changes!.kinds!.length)) return changes;
   const { spells: _, ...rest } = changes!;
-  return { ...rest, ...(spells?.length ? { spells } : {}), ...(parts ? { parts } : {}) } as C;
+  return { ...rest, ...(spells?.length ? { spells } : {}), ...(parts ? { parts } : {}), ...(kinds ? { kinds } : {}) } as C;
 }
 
 /** A change of the cases of one person, or of any other part. */
@@ -496,8 +519,13 @@ function behindLeaving({ whose, still, ids, waits, usual }: Standstill, { group,
   return 2 * ids.reduce((sum, index, place) => sum + (group.holds(index) ? Math.max(0, waits[place] - usual) : 0), 0) >= (mean[1] - mean[0]) * cases[1];
 }
 
+/** Round TG: nor is it news beside it that since July none of the cases is the closed team's. */
+const saysLeaving = ({ whose }: Standstill, { group, held, deed }: { group: unknown; held: readonly [number, number]; deed: { kind: string; group?: { name: { words: string } } } }): boolean =>
+  Boolean(whose?.left && whose.label !== undefined) && group === null && deed.kind === "of" && held[1] <= STRAYS_LEFT * held[0] && deed.group?.name.words === `cases with ${whoseWords(whose!)}`;
+const STRAYS_LEFT = 0.02;
+
 /** The cases that waited, as a filter names them. */
-export const standstillCases = ({ where, last, next, still, whose, ...item }: Standstill, names: readonly string[], clock: LogClock): string => whose?.left ? `cases that lay after ${whose.value} did nothing any more` : whose ? `cases that waited for “${stepOf(item, names)}” ${whose.label !== undefined ? `with ${whose.label} “${whose.value}”` : `by ${whose.value}`} ${daysBetween(clock, last, next)}` : `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
+export const standstillCases = ({ where, last, next, still, whose, ...item }: Standstill, names: readonly string[], clock: LogClock): string => whose?.left ? `cases that lay after ${whoseWords(whose)} did nothing any more` : whose ? `cases that waited for “${stepOf(item, names)}” ${whose.label !== undefined ? `with ${whose.label} “${whose.value}”` : `by ${whose.value}`} ${daysBetween(clock, last, next)}` : `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
 
 export function standstillTable(items: readonly Standstill[], names: readonly string[], working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours";

@@ -40,6 +40,8 @@ export interface WaitingPeriod {
   took: number;
   /** The places of those cases. */
   ids: Int32Array;
+  /** Round TG: in so many of the cases with both steps the second one is the last of all. */
+  last: number;
   /** Round TE: only cases that come to nothing else for so long end up there: how many come to the first step at all, what most of the others go on to, and within how many days nearly all of them have. */
   unanswered?: { of: number; steps: number[]; within: number; exactly: boolean };
 }
@@ -135,22 +137,22 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
     while (day < LONGEST && past + between[day] <= SOONER * cases) past += between[day++];
     return day;
   };
-  /** Round TD: whether the one step is mostly done before the other one the last times they come before `to`: what was opened again was solved before that, and once more after it. */
+  /** Round TD: whether the one step is mostly done before the other one the last times they come before `to`: what was opened again was solved before that, and once more after it. Round TG: in the cases that come to `to`: papers asked for are looked at once they are there, and a reminder 10 days after they were asked for was counted from the look before. */
   const before = (one: number, other: number, to: number) => {
     let cases = 0, sooner = 0;
-    for (let index = 0; index < size; index++) { let [first, second] = [-1, -1]; for (let at = offsets[index]; at < offsets[index + 1] && steps[at] !== to; at++) if (steps[at] === one) first = at; else if (steps[at] === other) second = at; if (first >= 0 && second >= 0) { cases++; if (first < second) sooner++; } }
+    for (let index = 0; index < size; index++) { let [first, second, at] = [-1, -1, offsets[index]]; for (; at < offsets[index + 1] && steps[at] !== to; at++) if (steps[at] === one) first = at; else if (steps[at] === other) second = at; if (first >= 0 && second >= 0 && at < offsets[index + 1]) { cases++; if (first < second) sooner++; } }
     return 2 * sooner > cases;
   };
   // So many days after the step before it are they only as those days and the way from there on come to as much.
   const nearest: typeof found = [];
   for (const item of found) { yield; if (!found.some((other) => other !== item && (other.to === item.to && before(item.from, other.from, item.to) && other.days + atLeast(item.from, other.from) >= item.days || other.from === item.from && order(other.to, item.to) && other.days + atLeast(other.to, item.to) >= item.days))) nearest.push(item); }
-  const told = nearest.map((item) => ({ ...item, waits: numberList(), ids: placeList(), sum: 0, took: 0 }));
+  const told = nearest.map((item) => ({ ...item, waits: numberList(), ids: placeList(), sum: 0, took: 0, last: 0 }));
   seen.fill(-1);
   yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) for (const item of told) {
     let began = NaN, done = NaN, other = -Infinity;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       if (Number.isNaN(ends[at])) continue;
-      if (steps[at] === item.to) { done = ends[at]; break; }
+      if (steps[at] === item.to) { done = ends[at]; if (began <= done && at === offsets[index + 1] - 1) item.last++; break; }
       if (steps[at] === item.from) began = ends[at]; else other = Math.max(other, ends[at]);
     }
     if (Number.isNaN(began) || Number.isNaN(done)) continue;
@@ -166,6 +168,25 @@ function* readPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure): 
   for (const item of told) if (item.rare) unanswered.set(item.to, yield* goOn(table, item, dayOf));
   return told.filter(({ sum, took, ids }) => ids.length >= FEWEST && sum >= WORTH * took).map(({ waits, ids, sum, took, rare, on, ...item }) => ({ ...item, ...(unanswered.get(item.to) && { unanswered: unanswered.get(item.to) }), idle: ids.length, waited: middleOf(ascending(waits.all())), each: sum / item.cases, took: took / item.cases, ids: ids.all() })).sort((a, b) => b.each * b.cases - a.each * a.cases).slice(0, MOST);
 }
+
+/**
+ * Round TG: the set times of cases that filters picked by how long they took or waited: only those that hold for the log as opened too. Of the 251 cases that lay after Elena Fuchs left, kept with a click,
+ * "“Rejected” comes 24 days after “Screened” at the earliest" was said first: she left on the 14th and others went on with them on the 7th.
+ */
+export function* lastingPeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure, /** The log as opened, where the cases shown are picked so. */ whole: FlatCases | null): Slices<WaitingPeriod[]> {
+  const found = yield* waitingPeriodSlices(table, clock, measure);
+  if (!whole || !found.length) return found;
+  const { offsets, steps, ends, names } = whole, place = new Map(names.map((name, at) => [name, at])), dayOf = (time: number) => Math.floor((time + 60_000 * clockOffset(clock, time)) / DAY);
+  const asked = found.map(({ from, to, days }) => ({ from: place.get(table.names[from]) ?? -1, to: place.get(table.names[to]) ?? -1, days, cases: 0, sooner: 0 }));
+  yield* inChunks(offsets.length - 1, (low, high) => { for (let index = low; index < high; index++) for (const item of asked) {
+    let began = NaN;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === item.from) began = ends[at]; else if (steps[at] === item.to && !Number.isNaN(ends[at])) { if (ends[at] >= began) { item.cases++; if (dayOf(ends[at]) - dayOf(began) < item.days) item.sooner++; } break; }
+  } });
+  return found.filter((_, at) => asked[at].sooner <= AT_FIRST * asked[at].cases);
+}
+
+/** Round TG: whether cases that end with the second step would end with the first one, and how long they take would be the work's: then that step can be left out with a click. */
+export const endsWithPeriod = ({ last, cases, each, took }: WaitingPeriod): boolean => last >= ALWAYS * cases && muchOfIt(each, took);
 
 /**
  * Round TE: what the cases go on to that come to `from` and never to `to`, and within how many days nearly all of them have. Round TF: nothing where nearly all do come to it: "“Data deleted” comes exactly
@@ -232,7 +253,8 @@ export const waitingPeriodSentence = (item: WaitingPeriod, names: readonly strin
   return [{ b: first }, `${but}. In ${shareText(idle, cases)} of the cases all else was done by then, typically ${duration(waited)} before: they waited for nothing but these days.${weighs(item, duration, "Without waiting for them cases")}`];
 };
 /** Round TE: how much of the time these cases take the days are: a service desk's tickets "take 9.3 days", and are solved after two. */
-const weighs = ({ days, each, took }: WaitingPeriod, duration: (seconds: number) => string, without = `Without these ${days} days cases`): string => each >= MUCH_OF_IT * took && took > each ? ` ${without} would take ${duration(took - each)} on average instead of ${duration(took)}.` : "";
+const weighs = ({ days, each, took }: WaitingPeriod, duration: (seconds: number) => string, without = `Without these ${days} days cases`): string => muchOfIt(each, took) ? ` ${without} would take ${duration(took - each)} on average instead of ${duration(took)}.` : "";
+const muchOfIt = (each: number, took: number) => each >= MUCH_OF_IT * took && took > each;
 const NOTHING_ELSE = 0.95;
 const MUCH_OF_IT = 0.3;
 /** Round TE: "“Quote closed” comes exactly 14 days after “Quote sent”, in 10% of the cases that come to it. 95% of the others go on to “Accepted” or “Declined” within 4 days." */

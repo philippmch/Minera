@@ -74,14 +74,14 @@ import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { handsNextCases, slowHandsCases, type HandsCases } from "./hands-cases";
 import { countedCasesSlices, logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
-import { withoutConditionChanges } from "./condition-names";
+import { withoutConditionChanges, withoutPickedTimes } from "./condition-names";
 import { changeTables, logChangeSlices, type LogChanges } from "./log-changes";
 import { sharedSlices, wholly, type Slices } from "./slices";
 import { startPathWaitSlices, startVariantDurationSlices } from "./start-durations";
 import { withCaseColumnSlices } from "./case-table";
 import { activityTable, caseDurationTableSlices, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
 import { caseDurationWithStartSlices, caseSteps, stepTimingSlices } from "./step-durations";
-import { waitingPeriodSlices, waitingPeriodTable } from "./waiting-period";
+import { lastingPeriodSlices, waitingPeriodTable } from "./waiting-period";
 import { lastOfSeveralSlices, lastOfSeveralTable } from "./last-of-several";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStaySlices, stepStayTable } from "./step-stays";
@@ -102,6 +102,8 @@ export interface ReportRequest {
   allCases?: number | null;
   /** The filters already keep or leave out the cases that stop early. */
   stoppedFiltered?: boolean;
+  /** Round TG: the filters pick cases by how long they take or wait, or one by one (filter-parts.ts). */
+  byTime?: boolean;
   map: ReportPicture | null;
   mapNote: string | null;
   /** Round LM-C68: the times cases should keep, as typed on Timing or Compare. */
@@ -197,10 +199,11 @@ export const foundBefore = (traces: readonly Trace[]): boolean => complete.has(t
 export function* reportFindingSlices(request: ReportRequest, tell?: (findings: ReportFindings) => void, tellEach?: (findings: ReportFindings) => void): Slices<ReportFindings> {
   const { data, traces, working, logSpan, allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, filters = [], map, mapNote } = request;
   // Whatever is worked out differently with another setting belongs here. The models that follow may bring steps of their own.
-  const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, amountPicks(), shownEndMarks(), shownStillOpen()];
+  const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, request.byTime, targets, rules, systemMarks, allAmounts, whole, amountPicks(), shownEndMarks(), shownStillOpen()];
   const work = found(traces, by, () => findingSlices(request, (findings) => { soFar.set(traces, { by, findings, each: null }); }, (each) => { soFar.set(traces, { by, findings: soFar.get(traces)?.findings ?? each, each }); }));
   // Round LM-C292: nor what the filters themselves bring about.
-  const seen = (findings: ReportFindings): ReportFindings => ({ ...findings, filters, map, mapNote, ...(findings.changes ? { changes: withoutConditionChanges(findings.changes, filters) } : {}) });
+  const timeless = (findings: ReportFindings): ReportFindings => request.byTime ? { ...findings, ...withoutPickedTimes(findings.periods, findings.changes) } : findings;
+  const seen = (findings: ReportFindings): ReportFindings => timeless({ ...findings, filters, map, mapNote, ...(findings.changes ? { changes: withoutConditionChanges(findings.changes, filters) } : {}) });
   let told: ReportFindings | null = null, toldEach: ReportFindings | null = null;
   for (;;) {
     const step = work.next();
@@ -233,7 +236,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const amount = chosenAmount(table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
-  const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure), lasts = yield* lastOfSeveralSlices(table, measure, clock), setTimes = noProcess(traces) ? [] : yield* waitingPeriodSlices(table, clock, measure);
+  const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure), lasts = yield* lastOfSeveralSlices(table, measure, clock), setTimes = noProcess(traces) ? [] : yield* lastingPeriodSlices(table, clock, measure, request.byTime ? request.whole ?? null : null);
   const plan = amount && table.amounts ? againstPlan(table.amounts, amount) : null;
   // Round LM-C259: of a log with a thin beginning the charts show the time nearly all events lie in, as on the Timeline.
   const far = yield* farDateSlices(traces), main = yield* mainSpanSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, main ?? far?.within);
