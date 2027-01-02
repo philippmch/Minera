@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round TH, the two-hundred-thirty-sixth usability round: of cases kept because they lay nothing is told that comes only from how they were picked; people who leave together are one line; a wait that is only some of a region's cases names them; Keep keeps those the line is about
+(big logs/speed/memory line, on TG). Frontend only.
+
+Walked was a power supplier's invoices and reminders (290,000 invoices, 970,961 events; round-th/gen_dun.py). Planted: a reminder 21 days after the invoice and a second one 14 days after that; letters in the region West that are printed elsewhere since 15 June and paid six days later; one bank whose direct debits bounce five times as often since September; a clerk for disputes who leaves on 21 August and two who leave together on 30 October, whose cases lie for three weeks; disputes about meter readings that take nine days longer; business customers who go to the agency without a second reminder; instalments agreed through the portal that end there four times as often. And TF's recruiting log and TG's accounts, filtered as a person would after reading their first pages, and the logs of the rounds before.
+
+| | before | now |
+|---|---|---|
+| Recruiting, Keep on Elena Fuchs's 251 cases | "Since the week of 10 Aug 49% of the cases go through “Sent to department”, 99% before", "“Phone interview” waits longer for Aylin Kaya", "“Rejected” comes on three days in 87%" | none of them: the log as opened has no such thing |
+| Accounts, Keep on the closed team's 185 cases | three of its agents by name, and a changed share | neither |
+| Invoices, two who leave together | two lines, 34 and 32 cases | "Omar Aziz and Nina Hahn did nothing after 2 Nov 2026: 66 cases waited until Jan Vogel and Rita Maas went on with them …", with one Keep |
+| Invoices, West | "Since Jun 2026 cases with Region “West” typically spend 10.1 days between “Invoice sent” and “Payment received”, 8.4 days before." | the same, and "It is only those with Sent by “Letter”: 12.6 days, 8.3 days before." |
+| A set time of few cases | "Without these 20 days cases would take 26.1 days on average instead of 46 days", beside an average of 12 | "… such cases would take …" |
+| "39% of the cases with Customer type “Household” that come to “First reminder” go on to “Second reminder”" | Keep kept all 249,508 households | it keeps those that come to the reminder, and the button has their number |
+| First page from its first line to all lines (invoices, 4 cores, old and new in turn) | 11.2, 13.2 s | 11.5, 12.4 s |
+
+What changed:
+- held-in-whole.ts (new): where filters pick cases by how long they took or waited (`request.byTime`), a changed share, who keeps a step waiting and the few days a step comes on are told only if the log as opened shows at least half of the same difference, among the cases begun in the same time. What cannot be asked of it (a range of amounts, a target) is not said. Used by the report, "In short" and Timing.
+- who-left.ts: people whose last day is the same or the next, each with three cases that lie, are told together, also where they are so many that TF took it for work organised anew (up to half of all). Cases that others took over on the next working day did not lie. standstills.ts: a team that closed is told instead of its people, and of cases kept for a line on who left no other such line is told.
+- times-spared.ts `onlyThoseOf`: of a wait of some cases, or of cases that take longer mostly for one wait, the value of another column among them is named if the others of the group and that value elsewhere wait as before.
+- waiting-period.ts: a set time of fewer than three in four of all cases says "such cases".
+- finding-cases.ts `cameCasesSlices`: the cases behind an outcome told of those that come to a step. A line of few cases goes below the others, as before, and now by their real number.
+
+Checked: "In short" and the report's sentences before and after on a part of each of sixteen logs: apart from the lines above two lines stand elsewhere, both of few cases, and eleven logs read as before, word for word. In the browser all 18 views on the invoices and the accounts as a whole, and every Keep of their first pages pressed and undone: no page error, longest stop on the first page 0.19 s before and now. The whole frontend test run, four lanes, 15 minutes: 18,058 tests in 804 files, one failed. It was TF's, of many who leave at once: where their cases lie that is one line now, as meant, and the test says so; but told was also of three who handed everything over on a Friday, for the weekend between. Since then cases must lie over a day on which those who left would have worked. After that 3,244 tests in the 230 files that read findings pass, the rest was not run again. Type check clean. Fourteen rules were switched off once (round-th/mutth.py): eleven make a test fail.
+
+Not checked: three rules have no test that fails without them and were seen on the large logs only: who handed over is not named beside who left, a team instead of its people, and no second line on who left among cases kept for one. No CI run for RO to TH, so Windows and macOS are unproven (SL's route, and app_folder.hpp of RU, never compiled on macOS). TH changes no C++. Safari, Firefox, a real phone and a machine with eight cores were not tried.
+
+With the import/export line (LM-C381, b9679e1e, on claude/project-thread-177foi): tried in a copy, not pushed: on its both.bundle two files have three places to settle where both changed one long line (round-th/resolve_th.py does it). Type check clean but for pdfjs-dist, which was not installed there; 3,703 tests in the 257 files of both lines that read findings all pass; never run as a whole. Kept as round-th/both.bundle: fetch the branches claude/project-thread-wmz8zo and claude/project-thread-177foi, then `git fetch both.bundle both`, and merge the next rounds into it.
+
+Lessons:
+- What is found among cases that were picked by time must be asked of all cases begun in the same time, not only of the log as a whole: the cases begun just before somebody left are others than those begun a month earlier.
+- An older test that fails for a change that was meant must still be asked what else it guarded: half of it was no longer true, and the other half had found a false line.
+- Read a line and its button as one sentence: the number on the button showed that it kept more than the line spoke of.
+
+Ideas for TI, biggest first: a set time in the middle of a case cannot be left out, only where its second step is the last (the later steps would have to move); after leaving one out, the end of those cases reads "4% end with “Reminder sent”"; "Since Aug 2026 cases “Rita Maas” worked on take 7.1 days less" on a part of the invoices is only that other kinds of cases come to somebody who takes over (part-changes.ts); after Keep on the closed team's cases "After “Documents checked” with Team “Lisbon”, “Documents requested” comes next in 41% of the times, after the others never" and "to “Approved” it takes 21 days on average, with others 1.1 days" still come from the pick; in the column panel Keep beside an outcome still keeps all cases with the value; one product lost to one competitor twice as often stands only in the report; the first page's speed only with less work, or parts told earlier (`MOST_SO_FAR`); then TF's and TE's.
+
 Round TG, the two-hundred-thirty-fifth usability round: the days of a set time are left out of everything with one click; a team that closes is told like somebody who left; after Keep on cases that lay, no set times and changes are told that come only from how they were picked
 (big logs/speed/memory line, on TF). Frontend only.
 
