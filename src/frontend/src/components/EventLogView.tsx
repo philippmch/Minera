@@ -29,6 +29,8 @@ import { phaseColor } from "./Phases";
 import { casesOfLogSlices } from "../flat-cases";
 import { caseEndingSlices, mostStop } from "../open-cases";
 import { inChunks, inSlices, known, sharedOnce, sharedSlices, SLICED_EVENTS, SlicesStopped, wholly, type Slices } from "../slices";
+import { takeCaseAsk, useCaseAsk } from "../table-asks";
+import { CaseWordsLine, useCaseWords } from "./useCaseWords";
 import { useSliced, useSlicedKept } from "./useSliced";
 import { useWhoElse } from "./useWhoElse";
 import { xesStartRewrite } from "../xes-starts";
@@ -904,14 +906,29 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
   besideNow.current = { notes, reviews };
   const beside = useMemo(() => besideNow.current, [deferredQuery, searched, traces]); // eslint-disable-line react-hooks/exhaustive-deps
   const search = (text: string) => { setQuery(text); setSearched((serial) => serial + 1); setPinned(null); setLimit(PAGE_SIZE); };
+  // Round LM-C375: what was asked for in the search of commands.
+  const askedCases = useCaseAsk(shownLogName(data.dataset));
+  useEffect(() => { if (!askedCases) return; takeCaseAsk(shownLogName(data.dataset)); search(askedCases); requestAnimationFrame(() => casesPanel.current?.scrollIntoView?.({ block: "start" })); }, [askedCases]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sharing, setSharing] = useState(false), shownIds = useMemo(() => traces.map(({ case_id }) => case_id), [traces]);
   const valuesOf = useMemo(() => columnValues(traces, activityNames, beside), [traces, activityNames, beside]);
   // Round LM-C57: "Started: February" reads the last February the log reached.
   const latest = useMemo(() => latestOf(traces, [clock, startSource], () => latestWall(traces, clock, startSource)), [traces, clock, startSource]);
-  const parsedQuery = useMemo(() => parseCaseQuery(deferredQuery, queryColumns, valuesOf, { latest }), [deferredQuery, queryColumns, valuesOf, latest]);
-  const found = useMemo(() => findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock, beside }),
-    [index, parsedQuery, activityNames, startSource, working, clock, beside]);
-  const reading = queryReading(parsedQuery);
+  const writtenQuery = useMemo(() => parseCaseQuery(deferredQuery, queryColumns, valuesOf, { latest }), [deferredQuery, queryColumns, valuesOf, latest]);
+  const foundAsWritten = useMemo(() => findCases(index, writtenQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock, beside }),
+    [index, writtenQuery, activityNames, startSource, working, clock, beside]);
+  // Round LM-C375: or the cases its words say.
+  const said = useCaseWords({ query: deferredQuery, written: writtenQuery, found: foundAsWritten.length, index, traces, names: activityNames, columnNames, latest, end: logSpan?.[1] ?? null, log: shownLogName(data.dataset), ready: load.status === "ready", small: eventsOf(traces) < SLICED_EVENTS, schedule: working?.schedule ?? null });
+  const parsedQuery = said.parsed, { states } = said;
+  const found = useMemo(() => parsedQuery === writtenQuery ? foundAsWritten : said.waiting ? [] : findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock, beside, states }),
+    [index, parsedQuery, writtenQuery, foundAsWritten, said.waiting, states, activityNames, startSource, working, clock, beside]);
+  const askedOrder = said.read?.order;
+  // "The slowest" sorts the list as long as it is asked for.
+  const orderBefore = useRef<CaseOrder | null>(null);
+  useEffect(() => {
+    if (askedOrder) { setOrder((own) => { orderBefore.current ??= own; return askedOrder; }); setLimit(PAGE_SIZE); }
+    else if (orderBefore.current) { const before = orderBefore.current; orderBefore.current = null; setOrder(before); setLimit(PAGE_SIZE); }
+  }, [askedOrder]);
+  const reading = said.read ? "" : queryReading(parsedQuery);
   // Round LM-C55: a search of column terms kept or left out as the filters themselves ("Category: VPN"), not by id.
   const searchFilterFor = useCallback((keep: boolean) => onApplyFilters && deferredQuery.trim()
     ? searchFilters(appliedFilters, parsedQuery, keep, { traces, activities: activityNames, working: !!working, clock, startColumn: startSource?.kind === "column" }) : null,
@@ -1045,9 +1062,9 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
         <input
           className="case-search"
           type="search"
-          placeholder="Find cases: VPN high · Category: VPN · Duration > 5d"
+          placeholder="Find cases: a word, or “longer than 10 days, without …”"
           aria-label="Find cases by ID, activity, resource or a column's value"
-          title={"Every word must be found (in the ID, steps, resources or values). \"Two words\" is one phrase, -word leaves out cases with it.\nA column's name and a colon reads that column alone: Category: VPN, Priority: P1, Amount > 1000, Step: Reopened, Resource: Dan Evans.\nNote: phoned finds the word in the notes on cases; Settled: no the cases not settled yet; For: Ana those given to Ana.\nDuration > 5d (or 12h, 2w) and Events >= 10 compare each case; Started: 2025-02, Ended < 2025-03-01 its dates.\nTriage → Resolved > 2d: the time from one step to the next (also \"Triage to Resolved\").\nKeep these cases turns column searches into filters you can save and use on another log."}
+          title={"Say which cases you mean, by the names of this log: in North or West, longer than 30 days, not cancelled, visited more than once, started in March, still open.\nOr a few words: every word must be found (in the ID, steps, resources or values). \"Two words\" is one phrase, -word leaves out cases with it.\nA column's name and a colon reads that column alone: Category: VPN, Priority: P1, Amount > 1000, Step: Reopened, Resource: Dan Evans.\nNote: phoned finds the word in the notes on cases; Settled: no the cases not settled yet; For: Ana those given to Ana.\nDuration > 5d (or 12h, 2w) and Events >= 10 compare each case; Started: 2025-02, Ended < 2025-03-01 its dates.\nTriage → Resolved > 2d: the time from one step to the next (also \"Triage to Resolved\").\nKeep these cases turns column searches into filters you can save and use on another log."}
           value={query}
           onPaste={(event) => {
             // A field of one line would run the lines of a list together, and then look for a case with all of them.
@@ -1061,7 +1078,7 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
           }}
         />
         <select className="case-order" aria-label="Order of the cases" value={orders.some((entry) => entry.value === order) ? order : "log"}
-          onChange={(event) => { setOrder(event.target.value as CaseOrder); setLimit(PAGE_SIZE); }}>
+          onChange={(event) => { orderBefore.current = null; setOrder(event.target.value as CaseOrder); setLimit(PAGE_SIZE); }}>
           {orders.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
         </select>
         {onCaseList && load.status === "ready" && traces.length > 1 && <button type="button" className="link-button case-list-ask" title="Case numbers out of Excel, a mail or a file: keep these cases, leave them out, or compare them with the others" onClick={() => onCaseList()}>Have a list of cases?</button>}
@@ -1078,6 +1095,8 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
       </details>
       {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
       {waiting && <TraceLoadNote load={load} cases={data.trace_count} />}
+      {load.status === "ready" && !pinned && deferredQuery.trim() && <CaseWordsLine query={deferredQuery} search={said} found={filtered.length} written={foundAsWritten.length} order={askedOrder && orders.find(({ value }) => value === askedOrder)?.label}
+        context={{ traces, activities: activityNames, working: !!working, clock }} onSearch={search} />}
       {/* Round LM-C54: what the search understood, and a name before a colon that is no column. */}
       {load.status === "ready" && !pinned && deferredQuery.trim() && (reading || (filtered.length === 0 && parsedQuery.unknown.length > 0)) && (
         <p className="case-search-reading" role="status">
@@ -1156,8 +1175,8 @@ export function EventLogView({ data, onCaseList, onDropSteps, onFilterSteps, onK
           Show more · {numberFormat.format(filtered.length - limit)} remaining
         </button>
       )}
-      {filtered.length === 0 && !waiting && !pinned && (
-        <div className="case-empty">{reading ? "No case meets the search." : <>No case has “{deferredQuery.trim()}” in its ID, activities, resources or values.</>}</div>
+      {filtered.length === 0 && !waiting && !pinned && !said.waiting && (
+        <div className="case-empty">{reading || said.read ? "No case meets the search." : <>No case has “{deferredQuery.trim()}” in its ID, activities, resources or values.</>}{!said.read && said.tries.length > 0 && <> You can also say which cases you mean: {said.tries.map((words, at) => <Fragment key={words}>{at > 0 && " · "}<button type="button" className="link-button" onClick={() => search(words)}>{words}</button></Fragment>)}</>}</div>
       )}
     </section>
     </>

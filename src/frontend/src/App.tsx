@@ -129,7 +129,8 @@ import { TooManySteps } from "./components/TooManySteps";
 import { tooManySteps } from "./finding-help";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
-import { askTables } from "./table-asks";
+import { askCases, askTables } from "./table-asks";
+import { asksForTable } from "./asked-words";
 import { NoCasesLeft } from "./components/NoCasesLeft";
 import { PanelPicture } from "./components/PanelPicture";
 import { PageSections } from "./components/PageSections";
@@ -2386,7 +2387,14 @@ export default function App() {
     ],
   });
   // Round LM-C374: words that name a step and a column are a table asked for.
-  const tableCommand = (query: string) => data && !mining && query.trim().split(/\s+/).length > 1 ? { id: "action:ask-table", title: `Show a table of “${query.trim()}”`, section: "Log · Tables", detail: "Counted from the steps, columns and values the words name.", run: () => { askTables(shownLogName(data.dataset), query.trim()); selectView("tables"); } } : null;
+  const tableCommand = (query: string) => {
+    const words = query.trim();
+    if (!data || mining || words.split(/\s+/).length < 2) return null;
+    // Round LM-C375: or which cases are meant ("plumbing in Elm Park, longer than 30 days"). "By region" and "how many" ask for a table first.
+    const cases = { id: "action:ask-cases", title: `Find the cases “${words}”`, section: "Log · Event log", detail: "By the steps, columns, values, times and people the words name.", run: () => { askCases(shownLogName(data.dataset), words); selectView("log"); } };
+    const table = { id: "action:ask-table", title: `Show a table of “${query.trim()}”`, section: "Log · Tables", detail: "Counted from the steps, columns and values the words name.", run: () => { askTables(shownLogName(data.dataset), query.trim()); selectView("tables"); } };
+    return asksForTable(words) ? [table, cases] : [cases, table];
+  };
   const palette = paletteOpen && <CommandPalette commands={commands} ask={data ? tableCommand : undefined} onClose={() => setPaletteOpen(false)} />;
   const homeConfirmation = confirmHome && (
     <ConfirmDialog

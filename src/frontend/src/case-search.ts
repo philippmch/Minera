@@ -15,11 +15,12 @@ import type { StartSource } from "./step-durations";
 import type { LogColumnNames } from "./log-csv";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { stepsBetween } from "./case-table";
-import { cellAt, eventsIn, firstStamp, leanLog, LeanTrace, stepsIn, tellTexts, testedOnce, type LeanCases } from "./lean-cases";
+import { cellAt, cellIn, eventsIn, firstStamp, leanLog, LeanTrace, stepsIn, tellTexts, testedOnce, type LeanCases } from "./lean-cases";
 import { timeLike, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { wallClockMs } from "./sheet-export";
 import type { FilterOptions } from "./api";
 import { JUST_BESIDE, type CaseCondition } from "./case-conditions";
+import { caseConditionWords } from "./filter-summary";
 
 export type QueryColumn =
   | { kind: "case-id" } | { kind: "activity" } | { kind: "resource" } | { kind: "duration" } | { kind: "events" }
@@ -32,7 +33,7 @@ export type QueryColumn =
 
 export type QueryOp = ":" | "=" | "!=" | ">" | ">=" | "<" | "<=";
 
-export type QueryTerm =
+export type PlainTerm =
   | { kind: "text"; text: string; not: boolean }
   | { kind: "column"; column: QueryColumn; name: string; op: QueryOp; value: string; not: boolean;
       /** The value is a whole value of the column (any case): matched as it is, not as a part ("P1" is not "P10"). */
@@ -42,8 +43,29 @@ export type QueryTerm =
       /** Started / Ended: the day, month or year typed, as wall-clock ms [from, to). */
       period?: readonly [number, number] | null };
 
-export interface ParsedCaseQuery {
-  terms: QueryTerm[];
+export type QueryTerm = PlainTerm
+  /** Round LM-C375, of a search in words (case-words.ts): one of several is enough ("in Elm Park or Northgate"), or all of them together. */
+  | { kind: "any"; terms: QueryTerm[]; not: boolean } | { kind: "all"; terms: QueryTerm[]; not: boolean }
+  /** How often a step is done ("no access more than once"), the steps lower-cased as in "between". */
+  | { kind: "times"; step: string; op: QueryOp; number: number; not: boolean }
+  /** The step a case begins or ends with. */
+  | { kind: "first"; step: string; not: boolean } | { kind: "last"; step: string; not: boolean }
+  /** One step at some time after another, or as the very next. */
+  | { kind: "follows"; step: string; other: string; directly: boolean; not: boolean }
+  /** A step done by a person, or in a period. */
+  | { kind: "on"; step: string; by?: string; op?: QueryOp; period?: readonly [number, number]; value: string; not: boolean }
+  /** A column without a value in all of the case. */
+  | { kind: "blank"; key: string; not: boolean }
+  /** A date in a column lies where asked ("Target date in March"): these of its values do. */
+  | { kind: "among"; key: string; name: string; values: readonly string[]; op: QueryOp; value: string; not: boolean }
+  /** How many people work on a case. */
+  | { kind: "people"; op: QueryOp; number: number; not: boolean }
+  /** What is known of a case beside its rows (CaseQueryContext.states): it goes on, or is late. */
+  | { kind: "state"; state: CaseState; not: boolean };
+export type CaseState = "open" | "late";
+
+export interface ParsedCaseQuery<Term extends QueryTerm = QueryTerm> {
+  terms: Term[];
   /** Names written before a colon that are no column of the log ("Categry: VPN"). */
   unknown: string[];
 }
@@ -118,6 +140,13 @@ function tellValues(traces: readonly Trace[], column: QueryColumn, tell: (value:
     own(trace);
     for (const event of trace.events) { const value = key === null ? event.resource : cellAt(event, key); if (value) tell(value); }
   }
+}
+
+/** Round LM-C375: the values of a column as the log spells them, at most `most` of them (one more where there are more). */
+export function spelledValues(traces: readonly Trace[], column: QueryColumn, most: number): string[] {
+  const found = new Set<string>();
+  tellValues(traces, column, (value) => { if (found.size <= most && value) found.add(value); });
+  return [...found];
 }
 
 /** Every value of `column` in `traces`, lower-cased. */
@@ -309,8 +338,8 @@ function columnAt(text: string, at: number, columns: readonly QueryColumnName[],
  */
 export function parseCaseQuery(query: string, columns: readonly QueryColumnName[], values?: ColumnValues,
   /** Round LM-C57: the log's last time (wall-clock ms), the year of "Started: February". */
-  options: { latest?: number } = {}): ParsedCaseQuery {
-  const terms: QueryTerm[] = [], unknown: string[] = [];
+  options: { latest?: number } = {}): ParsedCaseQuery<PlainTerm> {
+  const terms: PlainTerm[] = [], unknown: string[] = [];
   let at = 0;
   const length = query.length;
   const steps = values?.({ kind: "activity" });
@@ -397,7 +426,10 @@ export interface CaseQueryContext {
   clock?: LogClock;
   /** Round LM-C373: the notes on the cases and who looks into them. */
   beside?: BesideCases;
+  /** Round LM-C375: the cases that go on and those that are late, by their ids, and what late means here; absent until it is known. */
+  states?: CaseStates;
 }
+export interface CaseStates { open: ReadonlySet<string>; late: ReadonlySet<string> | null; /** "past their Target date". */ lateWords?: string }
 
 /** "Settled: no" and "Settled: open" ask for those that are not. */
 const asksSettled = ({ value, op }: { value: string; op: QueryOp }): boolean => /^(?:no|n|false|0|open|not.*|nein|non)$/i.test(value.trim()) === (op === "!=");
@@ -473,6 +505,7 @@ export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: 
   const beside = context.beside;
   // Round LM-C373: and a word of the note on it.
   if (term.kind === "text") return (text.includes(term.text) || (beside?.notes.get(trace.case_id)?.toLowerCase().includes(term.text) ?? false)) !== term.not;
+  if (term.kind !== "column") return wordsMeet(trace, text, term, context) !== term.not;
   let met: boolean;
   if (term.column.kind === "started" || term.column.kind === "ended") {
     const span = caseSpan(trace, context.startSource), period = term.period;
@@ -511,6 +544,50 @@ export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: 
   return met !== term.not;
 }
 
+/** Round LM-C375: whether a wall-clock time is where a date typed with a comparison says. */
+export const inPeriod = (wall: number, op: QueryOp, [from, to]: readonly [number, number]): boolean => op === ">" ? wall >= to : op === ">=" ? wall >= from : op === "<" ? wall < from : op === "<=" ? wall < to : (wall >= from && wall < to) !== (op === "!=");
+
+const among = new WeakMap<readonly string[], ReadonlySet<string>>();
+/** Round LM-C375: whether a case meets a term only a search in words has, before its "not". */
+function wordsMeet(trace: Trace, text: string, term: Exclude<QueryTerm, { kind: "column" | "text" }>, context: CaseQueryContext): boolean {
+  if (term.kind === "any" || term.kind === "all") return term.kind === "any" ? term.terms.some((own) => caseMeets(trace, text, own, context)) : term.terms.every((own) => caseMeets(trace, text, own, context));
+  if (term.kind === "state") return context.states?.[term.state]?.has(trace.case_id) ?? false;
+  if (term.kind === "blank") return !anyMeets(trace, { kind: "column", column: { kind: "attribute", key: term.key }, name: term.key, op: ":", value: "", not: false, whole: false, number: null }, context.activities);
+  if (term.kind === "among") {
+    let held = among.get(term.values);
+    if (!held) among.set(term.values, held = new Set(term.values));
+    const own = trace.attributes?.[term.key];
+    if (own && held.has(own)) return true;
+    for (let at = 0, size = eventsIn(trace); at < size; at++) { const value = cellIn(trace, at, term.key); if (value && held.has(value)) return true; }
+    return false;
+  }
+  const steps = stepsIn(trace);
+  if (term.kind === "people") {
+    const who = new Set<string>(), log = trace instanceof LeanTrace ? trace.log : null, marks = log?.marks(null), from = log ? log.reader.starts[(trace as LeanTrace).index] : 0;
+    for (let at = 0; at < steps.length; at++) { const name = log ? marks?.at(from + at) : trace.events[at].resource; if (name) who.add(name); }
+    return compare(who.size, term.op === ":" ? "=" : term.op, term.number);
+  }
+  const step = stepNumber(context.activities, term.step);
+  if (term.kind === "times") { let times = 0; for (let at = 0; at < steps.length; at++) if (steps[at] === step) times++; return compare(times, term.op === ":" ? "=" : term.op, term.number); }
+  if (term.kind === "first" || term.kind === "last") return steps.length > 0 && steps[term.kind === "first" ? 0 : steps.length - 1] === step;
+  if (term.kind === "follows") {
+    const other = stepNumber(context.activities, term.other);
+    for (let at = 0, come = false; at < steps.length; at++) { if (steps[at] === other && (term.directly ? at > 0 && steps[at - 1] === step : come)) return true; come ||= steps[at] === step; }
+    return false;
+  }
+  if (term.by !== undefined) {
+    const log = trace instanceof LeanTrace ? trace.log : null, marks = log?.marks(null), from = log ? log.reader.starts[(trace as LeanTrace).index] : 0;
+    for (let at = 0; at < steps.length; at++) if (steps[at] === step && (log ? marks?.at(from + at) : trace.events[at].resource)?.toLowerCase() === term.by) return true;
+    return false;
+  }
+  const times = eventTimes(trace), sample = firstStamp(trace);
+  for (let at = 0; at < steps.length; at++) if (steps[at] === step && !Number.isNaN(times[at])) {
+    const wall = context.clock && sample ? wallClockMs(timeLike(times[at], sample, context.clock)) : times[at];
+    if (wall !== null && inPeriod(wall, term.op ?? ":", term.period!)) return true;
+  }
+  return false;
+}
+
 const stepNumbers = new WeakMap<readonly string[], Map<string, number>>();
 /** The index of a step named in any case (-1 when the log has none). */
 function stepNumber(activities: readonly string[], lower: string): number {
@@ -530,7 +607,8 @@ const DATE_WORDS: Record<QueryOp, string> = { ":": "in", "=": "in", "!=": "not i
 export function queryReading(parsed: ParsedCaseQuery): string {
   const { terms } = parsed;
   if (!terms.length || (terms.length === 1 && terms[0].kind === "text" && !terms[0].not)) return "";
-  return terms.map((term) => {
+  return terms.map((term): string => {
+    if (term.kind !== "column" && term.kind !== "text") return "";
     if (term.kind === "text") return `${term.not ? "without" : "with"} “${term.text}”`;
     const kind = term.column.kind;
     if (kind === "started" || kind === "ended") {
@@ -654,7 +732,21 @@ function sameNumbers(column: QueryColumn, context: SearchFilterContext): boolean
  * at once), for what the other filters cannot say; null for one that no condition says. `negate`: the cases it finds go.
  */
 function termCondition(term: QueryTerm, negate: boolean, context: SearchFilterContext): CaseCondition | null {
-  if (term.kind !== "column") return null;
+  if (term.kind !== "column") {
+    // Round LM-C375: what only a search in words asks for.
+    const not = negate !== term.not, side = not ? { not: true } : {};
+    if (term.kind === "text" || term.kind === "any" || term.kind === "all" || term.kind === "state") return null;
+    if (term.kind === "blank") { const level = columnLevel(term.key, context.traces); return level === null || level === "both" ? null : { kind: "blank", ...side, key: level === "case" ? `case:${term.key}` : term.key }; }
+    if (term.kind === "among") { const level = columnLevel(term.key, context.traces); return level === null || level === "both" || !term.values.length || term.values.length > PART_VALUES ? null : { kind: "value", ...side, key: level === "case" ? `case:${term.key}` : term.key, values: [...term.values] }; }
+    const bounds = (op: QueryOp, number: number) => op === ">" ? { min: number + 1 } : op === ">=" ? { min: number } : op === "<" ? { max: number - 1 } : op === "<=" ? { max: number } : op === "!=" ? null : { min: number, max: number };
+    if (term.kind === "people") { const own = bounds(term.op, term.number); return own && { kind: "distinct", ...side, key: "org:resource", ...own }; }
+    const spelled = (lower: string) => context.activities[stepNumber(context.activities, lower)], step = spelled(term.step);
+    if (step === undefined) return null;
+    if (term.kind === "times") { const own = bounds(term.op, term.number); return own && { kind: "step", ...side, step, ...own }; }
+    if (term.kind === "first" || term.kind === "last") return { kind: term.kind, ...side, values: [step] };
+    if (term.kind === "follows") return spelled(term.other) === undefined ? null : { kind: "follows", ...side, step, other: spelled(term.other), ...(term.directly ? { directly: true } : {}) };
+    return term.by === undefined ? null : { kind: "value", ...side, key: "org:resource", step, values: spellings({ kind: "resource" }, term.by, context) };
+  }
   const { column, op } = term, not = negate !== (op === "!="), side = not ? { not: true } : {};
   if (column.kind === "duration") {
     if (context.working || term.number === null || term.number < 0 || op === "!=") return null;
@@ -685,6 +777,27 @@ function termCondition(term: QueryTerm, negate: boolean, context: SearchFilterCo
   return { kind: "number", ...side, key, ...bound };
 }
 
+const NO_CONDITION: CaseCondition = { kind: "value" };
+
+/** Round LM-C375: a term in the words of the filters ("“No access” is done at least 2 times"); null for one no filter says. */
+export function termWords(term: QueryTerm, context: SearchFilterContext): string | null {
+  const line = term.kind === "any" ? term.terms.map((own) => termCondition(own, own.not, context)) : [termCondition(term, term.kind === "column" && term.not, context)];
+  if (line.includes(null)) return null;
+  const own = sameColumn(line as CaseCondition[]);
+  // "Neither City nor North": not one of these values.
+  if (term.kind === "any" && term.not) return own.length === 1 ? caseConditionWords({ ...own[0], not: true }) : null;
+  return own.map(caseConditionWords).join(" or ");
+}
+/** "Estate is “Quayside” or “Northgate”": values of one column, one of which is enough, are one condition. */
+function sameColumn(line: readonly CaseCondition[]): CaseCondition[] {
+  const out: CaseCondition[] = [];
+  for (const own of line) {
+    const first = own.kind === "value" || own.kind === "first" || own.kind === "last" ? out.find(({ kind, key, step, not }) => kind === own.kind && key === own.key && step === own.step && !not && !own.not) : undefined;
+    if (first) first.values = [...new Set([...first.values ?? [], ...own.values ?? []])]; else out.push({ ...own });
+  }
+  return out;
+}
+
 const FLIPPED: Partial<Record<QueryOp, QueryOp>> = { ">": "<=", ">=": "<", "<": ">=", "<=": ">", ":": "<", "=": "<" };
 
 /**
@@ -701,7 +814,12 @@ export function searchFilters(applied: FilterOptions | null | undefined, parsed:
     return true;
   };
   // Round LM-C233: without the cases that meet all of several terms stay those that fail one of them.
-  if (!keep && terms.length !== 1) return alsoKept(terms.map((term) => termCondition(term, !term.not, context))) ? out : null;
+  if (!keep && terms.length !== 1) return alsoKept(terms.flatMap((term) => {
+    if (term.kind !== "any") return [termCondition(term, term.kind === "column" ? !term.not : true, context)];
+    // "Quayside or Northgate": left out are those with neither, which one condition says where it is one column.
+    const own = sameColumn(term.terms.map((other) => termCondition(other, other.not, context) ?? NO_CONDITION));
+    return own.includes(NO_CONDITION) ? [null] : term.not ? own : own.length === 1 ? [{ ...own[0], not: !own[0].not }] : [null];
+  })) ? out : null;
   let attributeFree = !out.attributeKey && !out.keepAttributeValues?.length && !out.removeAttributeValues?.length;
   let caseFree = !out.caseAttributeKey && !out.keepCaseAttributeValues?.length && !out.removeCaseAttributeValues?.length;
   const durationFree = out.caseDurationMin === undefined && out.caseDurationMax === undefined && !out.caseDurationWorkingSlots;
@@ -713,7 +831,12 @@ export function searchFilters(applied: FilterOptions | null | undefined, parsed:
   // Round LM-C56: "Triage → Resolved > 2d" the time from one step to another (left out: those cases left out).
   let span: { from: string; to: string; min?: number; max?: number; remove: boolean } | undefined;
   for (const term of terms) {
-    if (term.kind !== "column") return null;
+    if (term.kind !== "column") {
+      // Round LM-C375: "in Quayside or Northgate" is a line of the filters, "neither" a line for each.
+      const negate = term.kind !== "text" && term.not !== !keep, own = term.kind === "any" ? sameColumn(term.terms.map((other) => termCondition(other, other.not, context) ?? NO_CONDITION)) : null;
+      if (own ? own.includes(NO_CONDITION) || !(negate ? own.every((other) => alsoKept([{ ...other, not: !other.not }])) : alsoKept(own)) : !alsoKept([termCondition(term, !keep, context)])) return null;
+      continue;
+    }
     const kind = term.column.kind;
     // The cases the term finds are left out, or the term itself says "not".
     const negate = term.not !== !keep;

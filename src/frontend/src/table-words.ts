@@ -5,6 +5,7 @@
 // against what the log has: its steps, columns, their values and who did the steps. Nothing is guessed in silence: a word that
 // fits two names says which one was taken and offers the others, and one that fits nothing is named.
 
+import { inEnglish, nameIndex, namesIn, plainWord, tokensOf, wordSet as set, wordsOf, wordsWith, type FoundName, type NameIndex, type OwnWords, type Token, type WordsGuess } from "./asked-words";
 import { BY_STEP } from "./open-ages";
 import { firstPeriods, MOST_COLUMNS, MOST_FIGURES, type Dimension, type FigureSpec, type PeriodUnit, type TableSpec } from "./cross-table";
 
@@ -29,8 +30,7 @@ export interface WordsKnown {
   /** The deadline of the log no case is held to yet: "Promised date". */
   due?: string;
 }
-/** A word that fits several names: what it was taken for, and the others. */
-export interface WordsGuess { said: string; from: number; to: number; as: string; others: string[] }
+export { plainWord, wordsWith, type WordsGuess };
 export interface WordsRead {
   /** Null where the words name nothing to show. */
   spec: TableSpec | null;
@@ -45,25 +45,11 @@ export interface WordsRead {
   notes: string[];
 }
 
-interface Token { text: string; word: string; from: number; to: number; quoted: boolean }
 type Name =
   | { kind: "step"; name: string } | { kind: "column"; name: string; id: string; number?: undefined } | { kind: "number"; name: string }
   | { kind: "value"; name: string; id: string; value: string } | { kind: "person"; name: string } | { kind: "case"; name: string } | { kind: "who"; name: string };
-interface Found { at: number; end: number; name: Name }
+type Found = FoundName<Name>;
 
-/** A word as it is compared: without capitals, accents and the ending of more than one. */
-export function plainWord(text: string): string {
-  const word = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  if (word.length <= 3 || /\d/.test(word)) return word;
-  return word.replace(/ies$/, "y").replace(/(ss|sh|ch|x)es$/, "$1").replace(/([^s])s$/, "$1");
-}
-function tokensOf(text: string): Token[] {
-  const quotes = [...text.matchAll(/[“"„«]([^“”"„«»]+)[”"“»]/g)].map((found) => [found.index, found.index + found[0].length]);
-  return [...text.matchAll(/[\p{L}\p{M}\p{N}]+|%/gu)].map((found) => ({ text: found[0], word: found[0] === "%" ? "percent" : plainWord(found[0]), from: found.index, to: found.index + found[0].length, quoted: quotes.some(([from, to]) => found.index >= from && found.index < to) }));
-}
-const wordsOf = (name: string) => tokensOf(name).map(({ word }) => word);
-
-const set = (words: string) => new Set(words.split(" ").map(plainWord));
 const BY = set("by per each every across versus vs split grouped within");
 const UNIT: Readonly<Record<string, PeriodUnit>> = { day: "day", daily: "day", week: "week", weekly: "week", month: "month", monthly: "month", quarter: "quarter", quarterly: "quarter", year: "year", yearly: "year", annual: "year" };
 const STARTED = set("start started starting began begun begin new created came come incoming arrived arriving opened submitted"), ENDED = set("ended ending finished finish completed complete closed close done resolved concluded");
@@ -74,95 +60,31 @@ const WAIT = set("wait waits waiting waited"), WORK = set("work working worked e
 const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 const MONEY = set("amount value cost worth money revenue price"), CHANGE = set("change changed growth trend compared comparison previous"), ENDS = set("outcome result"), CASES = set("case order ticket request claim invoice application item");
 const UNTIL = set("to until till and before"), SINCE = set("from between after since");
-const STOP = set("a an the of in on at for with to from between and or as is are was were be been do does did has have had how what which when where why show me give make i we us our they them their it its this that these those all any please table chart list see want need would like can could should there than then much log data broken down most top highest lowest least biggest largest more less often usually normally take takes taken took get gets go goes going went gone through but not only also side row column figure last until till before after since against into out next same total overall whole say tell go happen happened spent spend past due compare handle handled");
+const STOP = set("a an the of in on at for with to from between and or as is are was were be been do does did has have had how what which when where why show me give make i we us our they them their it its this that these those all any please table chart list see want need would like can could should there than then much log data broken down most top highest lowest least biggest largest more less often usually normally take takes taken took get gets go goes going went gone through but not only also side row column figure last until till before after since against into out next same total overall whole say tell go happen happened spent spend past due compare handle handled atleast atmost thrice still");
 const KEYWORDS = new Set([...BY, ...Object.keys(UNIT), ...STARTED, ...ENDED, ...OPEN, ...AGE, ...OVERDUE, ...COUNT, ...LONG, ...MEAN, ...TOTAL, ...SHARE, ...LATE, ...KEPT, ...AGAIN, ...WAIT, ...WORK, ...STEPS, ...WHO_WORDS, ...MONEY, ...CHANGE, ...ENDS, ...CASES, ...STOP, "weekday", "hour", "progress", "end", "once"]);
-
-/** One letter too many, too few, another one or two changed over. */
-function nearly(a: string, b: string): boolean {
-  if (Math.abs(a.length - b.length) > 1 || a === b) return a === b;
-  let from = 0, x = a.length, y = b.length;
-  while (from < x && from < y && a[from] === b[from]) from++;
-  while (x > from && y > from && a[x - 1] === b[y - 1]) { x--; y--; }
-  return x - from <= 1 && y - from <= 1 || x - from === 2 && y - from === 2 && a[from] === b[y - 1] && a[x - 1] === b[from];
-}
-
-/** "How many invoices did we send" is about "Invoice sent". */
-const PAST: Readonly<Record<string, string>> = { send: "sent", pay: "paid", build: "built", make: "made", sell: "sold", give: "given", take: "taken", write: "written" };
-const verb = (word: string) => PAST[word] ?? (word.length >= 5 ? word.replace(/(?:ing|ed|e)$/, "") : word);
-/** Words that may stand between two of one name: "offers that were accepted". */
-const BETWEEN = set("the a an that which were was are is be been did do does we our us get got have has");
 
 /** How much a name is worth where a word fits several: what stands after "by" is a column, what stands elsewhere a step. */
 const rank = (name: Name, by: boolean) => (by ? ["column", "who", "case", "step", "number", "value", "person"] : ["case", "step", "number", "column", "who", "person", "value"]).indexOf(name.kind);
 /** Values of a column a word alone is looked for in: of thousands of customers only the whole name counts. */
 const MOST_PARTS = 2_000;
-
-interface Index { whole: Map<string, Name[]>; parts: Map<string, Name[]>; longest: number }
-const indexes = new WeakMap<WordsKnown, Index>();
-function indexOf(known: WordsKnown): Index {
-  const made = indexes.get(known);
-  if (made) return made;
-  const whole = new Map<string, Name[]>(), parts = new Map<string, Name[]>();
-  let longest = 1;
-  const add = (map: Map<string, Name[]>, key: string, name: Name) => { const own = map.get(key); if (!own) map.set(key, [name]); else if (!own.some((other) => other.kind === name.kind && other.name === name.name && (other as { id?: string }).id === (name as { id?: string }).id)) own.push(name); };
-  const enter = (name: Name, apart = true) => {
-    const words = wordsOf(name.name);
-    if (!words.length || words.length > 12) return;
-    longest = Math.max(longest, words.length); add(whole, words.join(" "), name);
-    if (apart) for (const word of words) if (word.length >= 3 && !STOP.has(word)) add(parts, word, name);
-  };
-  for (const name of known.steps) enter({ kind: "step", name });
+const indexes = new WeakMap<WordsKnown, NameIndex<Name>>(), OWN_WORDS: OwnWords<Name> = { keywords: KEYWORDS, plain: KEYWORDS, cases: CASES, by: new Set([...BY, ...set("nach pro je jede jeder jedem jeden")]), rank };
+function* namesOf(known: WordsKnown): Generator<readonly [Name, boolean]> {
+  for (const name of known.steps) yield [{ kind: "step", name }, true];
   const columns = [...known.dimensions, ...known.stepDimensions].filter(({ head }) => head === COLUMNS);
-  for (const { id, label } of columns) enter({ kind: "column", name: label, id });
-  for (const { label } of [...known.numbers, ...known.stepNumbers]) enter({ kind: "number", name: numberName(label) });
-  for (const { id, groups, inOrder } of columns) if (!inOrder) for (const group of groups) if (!group.band) enter({ kind: "value", name: group.name.short, id, value: group.id }, groups.length <= MOST_PARTS);
+  for (const { id, label } of columns) yield [{ kind: "column", name: label, id }, true];
+  for (const { label } of [...known.numbers, ...known.stepNumbers]) yield [{ kind: "number", name: numberName(label) }, true];
+  for (const { id, groups, inOrder } of columns) if (!inOrder) for (const group of groups) if (!group.band) yield [{ kind: "value", name: group.name.short, id, value: group.id }, groups.length <= MOST_PARTS];
   const people = known.stepDimensions.find(({ id }) => id === WHO)?.groups ?? [];
-  for (const { id } of people) enter({ kind: "person", name: id }, people.length <= MOST_PARTS);
-  if (known.called?.case) enter({ kind: "case", name: known.called.case });
-  if (known.called?.who) enter({ kind: "who", name: known.called.who }, false);
-  const index = { whole, parts, longest };
-  indexes.set(known, index);
-  return index;
+  for (const { id } of people) yield [{ kind: "person", name: id }, people.length <= MOST_PARTS];
+  if (known.called?.case) yield [{ kind: "case", name: known.called.case }, true];
+  if (known.called?.who) yield [{ kind: "who", name: known.called.who }, false];
+}
+function indexOf(known: WordsKnown): NameIndex<Name> {
+  let made = indexes.get(known);
+  if (!made) indexes.set(known, made = nameIndex(namesOf(known), STOP));
+  return made;
 }
 const numberName = (label: string) => label.replace(/: (?:the last one of each case|all of a case added up)$/, "");
-
-/** The names the words hold: whole ones first, the longest of them, then those a word is a part of. */
-function namesIn(tokens: readonly Token[], known: WordsKnown): { found: Found[]; guesses: WordsGuess[] } {
-  const { whole, parts, longest } = indexOf(known), found: Found[] = [], guesses: WordsGuess[] = [], taken = new Uint8Array(tokens.length);
-  const afterBy = (at: number) => { for (let own = at - 1; own >= 0; own--) { if (BY.has(tokens[own].word)) return true; if (!taken[own] && !/^(?:and|the|or)$/.test(tokens[own].word)) return false; } return false; };
-  const take = (at: number, end: number, names: readonly Name[]) => {
-    const by = afterBy(at), best = [...names].sort((a, b) => rank(a, by) - rank(b, by)), [name] = best;
-    found.push({ at, end, name }); taken.fill(1, at, end);
-    // The same column for cases and for steps, or as a number and by its bands, is one.
-    const others = [...new Set(best.filter((own) => own.kind === name.kind || own.kind === "step" && name.kind !== "case" && name.kind !== "who" && !by).map((own) => own.name))].filter((own) => own !== name.name);
-    if (others.length) guesses.push({ said: tokens.slice(at, end).map(({ text }) => text).join(" "), from: tokens[at].from, to: tokens[end - 1].to, as: name.name, others: others.slice(0, 5) });
-  };
-  for (let length = Math.min(longest, tokens.length); length > 0; length--) for (let at = 0; at + length <= tokens.length; at++) {
-    if (taken.subarray(at, at + length).some(Boolean)) continue;
-    const run = tokens.slice(at, at + length), names = whole.get(run.map(({ word }) => word).join(" "));
-    // "open", "closed" and "time" mean what they say, unless they are quoted or written as the log's own step is.
-    const own = names && run.every(({ word, quoted }) => KEYWORDS.has(word) && !quoted) ? names.filter((name) => name.kind === "case" || name.kind === "column" && afterBy(at) || at > 0 && name.name === run.map(({ text }) => text).join(" ") && /^\p{Lu}/u.test(name.name)) : names;
-    if (own?.length) take(at, at + length, own);
-  }
-  const vocabulary = [...parts.keys()].filter((word) => word.length >= 5);
-  const verbs = new Map([...parts.keys()].map((word) => [verb(word), word]));
-  const fits = (at: number): Name[] => {
-    const { word } = tokens[at];
-    if (taken[at] || KEYWORDS.has(word) && !CASES.has(word) || word.length < 3) return [];
-    const same = parts.has(word) ? word : verbs.get(verb(word)), near = same ?? (word.length >= 5 && !/\d/.test(word) ? vocabulary.find((own) => nearly(word, own)) : undefined);
-    return near ? parts.get(near)! : [];
-  };
-  for (let at = 0; at < tokens.length; at++) {
-    let names = fits(at), end = at + 1;
-    if (!names.length) continue;
-    let weak = CASES.has(tokens[at].word);
-    for (let next = at + 1; next < tokens.length; next++) { if (BETWEEN.has(tokens[next].word) && !taken[next]) continue; const more = fits(next), both = names.filter((name) => more.includes(name)); if (!both.length) break; names = both; end = next + 1; weak &&= CASES.has(tokens[next].word); }
-    // "Orders" are the cases, whatever steps are called after them; "orders shipped" is one of these steps.
-    if (weak) continue;
-    take(at, end, names); at = end - 1;
-  }
-  return { found: found.sort((a, b) => a.at - b.at), guesses: guesses.sort((a, b) => a.from - b.from) };
-}
 
 /** A dimension the words ask for: in a table of cases and in one of steps. */
 /** A month, quarter or year named by itself: "in October". */
@@ -172,8 +94,10 @@ interface Side { cases?: string; steps?: string; by: boolean; unit?: PeriodUnit;
 
 /** The table the words ask for. */
 export function tableInWords(text: string, known: WordsKnown): WordsRead {
-  const tokens = tokensOf(text), { found, guesses } = namesIn(tokens, known), notes: string[] = [], unread: string[] = [], values: WordsRead["values"] = [];
+  const said = tokensOf(text), { found, guesses } = namesIn<Name>(said, indexOf(known), OWN_WORDS), notes: string[] = [], unread: string[] = [], values: WordsRead["values"] = [];
   const at = new Map(found.flatMap((own) => Array.from({ length: own.end - own.at }, (_, place) => [own.at + place, own] as const)));
+  // What is no name of the log may be German: "nach Region und Monat", "wie lange".
+  const tokens = said.map((own, place) => at.has(place) ? own : { ...own, word: own.word === "nach" ? "by" : inEnglish(own.word) });
   const has = (words: ReadonlySet<string>) => tokens.some(({ word }, place) => !at.has(place) && words.has(word));
   const lower = text.toLowerCase(), dimension = (id: string | undefined, of = known.dimensions) => id === undefined ? undefined : of.find((own) => own.id === id);
   const offered = (id: string) => known.figures.some((own) => own.id === id), offeredSteps = (id: string) => known.stepFigures.some((own) => own.id === id);
@@ -344,12 +268,6 @@ function before(tokens: readonly Token[], { at }: Found): boolean {
   for (let place = at - 1; place >= Math.max(0, at - 3); place--) { if (/^(?:to|until|till)$/.test(tokens[place].word)) return true; if (!/^(?:the|a|an|first)$/.test(tokens[place].word)) return false; }
   return false;
 }
-
-/** The words with one name in place of what was said: a click on another meaning. */
-export const wordsWith = (text: string, { from, to }: Pick<WordsGuess, "from" | "to">, name: string): string => {
-  const quoted = /[“"„«]$/.test(text.slice(0, from)) && /^[”"“»]/.test(text.slice(to));
-  return quoted ? `${text.slice(0, from)}${name}${text.slice(to)}` : `${text.slice(0, from)}“${name}”${text.slice(to)}`;
-};
 
 /** Questions this log has an answer to, in the words one can type. */
 export function wordsToTry({ dimensions, steps, stepDimensions, figures, numbers }: WordsKnown, path: readonly string[]): string[] {

@@ -3417,6 +3417,8 @@ a.btn-ghost { text-decoration: none; }
 .case-table-line .table-export { margin-left: 0; }
 /* Round LM-C54: what the search understood; the case table's columns and step times. */
 .case-search-reading { margin: 0 0 8px; font-size: 12.5px; color: var(--ink-70); }
+.case-search-reading p { margin: 0 0 4px; }
+.case-search-reading .link-button { margin-right: 10px; }
 .case-columns { position: relative; }
 .case-columns > summary { cursor: pointer; border: 1px solid var(--line); font-family: var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-70); list-style: none; }
 .case-columns > summary:hover { border-color: var(--ink); color: var(--ink); }

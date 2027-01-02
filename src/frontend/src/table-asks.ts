@@ -22,3 +22,9 @@ export function askTables(log: string, text: string): void {
 }
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export const useTableAsk = (log: string): TableAsk | undefined => useSyncExternalStore(subscribe, () => askOf(log), () => askOf(log));
+
+// Round LM-C375: and the cases asked for there, which the search of the Event log picks up once.
+const caseAsks = new Map<string, string>();
+export function askCases(log: string, text: string): void { caseAsks.set(log, text); for (const listener of listeners) listener(); }
+export function takeCaseAsk(log: string): void { if (caseAsks.delete(log)) for (const listener of listeners) listener(); }
+export const useCaseAsk = (log: string): string | undefined => useSyncExternalStore(subscribe, () => caseAsks.get(log), () => caseAsks.get(log));
