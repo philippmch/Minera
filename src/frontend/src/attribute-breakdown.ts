@@ -2507,7 +2507,7 @@ function countColumnSteps(traces: readonly Trace[], key: string, level: "case" |
 const hoursOf = (seconds: number | null) => seconds === null ? null : seconds / 3600;
 
 /** One column's breakdown as a sheet (every listed value, durations in hours); `step` names the step it was read on. */
-export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null, whole?: WholeShares, amount?: { label: string; total: number } | null, reach?: { end: string; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null): SheetTable {
+export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null, whole?: WholeShares, amount?: { label: string; total: number } | null, reach?: { end: string | null; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null): SheetTable {
   const header = step !== null ? `${entry.key} on ${step}` : entry.datePeriod ? `${entry.key} (${entry.datePeriod})` : entry.key;
   return {
     name: step !== null ? `${entry.key} on ${step}` : entry.key,
@@ -2517,7 +2517,7 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
       // Round LM-C18: beside a filtered view, the value's share of all cases.
       ...(whole ? [{ header: "Cases in the whole log", kind: "count" as const }, { header: "Share of all cases", kind: "percent" as const }] : []),
       { header: "Events", kind: "count" },
-      ...(reach ? [{ header: `Get to ${reach.end}`, kind: "count" as const }, { header: `Share that gets to ${reach.end}`, kind: "percent" as const }] : []),
+      ...(reach ? [{ header: reach.end === null ? "Finished" : `Get to ${reach.end}`, kind: "count" as const }, { header: reach.end === null ? "Share that is finished" : `Share that gets to ${reach.end}`, kind: "percent" as const }] : []),
       { header: `Median case duration ${reach ? "of those " : ""}(hours)`, kind: "hours" }, { header: `Mean case duration ${reach ? "of those " : ""}(hours)`, kind: "hours" },
       // Round LM-C94: what the value's cases are worth.
       ...(amount ? [{ header: `${amount.label}, total`, kind: "number" as const }, { header: `Share of ${amount.label}`, kind: "percent" as const }, { header: `${amount.label}, average case`, kind: "number" as const }] : []),
@@ -2534,6 +2534,10 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
     }),
   };
 }
+
+/** Of which cases the times are, where not of all: those that get to the end of a way others leave off along, or (round LM-C367) of a list of things to do those that are over. */
+export type Reached = true | "over";
+export const reachedWords = (reached: Reached): string => reached === "over" ? "that are over" : "that get to the end";
 
 /** Round LM-C166: of a value's cases that are over, those that get to the end, and how long these take (seconds). */
 export interface RowReach { cases: number; got: number; median: number | null; mean: number | null; }
@@ -3007,7 +3011,7 @@ export interface DurationStandOut {
   /** Round LM-C167: the typical times with the other numbers of the column, where they go up or down with them. */
   numbers?: readonly OtherNumber<DurationStandOut>[];
   /** Round LM-C167: compared are only the cases that get to the end, in a log that cases leave off in along the way. */
-  reached?: true;
+  reached?: Reached;
   within?: PlacedTimes;
   /** Round LM-C177: they only take longer or shorter as more, or fewer, of them end this way (ended-otherwise.ts). */
   ends?: EndedOtherwise;
@@ -3991,7 +3995,7 @@ export function durationStandOutTable(items: readonly DurationStandOut[], where:
       { header: "Compared with" }, { header: "Where" }, ...(items.some(({ ends }) => ends) ? [{ header: "Why" }] : []),
     ],
     rows: withNumbers(items).map((item) => [withAlso(item), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter",
-      `the other cases${item.among ? ` ${item.among}` : ""}${item.reached ? ", of those that get to the end" : ""}`, whereLongerWords(item.within, inHours) || where(item), ...(items.some(({ ends }) => ends) ? [item.ends ? endedOtherwiseWords(item.ends) : ""] : [])]),
+      `the other cases${item.among ? ` ${item.among}` : ""}${item.reached ? `, of those ${reachedWords(item.reached)}` : ""}`, whereLongerWords(item.within, inHours) || where(item), ...(items.some(({ ends }) => ends) ? [item.ends ? endedOtherwiseWords(item.ends) : ""] : [])]),
   };
 }
 

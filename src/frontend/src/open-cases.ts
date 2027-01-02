@@ -55,6 +55,7 @@ import { durationStats } from "./working-hours";
 import { STOPPED } from "./case-target";
 import { firstStepsUnknownSlices } from "./under-way";
 import { stillUsualSlices, usualWait } from "./usual-waits";
+import { LISTED_STEPS, toDoSlices } from "./list-to-do";
 import { WENT_WRONG } from "./verdict-words";
 import type { SheetTable } from "./sheet-export";
 import { leaversIn, summarizeDurations, type CaseDuration, type DurationBucket, type DurationSummary } from "./timing-overview";
@@ -161,13 +162,18 @@ export const howFarTable = ({ along, total }: StoppedCases): SheetTable => ({ na
   rows: (along ?? []).map(({ name, came, ids }) => [name, came, came / Math.max(1, total), ids.length, ids.length / Math.max(1, came)]) });
 
 /** How long the cases take that get to the end `name` of a way others leave off along, how many leave off, and the bands with those in each. */
-export interface ReachedEnd { name: string; left: number; summary: DurationSummary; buckets: DurationBucket[]; }
+export interface ReachedEnd { /** Null where the cases are a list of things to do (list-to-do.ts): then `left` are still open. */ name: string | null; left: number; summary: DurationSummary; buckets: DurationBucket[]; }
 
 /**
  * Round LM-C166: "Half the cases finish within 17 minutes" of a sign-up is when the first half of the people have left it.
  * Null in a log that cases do not leave off in all along the way (`dropOffs`).
  */
 export function reachedEnd(durations: readonly CaseDuration[], buckets: readonly DurationBucket[], endings: CaseEndings | null | undefined): ReachedEnd | null {
+  // Round LM-C367: of a list of tickets, those still open had been done on the day they came in.
+  if (endings?.toDo) {
+    const ids = new Set(endings.toDo), summary = summarizeDurations(durations.filter(({ caseId }) => !ids.has(caseId)));
+    return summary && { name: null, left: ids.size, summary, buckets: leaversIn(buckets, durations, ids) };
+  }
   const along = endings?.stopped?.along;
   if (!along) return null;
   const left = new Set(endings!.stopped!.ids), open = new Set(endings!.open?.end?.ids), summary = summarizeDurations(durations.filter(({ caseId }) => !left.has(caseId) && !open.has(caseId)));
@@ -179,21 +185,22 @@ export function reachedEnd(durations: readonly CaseDuration[], buckets: readonly
  * of who gets how far, and was when the first half of the people had left. `stopsLeftOut`: the filters keep only cases
  * that do not stop early, so every one that is not still running got to the end.
  */
-export function* reachedStatSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, stopsLeftOut = false): Slices<{ name: string | null; left: number; stats: DurationStats } | null> {
-  const { open, stopped } = yield* caseEndingSlices(traces, activities, span), along = stopped?.along;
-  if (!along && (!stopsLeftOut || stopped)) return null;
-  const others = new Set([...stopped?.ids ?? [], ...open?.end?.ids ?? []]), source = logStartSource(traces), took: number[] = [];
+export function* reachedStatSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, stopsLeftOut = false): Slices<{ name: string | null; left: number; /** Round LM-C367: of a list of things to do, those that are done. */ toDo?: true; stats: DurationStats } | null> {
+  const { open, stopped, toDo } = yield* caseEndingSlices(traces, activities, span), along = stopped?.along;
+  if (!along && !toDo && (!stopsLeftOut || stopped)) return null;
+  const others = new Set(toDo ?? [...stopped?.ids ?? [], ...open?.end?.ids ?? []]), source = logStartSource(traces), took: number[] = [];
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
     const bounds = others.has(traces[index].case_id) ? null : caseSpan(traces[index], source);
     if (bounds) took.push(calendarSeconds(bounds.first, bounds.last));
   } });
   const stats = durationStats(took);
-  return stats && { name: along ? along[along.length - 1].name : null, left: stopped?.ids.length ?? 0, stats };
+  return stats && (toDo ? { name: null, left: toDo.length, toDo: true, stats } : { name: along ? along[along.length - 1].name : null, left: stopped?.ids.length ?? 0, stats });
 }
 
 /** What the figures of `reached` leave out, under them. */
-export const leaversNote = ({ name, left }: ReachedEnd, all: number, duration: (seconds: number) => string): string =>
-  `These are the times of the cases that get to “${name}”. The ${left.toLocaleString("en-US")} that leave off on the way are the darker part of the bars; with them half of all cases are over within ${duration(all)}.`;
+export const leaversNote = ({ name, left, summary }: ReachedEnd, all: number, duration: (seconds: number) => string): string => name === null
+  ? `These are the times of the ${summary.count.toLocaleString("en-US")} cases that are over. The ${left.toLocaleString("en-US")} that ${left === 1 ? "has" : "have"} no end yet ${left === 1 ? "is" : "are"} marked in the bars.`
+  : `These are the times of the cases that get to “${name}”. The ${left.toLocaleString("en-US")} that leave off on the way are the darker part of the bars; with them half of all cases are over within ${duration(all)}.`;
 
 /** The step the largest share of those that come to it leave off at. */
 export const worstDropOff = (along: readonly DropOff[]): DropOff => along.reduce((most, step) => step.ids.length / step.came > most.ids.length / most.came ? step : most);
@@ -282,7 +289,7 @@ export interface AskedNote { asked: readonly string[]; done: readonly string[]; 
 /** Whether the time until an answer makes a case typically take longer by enough to be said. */
 export const measuresAnswers = ({ median, doneMedian }: AskedNote): boolean => median !== null && doneMedian !== null && doneMedian > 0 && median - doneMedian >= 0.05 * median;
 
-export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null; asked?: AskedNote };
+export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null; asked?: AskedNote; /** Round LM-C367: in a list of things to do, the cases not over yet (list-to-do.ts). */ toDo?: string[] };
 
 /** Round LM-C278: whether the cases last until something ends them, so that how long they take says how long ago they began. */
 export const casesLast = (endings: CaseEndings | null | undefined): boolean => Boolean(endings?.open?.end?.lasting);
@@ -293,7 +300,7 @@ export const runningIds = (endings: CaseEndings): ReadonlySet<string> => new Set
 export const unfinishedIds = (endings: CaseEndings): ReadonlySet<string> => new Set([...endings.open?.ids ?? [], ...endings.stopped?.ids ?? []]);
 
 /** Round LM-C164: where leaving off on the way is how cases go, those that did or may yet; null elsewhere. */
-export const leftOffIds = (endings: CaseEndings): ReadonlySet<string> | null => endings.stopped?.along || mostStop(endings.stopped) ? new Set([...endings.stopped!.ids, ...endings.open?.end?.ids ?? []]) : null;
+export const leftOffIds = (endings: CaseEndings): ReadonlySet<string> | null => endings.toDo ? new Set(endings.toDo) : endings.stopped?.along || mostStop(endings.stopped) ? new Set([...endings.stopped!.ids, ...endings.open?.end?.ids ?? []]) : null;
 
 /** Round LM-C110: the cases already under way when the log starts, 1 each in the order of `traces`. */
 export function* begunCaseSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null): Slices<Uint8Array> {
@@ -436,9 +443,12 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   yield;
   if (stopped) { const along = dropOffs(traces, activities, early, lasts, lastOnes, withStep, unended); if (along) stopped.along = along; }
   yield;
+  const toDo = !stopped?.along && traces.every((trace) => eventsIn(trace) <= LISTED_STEPS) ? yield* openOfListSlices(traces, activities, new Set([...atEnd?.ids ?? [], ...early.map((c) => traces[c].case_id)])) : null;
+  yield;
   const asked = askedOf ? { asked: yield* askedNote(traces, activities, askedOf, measure ?? calendarSeconds, farCases) } : {};
   yield;
-  if (!atEnd && !atStart) return { open: null, stopped, ...asked };
+  const besides = { ...asked, ...(toDo ? { toDo } : {}) };
+  if (!atEnd && !atStart) return { open: null, stopped, ...besides };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);
   const ids: string[] = [], open: number[] = [], others: number[] = [];
   let total = 0;
@@ -454,7 +464,13 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     if (Number.isFinite(duration)) (isCut ? open : others).push(duration);
   }
   const all = [...open, ...others];
-  return { open: { end: atEnd, start: atStart, ids, median: median(open), othersMedian: median(others), allMedian: median(all), total }, stopped, ...asked };
+  return { open: { end: atEnd, start: atStart, ids, median: median(open), othersMedian: median(others), allMedian: median(all), total }, stopped, ...besides };
+}
+
+/** Round LM-C367: the cases of a list of things to do that are not over; null in any other log. */
+function* openOfListSlices(traces: readonly Trace[], activities: readonly string[], known: ReadonlySet<string>): Slices<string[] | null> {
+  const open = yield* toDoSlices(yield* casesOfLogSlices(traces, activities), Uint8Array.from(traces, ({ case_id }) => Number(known.has(case_id))));
+  return open && traces.flatMap(({ case_id }, index) => open[index] ? [case_id] : []);
 }
 
 /** Round LM-C211: how long the cases take with what the customer is asked, and up to the step they are over with. */

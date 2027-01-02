@@ -9,7 +9,7 @@ import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, furtherWaitWords, waitWords, type AttributeBreakdown, type DurationStandOut, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
-  logStartSource,
+  logStartSource, reachedWords,
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
@@ -479,7 +479,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C179: a log that says when a case started and nothing else (a list of cases opened again) had "0 seconds" beside every value.
   const timed = entry.values.length === 0 || entry.values.some((row) => (row.mean ?? 0) > 0);
   // The answer of the column shown before stands until the new one is there.
-  const reach = stepName === null && reachOf?.rows.has(entry.values[0]) ? reachOf : null, timesOfThose = reach ? `Of the cases that get to “${reach.end}”` : undefined;
+  const reach = stepName === null && reachOf?.rows.has(entry.values[0]) ? reachOf : null, timesOfThose = reach ? reach.end === null ? "Of the cases that are over: how long those still open will take nobody knows yet" : `Of the cases that get to “${reach.end}”` : undefined;
   const sheetsOf = function* (others: readonly AttributeBreakdown[]): Slices<SheetTable[]> {
     const out: SheetTable[] = [];
     for (const other of others) out.push(breakdownTable(other, total, null, wholeShares(other, null), sheetAmount, reach && asked ? yield* reachByValueSlices(asked, other) : null));
@@ -590,7 +590,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
-                {item.reached ? ", of those that get to the end: typically " : ": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
+                {item.reached ? `, of those ${reachedWords(item.reached)}: typically ` : ": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {numbersToo(item.numbers)}
                 {item.ends && <span className="attribute-breakdown-also">{`, ${endedOtherwiseWords(item.ends)}`}</span>}
@@ -703,7 +703,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         <CardRows className="activity-table-scroll">
           <table className="activity-table attribute-breakdown-table">
             <thead>
-              <tr><th>{entry.key}</th><th className="num">Cases</th><th className="num">Share</th>{all && <th className="num" title={`Share of all ${count(all.cases)} cases of the log`}>Of all cases</th>}<th className="num">Events</th>{reach && <th className="num" title={`Of each row's cases that are over, those that get to “${reach.end}”; the others leave off on the way`}>Get to “{cutName(reach.end)}”</th>}
+              <tr><th>{entry.key}</th><th className="num">Cases</th><th className="num">Share</th>{all && <th className="num" title={`Share of all ${count(all.cases)} cases of the log`}>Of all cases</th>}<th className="num">Events</th>{reach && <th className="num" title={reach.end === null ? "Those of each row's cases that are over; the others have no end yet" : `Of each row's cases that are over, those that get to “${reach.end}”; the others leave off on the way`}>{reach.end === null ? "Finished" : <>Get to “{cutName(reach.end)}”</>}</th>}
                 {timed && <><th className="num" title={timesOfThose}>Median duration</th><th className="num" title={timesOfThose}>Mean duration</th></>}
                 {showWorth && <th className="num" title={`The ${amount!.label} of each row's cases added up`}>{amount!.label}, total</th>}
                 {stepName !== null && <><th className="num" title={`Typical time from the case's step before to “${stepName}”`}>Before it</th><th className="num" title={`Typical time from “${stepName}” to the case's next step`}>To the next step</th></>}

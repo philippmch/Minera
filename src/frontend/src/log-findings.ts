@@ -79,6 +79,8 @@ export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[
     // Round LM-C278: of cases that last until something ends them, longer ones only began earlier.
     if (casesLast(yield* endingsOf(asked))) return [];
     const found = yield* withoutItsDate(asked, yield* durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return yield* andHalfway(asked, runningIds(yield* endingsOf(asked))); }, function* () { return leftOffIds(yield* endingsOf(asked)); })), source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
+    // Round LM-C367: of a list of things to do they are not those that get to the end but those that are over.
+    if ((yield* endingsOf(asked)).toDo) for (const item of found) if (item.reached) item.reached = "over";
     return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
   }));
 
@@ -96,8 +98,9 @@ function* withoutItsDate(asked: FindingsAsked, found: DurationStandOut[]): Slice
 }
 
 /** Round LM-C166: how many of the cases with each value of a column get to the end, in a log cases leave off in all along the way (`rowReachSlices`); null elsewhere. */
-export function* reachByValueSlices(asked: FindingsAsked, entry: AttributeBreakdown): Slices<{ end: string; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null> {
+export function* reachByValueSlices(asked: FindingsAsked, entry: AttributeBreakdown): Slices<{ /** Null for those of a list of things to do that are over. */ end: string | null; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null> {
   const endings = yield* endingsOf(asked), along = endings.stopped?.along;
+  if (endings.toDo && entry.values.length) return { end: null, rows: yield* rowReachSlices(asked.traces, entry, new Set(endings.toDo), new Set(), asked.measure) };
   return along && entry.values.length ? { end: along[along.length - 1].name, rows: yield* rowReachSlices(asked.traces, entry, new Set(endings.stopped!.ids), runningIds(endings), asked.measure) } : null;
 }
 

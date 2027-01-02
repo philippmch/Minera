@@ -18,6 +18,7 @@ import { brokenWords, ruleWords, type CaseRule, type RuleResult } from "./case-r
 import { alikeInSize, countsOfCases, onlyBySize } from "./case-counts";
 import { beyondLuck, errorsAmong } from "./chance";
 import { endBehind } from "./ended-otherwise";
+import { toDoSlices } from "./list-to-do";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { SlowBeside } from "./slow-where";
@@ -515,6 +516,8 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   // review completed”", whichever two happened to end after each other: the time from the step each waits for.
   const walk = yield* partedTimesWalk(table, measure);
   let overlapping = false;
+  // Round LM-C367: nor does a ticket that is still open say how long tickets take, unless one side is the open ones.
+  const openOnes = yield* toDoSlices(table, running), toDo = openOnes && ([1, 2] as const).every((side) => openOnes.some((open, index) => !open && sides[index] === side)) ? openOnes : null;
   yield* inChunks(table.ids.length, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
       const side = sides[index] - 1;
@@ -532,10 +535,10 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
       if (repeats) repeating[side]++;
       if (runs || begin === end) open[side]++; else last[side][steps[end - 1]]++;
       const seconds = walk(index, (from, to, shown, own, part) => { if (part === "wait") overlapping = true; if (part !== "piece") add(index, side, from, to, shown, own); });
-      if (!Number.isNaN(seconds)) { durations[side].push(seconds); lasts[side].push(runs || begin === end ? -1 : steps[end - 1]); }
+      if (!Number.isNaN(seconds) && !toDo?.[index]) { durations[side].push(seconds); lasts[side].push(runs || begin === end ? -1 : steps[end - 1]); }
       targets.forEach(({ met }, place) => { if (met[index] === MET) kept[place][side].met++; else if (met[index] === MISSED) kept[place][side].missed++; });
       rules.forEach(({ met }, place) => { if (met[index] === MET) held[place][side].met++; else if (met[index] === MISSED) held[place][side].missed++; });
-      for (const entry of touched) { entry.sum[side] += entry.inCase; entry.squares[side] += entry.inCase * entry.inCase; }
+      if (!toDo?.[index]) for (const entry of touched) { entry.sum[side] += entry.inCase; entry.squares[side] += entry.inCase * entry.inCase; }
       touched.length = 0;
       const path = paths.of(begin, end);
       if (path === taken.length) taken.push([0, 0]);

@@ -2,7 +2,7 @@
 // team's deals). Resources asked such a log who hands work to whom: a network of people tied to themselves, "No handovers",
 // and main steps that are the same for everyone. What such a page is opened for is how each one's cases end, whose go wrong
 // and whose take long.
-import { attributeBreakdownSlices, OWNER_KEY, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
+import { attributeBreakdownSlices, OWNER_KEY, reachedWords, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import type { ComparisonText } from "./compare";
 import { longerCaseSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, runningIds } from "./open-cases";
@@ -110,7 +110,7 @@ export function* ownerCaseSlices(asked: Omit<FindingsAsked, "breakdowns">, durat
     ends,
     lines: [
       ...outcomes.map((item): ComparisonText[] => { const { share, deed, others } = outcomeSays(item, activities, true); return [`${share} of the cases of `, { b: item.row.value }, `${outcomeAmong(item, activities)} ${deed}, ${others} of the others${furtherValues(item)}${furtherStep(item, activities)}${comesWords(item, activities, duration)}.${item.within ? ` ${whereWords(item)}` : ""}`]; }),
-      ...longer.map((item): ComparisonText[] => ["The cases of ", { b: item.row.value }, `${item.reached ? " that get to the end" : ""} typically take ${duration(item.median)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`]),
+      ...longer.map((item): ComparisonText[] => ["The cases of ", { b: item.row.value }, `${item.reached ? ` ${reachedWords(item.reached)}` : ""} typically take ${duration(item.median)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`]),
     ],
   };
 }

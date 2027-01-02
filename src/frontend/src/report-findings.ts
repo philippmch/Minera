@@ -283,7 +283,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
   const known = {
-    ...first, wholePath: casesLast(endings) ? null : yield* wholePathSlices(cases, data), halfway: (yield* halfwayLeftOutSlices(cases)) !== null, kindWays: yield* kindWaySlices(cases), stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
+    ...first, wholePath: casesLast(endings) ? null : yield* wholePathSlices(cases, data), halfway: (yield* halfwayLeftOutSlices(cases)) !== null, kindWays: yield* kindWaySlices(cases), stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: reached.name === null ? bucketsPicture(reached.buckets, undefined, ["Cases that are over", "Cases without an end yet"]) : bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
   // Round PC: "In short" said its first two lines and then, for ten seconds or more, that it was looking for the others, most of which were found by then.

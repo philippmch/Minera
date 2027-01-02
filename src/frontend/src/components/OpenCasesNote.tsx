@@ -115,6 +115,8 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
       </FoldingNote>
     );
   }
+  // Round LM-C367: whoever kept the open ones was told that they are open, and offered to leave them all out.
+  if (open.ids.length >= open.total) return null;
   return (
     <FoldingNote open={unfolded} className="open-cases-note reveal" label="Cases cut short by the log's time frame"
       short={<><strong>{[...(open.end ? [open.end.seen ? `${numberFormat.format(open.end.ids.length)} case${open.end.ids.length === 1 ? " is" : "s are"} not over when the file last shows ${open.end.ids.length === 1 ? "it" : "them"}` : `${runningWords(open.end.ids.length)} still running when the log ends`] : []), ...(open.start ? [`${runningWords(open.start.ids.length)} already running when it begins`] : [])].join(", ")}</strong>
@@ -349,6 +351,17 @@ function AskedNoteLine({ note, duration, onDropSteps, busy }: { note: AskedNote;
   );
 }
 
+/** Round LM-C367: of a list of tickets, tasks or requests "58 cases were probably still running when the log ends: without them a case typically takes 10 days" stood above the line that says how many are open, in a box. */
+function ToDoNote({ ids, onFilter, busy }: { ids: string[]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
+  const one = ids.length === 1;
+  return (
+    <p className="end-marks-note" role="note" aria-label="Cases without an end yet">
+      {numberFormat.format(ids.length)} case{one ? " has" : "s have"} no end yet and {one ? "does" : "do"} not count in how long cases take.
+      {onFilter && <>{" "}<button type="button" className="link-button" disabled={busy} onClick={() => onFilter(ids, false, "cases without an end yet")}>Leave {one ? "it" : "them"} out</button></>}
+    </p>
+  );
+}
+
 /** Cases that say little: under this share of a log of so many. */
 const FEW = 0.05, FEW_OF = 100;
 /** Round LM-C135: and that leave the median within this share of itself (15 and 15.1 days). */
@@ -365,12 +378,14 @@ function fewWords(open: OpenCases | null, stopped: StoppedCases | null): string 
 }
 
 /** Round LM-C24: both notes on how cases end, for the Event log and Timing. */
-export function CaseEndNotes({ endings, unsaid, timeText, duration, onFilter, onDropSteps, busy, stoppedFiltered = false, fileBase }: {
+export function CaseEndNotes({ endings, unsaid, timeText, duration, onFilter, onDropSteps, busy, stoppedFiltered = false, toDoTold = false, fileBase }: {
   endings: CaseEndings;
   /** Round LM-C360: the cases are one step each and have a day they are due by. */
   unsaid?: UnsaidDue | null;
   /** The filters already keep or leave out the cases that stop early (`stoppedCasesFiltered`). */
   stoppedFiltered?: boolean;
+  /** Round LM-C367: that the cases of a list without an end yet are not counted stands above already. */
+  toDoTold?: boolean;
   /** Names the downloads. */
   fileBase?: string;
   timeText: (ms: number) => string;
@@ -382,7 +397,7 @@ export function CaseEndNotes({ endings, unsaid, timeText, duration, onFilter, on
 }) {
   const marked = useShownEndMarks();
   // A visit still going on cannot be told from one that left off, as most do.
-  const open = endings.open && !mostStop(endings.stopped) ? endings.open : null, stopped = stoppedFiltered ? null : endings.stopped;
+  const { toDo } = endings, open = endings.open && !mostStop(endings.stopped) && !toDo ? endings.open : null, stopped = stoppedFiltered || toDo ? null : endings.stopped;
   // Round LM-C126: 29 of 4,200 cases, with or without which half the cases take 5.9 days, stood in two boxes with seven
   // buttons before anything else. So few are a line, with all that was said of them behind it.
   const shown = duration ?? durationCell, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total
@@ -391,7 +406,8 @@ export function CaseEndNotes({ endings, unsaid, timeText, duration, onFilter, on
   const openNote = open && <OpenCasesNote unfolded={fewOpen} open={open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />;
   const stoppedNote = stopped && <StoppedCasesNote unfolded={fewStopped} stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} fileBase={fileBase} />;
   return <>
-    {unsaid && !open && !stopped && !marked.length && <UnsaidNote unsaid={unsaid} />}
+    {unsaid && !open && !stopped && !toDo && !marked.length && <UnsaidNote unsaid={unsaid} />}
+    {toDo && !toDoTold && <ToDoNote ids={toDo} onFilter={onFilter} busy={busy} />}
     {!fewOpen && openNote}
     {!fewStopped && stoppedNote}
     {said && <details className="few-case-ends"><summary>{said}</summary>{fewOpen && openNote}{fewStopped && stoppedNote}</details>}

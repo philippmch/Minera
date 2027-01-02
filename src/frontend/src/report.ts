@@ -36,7 +36,7 @@ import type { DaysGroup } from "./days-group";
 import { type HandsGroup, handsGroupWords, isHandsGroup } from "./hands-group";
 import { groupsCovering, pathsOnce, stepRounds, type StepRun, stepRuns } from "./step-runs";
 import type { AttributeValueRow, DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
-import { furtherWaitWords, waitWords } from "./attribute-breakdown";
+import { furtherWaitWords, reachedWords, waitWords } from "./attribute-breakdown";
 import { ownStandOutSentence, timeLost, withoutOwnLonger, type OwnStandOut } from "./own-standouts";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { ownCheckCases, ownCheckSentence, type OwnChecks } from "./own-checks";
@@ -762,7 +762,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along, f.data));
-  if (f.reached && f.reached.summary.max > 0) tell({ view: "timing" }, [`Half of those that get to “${f.reached.name}” are there within `, { b: duration(f.reached.summary.median) }, `, nine in ten within ${duration(f.reached.summary.p90)}; the longest took ${duration(f.reached.summary.max)}.`]);
+  if (f.reached && f.reached.name !== null && f.reached.summary.max > 0) tell({ view: "timing" }, [`Half of those that get to “${f.reached.name}” are there within `, { b: duration(f.reached.summary.median) }, `, nine in ten within ${duration(f.reached.summary.p90)}; the longest took ${duration(f.reached.summary.max)}.`]);
   // Round LM-C185: nor that 68% of the claims for a delay under 200 end with "paid", where it is told that half of those under 150 are rejected: the same two columns, and the other way the cases end.
   // And that 11% of the existing customers with 20% off or more are refused, "57% of the others of them", is the same as of the new ones.
   const sameWay = ({ key, sought }: Cause & { kind: "value" }, side: string) => side.includes(`with ${key} `) && (!sought || "value" in sought || ("below" in sought) === ["under", "up to", "before"].some((below) => side.includes(`with ${key} ${below} `)));
@@ -1045,7 +1045,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C344: that parcels of 25 kg or more wait three times as long for the van, a number that each step has its own of.
   for (const item of readingWaitsTold(f)) { tell({ view: "log", kind: item.lost >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, readingWaitSentence(item, activityNames, duration)); of(casesAt(item.ids, readingWaitCases(item, activityNames), total)); }
   if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: cancelled ? "slight" : opens ? "longer" : "here" } : null, [
-    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}${goesRound || f.oneWay || value.within || lostAt || longStep ? "" : extraTimeWords(f.extraTimes, value, activityNames, duration)}${origin(value)}`,
+    "Cases with ", { b: value.label }, `${value.reached ? ` ${reachedWords(value.reached)}` : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}${goesRound || f.oneWay || value.within || lostAt || longStep ? "" : extraTimeWords(f.extraTimes, value, activityNames, duration)}${origin(value)}`,
   ]); of(casesWithValue(value, total, stepAt(value.step))); }
   // Round LM-C255: whose days make them wait is said right with them, and not once more below.
   const daysTold: WeekFinding[] = [], daysOf = (item: WaitStandOut) => f.daysGroups?.find(({ label, step: at }) => label === item.label && at === (item.direction === "before" ? item.step : item.neighbour));
@@ -1349,8 +1349,18 @@ export function besideTheRest({ comparison, duration, filters }: Pick<ReportFind
   if (!apart || !first.some((run) => typeof run === "string" && run.includes(names[1].words))) return [];
   // Round LM-C174: that a target is kept as often as by the others is no news, and how often it is kept has a line of its own.
   const shown = lines.filter((line) => !(typeof line.at(-1) === "string" && (line.at(-1) as string).endsWith(", no notable difference."))).slice(0, MOST_BESIDE);
-  const told = differenceFirst(shown, names, compared.durationsApart || compared.meansApart);
+  // Round LM-C367: whoever kept the open ones knows that all of them are open: what else sets them apart is told, if anything does.
+  const openKept = compared.ends.running[0] === compared.groups[0].cases && filters.some((text) => OPEN_KEPT.test(text));
+  const told = openKept ? shown.slice(1).map((line, at) => at ? line : ofThese(line, names[0].words) ?? line) : differenceFirst(shown, names, compared.durationsApart || compared.meansApart);
   return told.map((text, index) => ({ at: { view: index === told.length - 1 ? "compare" : "log" }, text }));
+}
+
+/** Words of a filter that keeps the cases that are not over. */
+const OPEN_KEPT = /\b(?:still (?:open|running)|unfinished|without an end yet)\b/i;
+/** A line of Compare's with the cases it is about by name, where no line before it says whose it is. */
+function ofThese(line: SummaryItem["text"], ours: string): SummaryItem["text"] | null {
+  const [run, next, ...others] = line;
+  return typeof run === "string" ? /^They (?!go through the same)/.test(run) ? [run.replace("They", upper(ours)), ...line.slice(1)] : null : typeof next === "string" && next.startsWith(" of them ") ? [run, next.replace("them", ours), ...others] : null;
 }
 
 /**
@@ -1360,8 +1370,7 @@ export function besideTheRest({ comparison, duration, filters }: Pick<ReportFind
 function differenceFirst(lines: readonly SummaryItem["text"][], names: NonNullable<ReportFindings["comparison"]>["names"], apart: boolean): readonly SummaryItem["text"][] {
   const [length, ...rest] = lines, but = rest.filter(([run]) => typeof run === "string" && run.startsWith("But they ")), [first, ...more] = rest.filter((line) => !but.includes(line)), ours = names[0].words;
   if (apart || !first || typeof length[0] !== "string" || !length[0].startsWith(`${upper(ours)} `)) return lines;
-  const [run, next, ...others] = first;
-  const named: SummaryItem["text"] | null = typeof run === "string" ? /^They (?!go through the same)/.test(run) ? [run.replace("They", upper(ours)), ...first.slice(1)] : null : typeof next === "string" && next.startsWith(" of them ") ? [run, next.replace("them", ours), ...others] : null;
+  const named = ofThese(first, ours);
   return named ? [named, ...more, [length[0].replace(upper(ours), "They"), ...length.slice(1)], ...but] : lines;
 }
 
@@ -1509,7 +1518,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     { kind: "figures", items: [
       { value: count(data.trace_count), label: "cases" }, { value: count(data.event_count), label: "events" },
       { value: count(data.activities.length), label: data.activities.length === 1 ? "step" : "different steps" }, { value: count(data.variants.length), label: data.variants.length === 1 ? "path" : "different paths" },
-      ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: soFar(f) ? "typical duration so far" : "typical case duration" }] : []),
+      ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: f.reached.name === null ? "typically until they are over" : `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: soFar(f) ? "typical duration so far" : "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
     ...summaryBlocks(summaryItems(f), inShort(f).shown),
@@ -1528,7 +1537,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
       { kind: "table",
         columns: [{ header: "", right: true }, { header: "Path" }, { header: "Cases", right: true }, { header: "Share", right: true }, ...(timed ? [{ header: "Typical duration", right: true }] : [])],
         rows: shown.map((variant, index) => [String(index + 1), pathWords(variant.activities.map(name)), count(variant.count), shareCell(variant.count, data.trace_count),
-          ...(timed ? [variant.duration && variant.duration.count > 0 ? duration(variant.duration.median) : "–"] : [])]) },
+          ...(timed ? [variant.duration && variant.duration.count > 0 && variant.activities.length > 1 ? duration(variant.duration.median) : "–"] : [])]) },
       ...(data.variants.length > ROWS ? [{ kind: "text" as const, small: true, text: [`The ${ROWS} most common of ${count(data.variants.length)} paths; together they cover ${shareText(coverage[ROWS - 1] ?? 0, 1)} of the cases.`] }] : []),
       ...oncePathBlock(data),
     ]);
@@ -1538,7 +1547,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   if (f.summary && f.summary.max > 0) add("durations", [
     { kind: "text", text: [`From each case's ${f.fromStarts ? "first step's start to its last step's end" : "first to its last event"}.${measured}`], small: true },
     { kind: "figures", items: [
-      { value: duration(took.median), label: f.reached ? "half are there within" : soFar(f) ? "half have taken this or less so far" : "half the cases finish within" }, { value: duration(took.p90), label: f.reached ? "nine in ten are there within" : soFar(f) ? "nine in ten this or less" : "nine in ten finish within" },
+      { value: duration(took.median), label: f.reached ? f.reached.name === null ? "half are over within" : "half are there within" : soFar(f) ? "half have taken this or less so far" : "half the cases finish within" }, { value: duration(took.p90), label: f.reached ? f.reached.name === null ? "nine in ten are over within" : "nine in ten are there within" : soFar(f) ? "nine in ten this or less" : "nine in ten finish within" },
       { value: duration(took.mean), label: "average" }, { value: duration(took.max), label: "longest case" },
     ] },
     ...(f.reached ? [{ kind: "text" as const, small: true, text: [leaversNote(f.reached, f.summary.median, duration)] }] : []),
@@ -1595,7 +1604,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   const differences: ReportBlock[] = [];
   if (f.kindWays) differences.push({ kind: "list", items: [kindWaysSentence(f.kindWays, data.activities.map((activity) => activity.name))] });
   const cases = [
-    ...withoutOwnLonger(withoutLongerParts(f.longer, f.combined ?? []), f.atOwnSteps ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends, originWords(f.origins, item.key, item.value))),
+    ...withoutOwnLonger(withoutLongerParts(f.longer, f.combined ?? []), f.atOwnSteps ?? []).map((item) => compared(item.reached ? `${item.label}, of those ${reachedWords(item.reached)}` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends, originWords(f.origins, item.key, item.value))),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
   const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = withoutPairs(outcomesOf(withoutKindWays(f)), f.combined ?? []).filter(({ limit }) => !limit);

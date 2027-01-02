@@ -127,7 +127,7 @@ export function objectFlowPicture({ nodes, edges, fit, showLabels }: Pick<OcdfgL
 }
 
 /** Cases per band of duration, a bar each. */
-export function bucketsPicture(buckets: readonly (Partial<DurationBucket> & { label: string; count: number; late?: boolean })[], alt = "Cases by duration"): ReportPicture | null {
+export function bucketsPicture(buckets: readonly (Partial<DurationBucket> & { label: string; count: number; late?: boolean })[], alt = "Cases by duration", /** What the lighter and the darker part of the bars are. */ parts: readonly [string, string] = ["Cases that get to the end", "Cases that leave off on the way"]): ReportPicture | null {
   if (!buckets.length) return null;
   const width = 720, row = 24, left = 170, right = 70, most = Math.max(1, ...buckets.map((bucket) => bucket.count));
   const body = buckets.map((bucket, i) => {
@@ -141,7 +141,7 @@ export function bucketsPicture(buckets: readonly (Partial<DurationBucket> & { la
   const parted = buckets.some((bucket) => bucket.left !== undefined), colors = parted ? undefined : buckets.map((bucket) => bucket.late === undefined ? null : bucket.late ? COPPER : EARLY);
   const chart = reportChart({
     head: "Duration", names: buckets.map(({ label }) => label), kind: "count", lying: true, ...(parted ? { piled: "sum" } : { labels: true }),
-    series: parted ? [{ name: "Cases that get to the end", values: buckets.map(({ count, left: gone = 0 }) => count - gone), color: GO_ON, as: "bar" }, { name: "Cases that leave off on the way", values: buckets.map(({ left: gone = 0 }) => gone), color: COPPER, as: "bar" }]
+    series: parted ? [{ name: parts[0], values: buckets.map(({ count, left: gone = 0 }) => count - gone), color: GO_ON, as: "bar" }, { name: parts[1], values: buckets.map(({ left: gone = 0 }) => gone), color: COPPER, as: "bar" }]
       : [{ name: "Cases", values: buckets.map(({ count }) => count), color: STEP, as: "bar", colors }],
   });
   return { ...picture(width, buckets.length * row + 2, alt, body), charts: [chart] };

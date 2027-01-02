@@ -14,6 +14,7 @@ import type { LogCases } from "./over-time";
 import { STOPPED } from "./case-target";
 import { saysItIsOpen } from "./verdict-words";
 import { shareText } from "./share-words";
+import { DONE_ONES, STILL_TO_DO } from "./list-to-do";
 import { inChunks, type Slices } from "./slices";
 
 /** The time of all cases by the values of the column that parts it best. */
@@ -38,8 +39,8 @@ export interface OneWay { /** The step the time goes by from, and the one up to 
 const STEPS = 2, FEWEST = 60;
 /** Ends the cases may come to, and how many of them are told of by name. */
 const MOST_ENDS = 12, ENDS_NAMED = 3;
-/** The open cases beside those that are over from which on a list is one of work to do: what its tickets lay open for adds up to nothing anybody spent, as the hours a machine stood still do. */
-const STILL_COMING = 0.03;
+/** Cases from which on "in nine of ten" is said of them. */
+const NINE_OF_TEN = 10;
 /** The part of the time that lies with other values than the cases do, for a column to say where it goes. */
 const APART = 0.15;
 /** A value is named from this part of the time on; so many of them. */
@@ -53,7 +54,7 @@ const numbers = (values: readonly string[]) => values.every((value) => /^[\s\d.,
 
 export function* oneWaySlices({ table, running, end: logEnd }: LogCases, measure: SpanMeasure): Slices<OneWay | null> {
   const { offsets, steps, ends, starts, columns, people, names } = table, size = table.ids.length;
-  if (size < FEWEST || !columns) return null;
+  if (size < (starts ? FEWEST : DONE_ONES) || !columns) return null;
   // Round LM-C366: a list with the latest ticket first begins with one that is still open and has one step alone, and nothing was said of how long any took.
   // Nor does one that is "Pending" since yesterday say what the others come to.
   const openStep = starts ? [] : names.map(saysItIsOpen), isOpen = (index: number) => running[index] !== 0 && (offsets[index + 1] - offsets[index] < STEPS || !starts) || openStep[steps[offsets[index + 1] - 1]];
@@ -75,7 +76,9 @@ export function* oneWaySlices({ table, running, end: logEnd }: LogCases, measure
     if (!(ends[last] >= begun)) continue;
     took[index] = measure(begun, ends[last]); total += took[index]; timed++;
   } });
-  if (!same || timed < FEWEST || !total) return null;
+  // Round LM-C367: of a short list too it is said how many are closed, how many are open and how long those took: a team has 40 tickets, not 400.
+  const short = timed < FEWEST;
+  if (!same || !total || short && (starts || timed < DONE_ONES || openFor.length < STILL_TO_DO * timed)) return null;
   const over = { cases: size - openFor.length, open: openFor.length, left, openFor: openFor.length ? medianOf(Float64Array.from(openFor).sort()) : 0, ids: Int32Array.from(openOnes) };
   if (comesTo.size > 1) {
     yield;
@@ -88,6 +91,7 @@ export function* oneWaySlices({ table, running, end: logEnd }: LogCases, measure
     byEnd.sort((a, b) => b.cases - a.cases);
     return { from, to, goes: null, with: [], took: all, ends: byEnd, over };
   }
+  if (short) return { from, to, goes: null, with: [], took: tookInAll(took, total), over };
   const known = new Set(people?.names ?? []), kinds = [...columns.values()].filter(({ label, values, tells }) => tells && values.length > 1 && !numbers(values) && !saysWhen(label) && !saysInTime(label) && !saysDelay(label) && 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length);
   let goes: TimeGoes | null = null, by: CaseColumn | null = null, most = APART;
   for (const column of kinds) {
@@ -176,14 +180,14 @@ function placesOf(size: number, holds: (index: number) => boolean): Int32Array {
 
 /** Round LM-C279: "From “Start time” to “End time” it typically takes 48 minutes, in nine of ten cases 1.7 hours at most: 1,305 hours in all." */
 function lastsSentence({ from, to, took: { cases, total, typical, most }, ends, over }: Pick<OneWay, "from" | "to" | "took" | "ends" | "over">, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
-  const [half, nine] = [typical, most].map(duration);
+  const half = duration(typical), nine = cases < NINE_OF_TEN ? half : duration(most);
   // Round LM-C366: "From “Created” to the end it typically takes 7.2 days, in nine of ten cases 29 days at most: 7.5 days to “Done” and 3 days to “Won't Do”."
   if (ends) {
     const told = ends.filter((end) => end.cases >= fewestOf(cases)).slice(0, ENDS_NAMED);
     return ["From ", { b: `“${names[from]}”` }, " to the end it typically takes ", { b: half }, ...(nine === half ? [] : [`, in nine of ten cases ${nine} at most`]),
       ...(ends.some(({ apart }) => apart) && told.length > 1 ? told.flatMap((end, at): ComparisonText[] => [!at ? ": " : at === told.length - 1 ? " and " : ", ", `${duration(end.typical)} to `, { b: `“${names[end.step]}”` }]) : []), "."];
   }
-  return [...(from === to ? [{ b: `“${names[from]}”` }, " typically takes "] : ["From ", { b: `“${names[from]}” to “${names[to]}”` }, " it typically takes "]), half, ...(nine === half ? [] : [`, in nine of ten cases ${nine} at most`]), over && over.open >= STILL_COMING * cases ? "." : `: ${total < 100 * 86_400 ? inHours(total, duration) : inDays(total)} in all.`];
+  return [...(from === to ? [{ b: `“${names[from]}”` }, " typically takes "] : ["From ", { b: `“${names[from]}” to “${names[to]}”` }, " it typically takes "]), half, ...(nine === half ? [] : [`, in nine of ten cases ${nine} at most`]), over && over.open >= STILL_TO_DO * cases ? "." : `: ${total < 100 * 86_400 ? inHours(total, duration) : inDays(total)} in all.`];
 }
 /**
  * Round LM-C366: "330 of the 400 cases have come to “Closed”, 70 are still open, half of them for 12 days or more." A list of tickets said "84% of the cases take the

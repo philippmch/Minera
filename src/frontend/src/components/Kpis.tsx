@@ -29,6 +29,8 @@ export type KpiBaseline = {
   startMedian?: number;
   /** Round LM-C167: in a log that people drop out of on the way, the step at its end and the median of the cases that get there. */
   reached?: { name: string; median: number };
+  /** Round LM-C367: of a list of things to do, the median of the cases that are over. */
+  done?: number;
 };
 
 export function kpiBaseline(data: MineraExport): KpiBaseline {
@@ -79,6 +81,7 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
   const end = filtered ? baseline?.reached?.name : undefined, onlyThose = end !== undefined && data.activities.some(({ name, end_count }) => name === end && 2 * end_count > data.trace_count);
   const reached = useSliced(() => traces.length ? reachedStatSlices(traces, names, watched, onlyThose) : known(null), [traces, names, watched?.[0], watched?.[1], onlyThose], data.event_count < SLICED_EVENTS, true);
   if (reached?.name && !filtered && baseline && !baseline.reached) baseline.reached = { name: reached.name, median: reached.stats.median };
+  if (reached?.toDo && !filtered && baseline) baseline.done = reached.stats.median;
   // Round LM-C252: cases kept as they wait have no duration yet but what they took so far.
   const whole = filtered ? wholeFlatCases(wholeId) : null, unfinished = useSliced(() => whole && traces.length ? keptUnfinishedSlices(whole, traces.map(({ case_id }) => case_id)) : known(false), [whole, traces], data.event_count < SLICED_EVENTS && smallBeside(whole), true);
   // Round LM-C278: nor have those that last until something ends them. Round LM-C357: or a list of open ones.
@@ -108,12 +111,12 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
   const duration = reached?.stats ?? fromStarts ?? data.performance?.case_duration;
   // Round LM-C82: a log whose every case lasts no time (a table without times) has no duration to show, not one of "0s".
   if (duration && duration.count > 0 && duration.max > 0) {
-    const before = !filtered ? undefined : reached ? baseline?.reached?.median : fromStarts ? baseline?.startMedian : baseline?.medianDuration;
+    const before = !filtered ? undefined : reached ? reached.toDo ? baseline?.done : baseline?.reached?.median : baseline?.done !== undefined ? baseline.done : fromStarts ? baseline?.startMedian : baseline?.medianDuration;
     const compared = before !== undefined && longDuration(before) !== longDuration(duration.median);
     // Round LM-C173: in the words of "In short" below it: "7 days", not "7.0d".
     items.push([reached ? "median time to the end" : unfinished || last ? "median duration so far" : "median case duration", longDuration(duration.median),
       compared && !unfinished ? `unfiltered ${longDuration(before)}` : undefined,
-      `Mean ${longDuration(duration.mean)} · shortest ${longDuration(duration.min)} · longest ${longDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${longDuration(before)}` : ""}`]);
+      `Mean ${longDuration(duration.mean)} · shortest ${longDuration(duration.min)} · longest ${longDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached?.toDo ? `cases that are over; the ${numberFormat.format(reached.left)} that have no end yet are not counted` : reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${longDuration(before)}` : ""}`]);
   }
   return (
     <section className={compact ? "kpis compact reveal" : "kpis reveal"} aria-label={shownBaseline ? "Log statistics, filtered" : "Log statistics"}>

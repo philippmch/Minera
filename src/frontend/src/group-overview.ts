@@ -26,6 +26,7 @@ import { shareText } from "./share-words";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
 import { partedTimesWalk, type TimePart } from "./step-spans";
+import { toDoSlices } from "./list-to-do";
 import { groupOwnSteps, ownStepsSlices, ownStepsTable, type OwnSteps } from "./own-steps";
 import { middleOf } from "./timing-overview";
 import { underWaySlices } from "./under-way";
@@ -192,6 +193,8 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   let entrySums = new Float64Array(64 * width), entrySquares = new Float64Array(64 * width), inCase = new Float64Array(64), lastCase = new Int32Array(64).fill(-1);
   const grown = <T extends Float64Array | Int32Array>(list: T, into: T): T => { into.set(list); return into; };
   const waitKey = (count + 1) * (count + 1);
+  // Round LM-C367: nor does a ticket that is still open say how long tickets take, as if it had been closed on the day it came in.
+  const toDo = held.only ? null : yield* toDoSlices(table, still ?? null);
   yield* inChunks(size, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
       if (held.only && !held.only(index)) continue;
@@ -218,6 +221,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
         else if (endedWith.length && table.offsets[index + 1] > table.offsets[index]) { over[group]++; endedWith[group][table.steps[table.offsets[index + 1] - 1]]++; }
         for (let place = 0; place < targets.length; place++) { const did = targets[place].met[index]; if (did === MET) kept[group][place].met++; else if (did === MISSED) kept[group][place].missed++; }
         for (let place = 0; place < rules.length; place++) { const did = rules[place].met[index]; if (did === MET) ruled[group][place].met++; else if (did === MISSED) ruled[group][place].missed++; }
+        if (toDo?.[index]) continue;
         if (!Number.isNaN(seconds)) { durations[group].push(seconds); spans[index] = seconds; }
         for (const entry of touched) { entrySums[entry * width + group] += inCase[entry]; entrySquares[entry * width + group] += inCase[entry] * inCase[entry]; }
       }
