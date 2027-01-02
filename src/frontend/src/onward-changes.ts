@@ -16,6 +16,7 @@ import { UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { changesOf, wide, type CaseDeed, type ShareChange } from "./share-changes";
 import { goesLater } from "./next-steps";
+import { newSinceSlices } from "./new-steps";
 import { inChunks, type Slices } from "./slices";
 
 /** Cases that come to a step at least, and the part of all of them at most: of a step nearly all come to, what follows is told as a step of all cases. */
@@ -97,9 +98,12 @@ export function* onwardChangeSlices({ table, running, end: made }: Pick<LogCases
   if (clock) for (const [place, by] of yield* mayHaveChanged(clock, asked.map((after, place) => found.some(({ deed }) => (deed as Way).after === after) || !ways.some((way, at) => way.after === after && !beside[at]) ? -1 : place).filter((place) => place >= 0))) {
     for (const change of yield* searched(place, by.when, (index) => by.stands[index] === 1, false)) { found.push({ ...change, reached: asked[place] }); reached.set(found.at(-1)!, by); }
   }
-  const kept: ShareChange[] = [];
+  const kept: ShareChange[] = [], fresh = found.length ? yield* newSinceSlices(table) : new Float64Array(0);
   for (const change of found) {
     if (told.some((other) => says(other, change, periodIn(change)))) continue;
+    // Round SY: where a second signature is asked for since April, whoever complains meanwhile goes on to it: "Since Feb 2026 53% of the cases … that come to “Complaint received” go straight on to “Second signature”, none before".
+    const { step: into } = change.deed as Way;
+    if (!Number.isNaN(fresh[into]) && told.some(({ deed }) => deed.kind !== "next" && "step" in deed && deed.step === into)) continue;
     const come = yield* comeThere(change);
     // Round LM-C208: under 1% of the fines are paid right after the notice, 23% later on: "go on to “Payment”" had it that nobody pays.
     if (come) kept.push(comeLater(change, come) ? { ...change, deed: { ...change.deed as CaseDeed & { kind: "next" }, straight: true } } : change);

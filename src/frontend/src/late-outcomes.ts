@@ -180,6 +180,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     if (told.some((other) => sameTold(other, item))) continue;
     // Round LM-C270: vans whose damage is noted while they wait for their cleaning come to the survey later, whenever they are cleaned: what decided it is no outcome of the wait.
     if (!item.said && decidedBeside(item.then, item.way.to)) continue;
+    if (!item.said && (yield* keptFromIt(item))) continue;
     if (yield* onSameCases(item, kinds)) told.push(item);
     yield;
   }
@@ -241,6 +242,25 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
       }
       if (best) found.push({ ...best, round });
     }
+  }
+
+  /**
+   * Round SY: an objection comes at any time in three weeks, and who waited for the soil test for two of them without one will hardly get one now: "When “Soil tested” comes more than 10 days after “Neighbours told”,
+   * 18% of the cases go on to “Board decided”, otherwise 29%". Whether fewer of the late ones go on to it only as those something else came to in the meantime are not among them.
+   */
+  function* keptFromIt({ way, cut, then, late, soon }: Found): Slices<boolean> {
+    if (way.from === null || way.itself || late.held * soon.cases >= soon.held * late.cases) return false;
+    const all = [0, 0], held = [0, 0];
+    yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
+      if (!asked(index)) continue;
+      let at = offsets[index], since = -1;
+      for (; at < offsets[index + 1] && steps[at] !== way.to; at++) if (steps[at] === way.from) since = at;
+      if (at === offsets[index + 1] || since < 0 || moment(at) < ends[since]) continue;
+      const side = Number(measure(ends[since], moment(at)) > cut.seconds);
+      all[side]++;
+      for (at++; at < offsets[index + 1]; at++) if (steps[at] === then) { held[side]++; break; }
+    } });
+    return !wide(held[1] / Math.max(1, all[1]), held[0] / Math.max(1, all[0])) || held[1] * all[0] >= held[0] * all[1];
   }
 
   /** Whether the step that decided on `then` mostly comes at any time beside `to`, or before it. */

@@ -126,16 +126,18 @@ export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "r
 /** "Cases started in Aug 2024 and Aug 2025 took 5 days longer than those before and after: 15 days on average, 10 days otherwise. 4 days more between …" */
 export const slowSpellSentence = (spell: SlowSpell, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => inFull(slowSpellTold(spell, names, duration));
 
+/** Round SY: "the other cases spent 7.8 days, not 7.9 days" is as ever. */
+const AS_EVER = 0.03;
 export function slowSpellTold({ group, when, mean, others, reasons, origins, off, ended, wait }: SlowSpell, names: readonly string[], duration: (seconds: number) => string): Told {
   if (wait) {
     const [around, within] = mean.map(duration), [usual, then] = others?.map(duration) ?? [];
-    return { head: [`${group ? `${group.name.words.charAt(0).toUpperCase()}${group.name.words.slice(1)}` : "Cases"} started in `, { b: when }, " typically spent ", { b: `${within} ${timeWords(wait, names)}` }, `, ${around} before and after.`], why: [], rest: texts(others && ` The other cases spent ${usual === then ? `${then} as ever` : `${then}, not ${usual}`}.`) };
+    return { head: [`${group ? `${group.name.words.charAt(0).toUpperCase()}${group.name.words.slice(1)}` : "Cases"} started in `, { b: when }, " typically spent ", { b: `${within} ${timeWords(wait, names)}` }, `, ${around} before and after.`], why: [], rest: texts(others && ` The other cases spent ${usual === then || Math.abs(others[1] - others[0]) < AS_EVER * others[0] ? `${then} as ever` : `${then}, not ${usual}`}.`) };
   }
   const gap = mean[1] - mean[0], who = `${group ? group.name.words : "cases"}${ended ? " that get to the end," : ""}`, [around, within] = others?.map(duration) ?? [];
   const where = reasonsText(reasons, names, duration, "spent"), from = originTimes(origins, gap, names, duration);
   const free = off ? ` ${off.seconds >= MOSTLY * Math.abs(gap) ? "That comes from" : `${duration(off.seconds)} of that ${duration(off.seconds) === "1 day" ? "is" : "are"}`} days nobody worked: ${daysOffWords(off.days)}.` : "";
   return { head: [{ b: `${who.charAt(0).toUpperCase()}${who.slice(1)} started in ${when}` }, " took ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, ` than those before and after: ${duration(mean[1])} on average, not ${duration(mean[0])}.`],
-    rest: texts(where, free, from, others && ` The other cases took ${within === around ? `${within} as ever` : `${within}, not ${around}`}.`), why: texts(free || from || where) };
+    rest: texts(where, free, from, others && ` The other cases took ${within === around || others && Math.abs(others[1] - others[0]) < AS_EVER * others[0] ? `${within} as ever` : `${within}, not ${around}`}.`), why: texts(free || from || where) };
 }
 
 /** Days off count as why a spell was slow from this share of it on, and as all there is to it from this one on; a day is named where so many of the cases last over it. */

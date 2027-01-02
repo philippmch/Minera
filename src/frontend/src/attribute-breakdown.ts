@@ -21,6 +21,7 @@ import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { longByStepsSlices, manyStepsWords } from "./long-by-steps";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
+import { stepsInTurn } from "./side-by-side";
 import { onlyPartedSlices } from "./step-between";
 import { saysStepLength } from "./step-lengths";
 import { cutShort, givenUpSooner, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
@@ -4558,6 +4559,10 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const flat = yield* casesOfLogSlices(traces, activities), ends = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? [step, neighbour] : [neighbour], late = new Set<number>();
   for (const step of new Set(found.flatMap(ends))) if (step !== null && (yield* onlyWhenLate(flat, step))) late.add(step);
   if (late.size) found.splice(0, found.length, ...found.filter((item) => !ends(item).some((step) => step !== null && late.has(step))));
+  // Round SY: nor from one step to another that goes on beside it, or that hardly a case goes to from there (side-by-side.ts).
+  const wayOfWait = ({ step, direction, neighbour }: WaitStandOut) => neighbour === null ? [] : direction === "before" ? [{ from: neighbour, to: step }] : [{ from: step, to: neighbour }];
+  const turns = yield* stepsInTurn(flat, found.flatMap(wayOfWait));
+  if (found.some((item) => wayOfWait(item).some(({ from, to }) => turns.beside(from, to) || turns.hardly(from, to)))) found.splice(0, found.length, ...found.filter((item) => !wayOfWait(item).some(({ from, to }) => turns.beside(from, to) || turns.hardly(from, to))));
   // Two values that split the cases waiting there (Partner and Web) say one thing: the one with fewer cases is named (`namesBoth`).
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.direction === item.direction && other.neighbour === item.neighbour && other.cases === item.others && other.others === item.cases && namesBoth(other, item));

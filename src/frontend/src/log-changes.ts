@@ -51,7 +51,7 @@ import { waitSpellSlices } from "./wait-spells";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import { givenAsTheyEnd } from "./values-of-an-end";
 import type { Trace } from "./types";
-import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
+import { spentBetweenSlices, amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
 import { mayBeDated, sinceTheyDidSlices, startedAt, startPlace } from "./since-they-did";
 import { ascending } from "./sorted";
 import { middleOf } from "./timing-overview";
@@ -262,6 +262,15 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   found.times = yield* sinceTheyBeganSlices(found.times, cases, when, clock, measure, ({ from, to }) => order.some(({ deed, moved }) => [deed.kind === "order" ? deed.step : -1, deed.kind === "order" ? deed.then : -1, moved].some((step) => step === from || step === to)));
   if (found.times.length) found.times = yield* withDoersSlices(yield* withHoursSlices(found.times, cases.table, when, clock, measure), cases.table, when, clock, measure);
   if (found.times.length) found.times = yield* withSparedTimesSlices(found.times, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), cases, when, clock, measure);
+  // Round SY: since the town's portal checks the plans, those who apply online are seldom asked for more, and the post takes days: "Since Jun 2026 cases “Applicant” worked on typically spend 5.7 days between
+  // “Application received” and “Fee paid”, 55 minutes before" was of more letters among them, each as quick as ever.
+  for (const change of [...found.times]) {
+    const { value, group, at, periods, origins } = change;
+    if (value.kind !== "time" || !group || origins?.length) continue;
+    const counted = periods.flatMap(({ usable }, period) => usable ? [period] : []);
+    if (yield* onlyOtherCases({ group, within: counted.filter((period) => period >= at), around: counted.filter((period) => period < at) }, columns.filter((part) => !ofAmount(part)), { of: when.of, seconds: yield* spentBetweenSlices(value, cases.table, measure) })) found.times = found.times.filter((other) => other !== change);
+  }
+  if (found.times.length > 1) found.times = found.times.filter((change) => !madeUpFor(change, found.times));
   // Round LM-C265: what other changes come from is known by now.
   found.kinds = found.kinds.filter((change) => !bitByBit(change, columns));
   const loose = new Set<ShareChange>();
@@ -476,6 +485,15 @@ function* apartFromCounts(times: readonly ValueChange[], { offsets, steps }: Log
 const MORE_OFTEN = 1.25;
 
 /**
+ * Round SY: a fire officer answers a week later, and the assessment, which waits for the neighbours' two weeks as well, is written as soon as ever: "3.9 days between “Fire safety approved” and “Assessment written”,
+ * 8.2 before" is what is left of that wait, not that anybody got quicker. Whether a wait became shorter only as the one right before it, of the same cases and since then, became longer by more.
+ */
+const madeUpFor = (change: ValueChange, times: readonly ValueChange[]): boolean => {
+  const { value, group, at, median } = change, gap = median[1] - median[0];
+  return value.kind === "time" && gap < 0 && times.some((other) => other.value.kind === "time" && other.value.to === value.from && other.group?.name.words === group?.name.words && Math.abs(other.at - at) <= 1 && other.median[1] - other.median[0] > -gap);
+};
+
+/**
  * Round LM-C142: "Since Nov 2025 cases with Niederlassung “Hamburg” take 5.7 days longer" and, of the same cases, "started in Nov to Dec 2025 took 5.7 days
  * longer than those before and after": the first months of what lasts are no spell that passed.
  */
@@ -492,7 +510,7 @@ const BY_KIND = 0.6, BESIDE_IT = 20;
  * that week had a few MRIs less, which wait for 11 days and all others for one. Where cases like those that came took as long before and after, no week was
  * quicker. How long a value's cases take is asked of those beside the spell only: a lot that came within it explains nothing.
  */
-function* onlyOtherCases({ group, within, around }: SlowSpell, columns: readonly LogPart[], { of, seconds }: Pick<CasePeriods, "of" | "seconds">): Slices<boolean> {
+function* onlyOtherCases({ group, within, around }: Pick<SlowSpell, "group" | "within" | "around">, columns: readonly LogPart[], { of, seconds }: Pick<CasePeriods, "of" | "seconds">): Slices<boolean> {
   const inside = new Set(within), beside = new Set(around), all = [0, 0], cases = [0, 0], side = new Int8Array(of.length).fill(-1);
   yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) {
     if (of[index] < 0 || Number.isNaN(seconds[index]) || group && !group.holds(index)) continue;
@@ -541,11 +559,13 @@ function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPa
     else spells.push({ ...own, ...(origins.length ? { origins } : {}), ...(leavers ? { ended: true as const } : {}) });
   }
   // Round ST: the months cases waited longer at one place, where neither how long they took nor what changed for good says it already.
-  for (const { spell, spent } of yield* waitSpellSlices(cases, kinds.filter((part) => part.by !== "step"), timed, measure)) {
+  for (const { spell, spent, instead } of yield* waitSpellSlices(cases, kinds.filter((part) => part.by !== "step"), timed, measure, found.times)) {
     const { wait, within, group, mean } = spell, longer = mean[1] > mean[0];
     const said = spells.some((own) => own.within.some((at) => within.includes(at)) && own.reasons.some((reason) => (reason.from === wait!.from || reason.to === wait!.to) && reason.gap > 0 === longer));
     const begins = found.times.some(({ value, at, started, group: part }) => value.kind === "time" && value.to === wait!.to && (!part || part === group) && Math.abs((started?.at ?? at) - within[0]) <= 1);
-    if (said || begins || (yield* onlyOtherCases(spell, columns, { of: timed.of, seconds: spent }))) continue;
+    // Round SY: what has passed again is told as the months it was so, not as what is so since.
+    if (instead) found.times = found.times.filter((change) => change !== instead);
+    if (said || begins && !instead || (yield* onlyOtherCases(spell, columns, { of: timed.of, seconds: spent }))) continue;
     const { off } = measure === calendarSeconds ? yield* withDaysOffSlices(spell, cases.table, timed, yield* daysOff(), clock) : spell;
     if (!off) spells.push(spell);
   }

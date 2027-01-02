@@ -15,7 +15,7 @@ import type { SlowSpell } from "./slow-spells";
 import { ascending } from "./sorted";
 import { clearestRun, over, passes, runsOf, whenWords, type Figures, type Run, type Sums } from "./spells";
 import { middleOf } from "./timing-overview";
-import { farOver, leastTime, tells, timeNumbers, type CaseTime } from "./value-changes";
+import { farOver, leastTime, tells, timeNumbers, type CaseTime, type ValueChange } from "./value-changes";
 
 /** Standard errors on each side at least, how far apart the average ranks (0 to 1) must be, and how many times as long the middle one. */
 const ERRORS = 4.5, WIDE = 0.1, TIMES = 1.5;
@@ -26,10 +26,17 @@ const STILL = 0.3;
 
 const apart = (errors: number) => (a: Figures, b: Figures) => Math.abs(a.mean - b.mean) >= WIDE && meansDiffer(a.sum, a.square, a.cases, b.sum, b.square, b.cases, errors);
 
-interface Found { one: number; part: LogPart | null; run: Run; }
+/** Round SY: up to this part of a period's cases may still be open for it to show that the waits are as before again: as many of these as usually come there are counted as one of the slowest. */
+const STILL_OPEN = 0.5;
 
-/** The times between steps that were longer (or shorter) for some months, in all cases or in a part of them, the clearest first; with what each case spent there, NaN where it did not come. */
-export function* waitSpellSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "later">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure): Slices<{ spell: SlowSpell; spent: Float64Array }[]> {
+interface Found { one: number; part: LogPart | null; run: Run; /** Round SY: the change it is told instead of. */ instead?: ValueChange; }
+
+/**
+ * The times between steps that were longer (or shorter) for some months, in all cases or in a part of them, the clearest first; with what each case spent there, NaN where it did not come.
+ * Round SY: `changes`, waits found to be longer since some month: one that is as before again by the end of the log is told of those months (`instead` of it). One fire officer took 17 days in July and August, six
+ * before and since, and "since July 12.7 days" was told, as the last two months hold some cases that are still with them.
+ */
+export function* waitSpellSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "later">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, changes: readonly ValueChange[] = []): Slices<{ spell: SlowSpell; spent: Float64Array; instead?: ValueChange }[]> {
   const { periods, of } = when;
   // Of days and hours the weekend and the night would be told.
   if (!passes(periods)) return [];
@@ -79,13 +86,24 @@ export function* waitSpellSlices(cases: Pick<LogCases, "table" | "running"> & Pa
     yield;
   }
   found.sort((a, b) => b.weight - a.weight);
+  const passed: Found[] = [];
+  for (const change of changes) {
+    const { value, group, median } = change, one = value.kind === "time" ? values.findIndex((own) => own.kind === "time" && own.from === value.from && own.to === value.to) : -1, part = group && parts.find((own) => own.group.name.words === group.name.words);
+    if (one < 0 || part === undefined || median[1] <= median[0]) continue;
+    const own = part ? yield* tally(part.cases) : whole, { timed, sums, squares } = row(own, one), before = (of: ArrayLike<number>) => { let sum = 0; for (let at = 0; at < change.at; at++) sum += of[at]; return sum; }, come = before(timed) / Math.max(1, before(own.all)), still = own.open.subarray(one * count, (one + 1) * count), slowest = Math.max(...periods.map((_, at) => timed[at] >= FEWEST ? sums[at] / timed[at] : 0));
+    const filled: Sums = { timed: Array.from(timed, (own, at) => own + come * still[at]), sums: Array.from(sums, (own, at) => own + come * slowest * still[at]), squares: Array.from(squares, (own, at) => own + come * slowest * slowest * still[at]) };
+    const run = clearestRun(filled, periods.map((_, at) => at).filter((at) => timed[at] > 0 && still[at] < STILL_OPEN * own.all[at]), apart(ERRORS), none, FEWEST, 1);
+    if (!run || run.mean[1] < run.mean[0] || Math.abs(run.within[0] - (change.started?.at ?? change.at)) > 1) continue;
+    const [usual, after] = [run.around.filter((at) => at < run.within[0]), run.around.filter((at) => at > run.within[0])].map((side) => over(filled, side).mean);
+    if (after - usual <= STILL * (run.mean[1] - usual)) passed.push({ one, part, run, instead: change });
+  }
   const told: Found[] = [], meet = (a: Run, b: Run) => a.within.some((at) => b.within.includes(at));
   for (const item of found) {
     // One month's trouble is told once, at the place where it shows most; and that all waited longer there is a part's where the others did not.
-    if (told.length < TOLD && !told.some((other) => meet(other.run, item.run) && (other.one === item.one || next(values[other.one] as CaseTime, values[item.one] as CaseTime)))) told.push(item.part ? item : found.find((other) => other.part && other.one === item.one && meet(other.run, item.run)) ?? item);
+    if (told.length < TOLD && ![...passed, ...told].some((other) => meet(other.run, item.run) && (other.one === item.one || next(values[other.one] as CaseTime, values[item.one] as CaseTime)))) told.push(item.part ? item : found.find((other) => other.part && other.one === item.one && meet(other.run, item.run)) ?? item);
   }
-  const out: { spell: SlowSpell; spent: Float64Array }[] = [];
-  for (const { one, part, run: { within, around } } of told) {
+  const out: { spell: SlowSpell; spent: Float64Array; instead?: ValueChange }[] = [];
+  for (const { one, part, run: { within, around }, instead } of [...passed, ...told]) {
     const value = values[one] as CaseTime, members = part?.cases ?? null, inside = new Set(within), spent = new Float64Array(size).fill(NaN), behind: number[] = [], timed = [0, 0], left = part && new Uint8Array(size);
     if (left) for (const index of part.cases) left[index] = 1;
     yield* inChunks(size, (from, last) => { for (let index = from; index < last; index++) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) spent[index] = numbers[next]; });
@@ -94,7 +112,7 @@ export function* waitSpellSlices(cases: Pick<LogCases, "table" | "running"> & Pa
     const mean = middleTimes(one, members, [around, within]) as [number, number], each = middleTimes(one, members, periods.map((_, at) => [at])), counted = new Set(usableOf(members ? yield* tally(members) : whole, one));
     const cases = numbersOf(Int32Array, count, () => 0);
     for (let index = 0; index < size; index++) if (of[index] >= 0 && !Number.isNaN(spent[index]) && (!left || left[index])) cases[of[index]]++;
-    out.push({ spent, spell: {
+    out.push({ spent, ...(instead ? { instead } : {}), spell: {
       group: part?.group ?? null, when: whenWords(within, periods), from: periods[within[0]].from!, cases: [timed[0], timed[1]], mean, others: left && middleTimes(one, null, [around, within], left) as [number, number], wait: value, reasons: [{ ...value, gap: mean[1] - mean[0] }],
       periods: periods.map(({ name }, at) => ({ name: name.short, cases: cases[at], mean: each[at], usable: counted.has(at), within: inside.has(at) })), behind: Int32Array.from(behind), within, around,
     } });

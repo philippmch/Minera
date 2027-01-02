@@ -81,6 +81,7 @@ import { startPathWaitSlices, startVariantDurationSlices } from "./start-duratio
 import { withCaseColumnSlices } from "./case-table";
 import { activityTable, caseDurationTableSlices, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
 import { caseDurationWithStartSlices, caseSteps, stepTimingSlices } from "./step-durations";
+import { waitingPeriodSlices, waitingPeriodTable } from "./waiting-period";
 import { lastOfSeveralSlices, lastOfSeveralTable } from "./last-of-several";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStaySlices, stepStayTable } from "./step-stays";
@@ -232,7 +233,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const amount = chosenAmount(table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
-  const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure), lasts = yield* lastOfSeveralSlices(table, measure);
+  const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure), lasts = yield* lastOfSeveralSlices(table, measure, clock), setTimes = noProcess(traces) ? [] : yield* waitingPeriodSlices(table, clock, measure);
   const plan = amount && table.amounts ? againstPlan(table.amounts, amount) : null;
   // Round LM-C259: of a log with a thin beginning the charts show the time nearly all events lie in, as on the Timeline.
   const far = yield* farDateSlices(traces), main = yield* mainSpanSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, main ?? far?.within);
@@ -260,7 +261,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
-    repeats: null, stepDurations, stays, waits, answers, spans, ...(lasts.length ? { lasts } : {}), tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, started: table.starts !== null, ...overTime(work), booked, itsDays: rounds,
+    repeats: null, stepDurations, stays, waits, answers, spans, ...(lasts.length ? { lasts } : {}), ...(setTimes.length ? { setTimes } : {}), tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, started: table.starts !== null, ...overTime(work), booked, itsDays: rounds,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
   };
   tell({ ...first, complete: ["waits"] });
@@ -484,6 +485,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.stays?.length) tables.push(stepStayTable(yield* stepStaySlices(activities, traces, measure, Infinity, findings.endings?.asked?.asked, rhythm), working, tied));
     const waits = answersLast(timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, Infinity) : waitingSteps(data, Infinity), [...findings.endings?.asked?.asked ?? [], ...rhythm]);
     if (waits.length) tables.push(waitTable(waits, working, undefined, tied));
+    if (findings.setTimes?.length) tables.push(waitingPeriodTable(findings.setTimes, activities));
     if (findings.lasts?.length) tables.push(lastOfSeveralTable(findings.lasts, activities, Boolean(working)));
     if (findings.spans?.length) tables.push(stepSpansTable(findings.spans, activities, Boolean(working)));
   }

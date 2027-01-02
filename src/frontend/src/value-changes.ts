@@ -444,13 +444,18 @@ function correlation(a: Float64Array, b: Float64Array): number {
   return (ab - ofA * ofB / cases) / Math.sqrt((aa - ofA * ofA / cases) * (bb - ofB * ofB / cases)) || 0;
 }
 
+/** What each case spends from one step to another, on average where it comes there more than once; NaN where it does not. */
+export function* spentBetweenSlices({ from: one, to: other }: Pick<CaseTime, "from" | "to">, table: LogCases["table"], measure: SpanMeasure): Slices<Float64Array> {
+  const spent = new Float64Array(table.ids.length).fill(NaN), comings = new Uint32Array(table.ids.length), walk = yield* caseTimesWalk(table, measure);
+  yield* inChunks(spent.length, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => { if (from === one && to === other) { spent[index] = (spent[index] || 0) + own; comings[index]++; } }); });
+  for (let index = 0; index < spent.length; index++) if (comings[index] > 1) spent[index] /= comings[index];
+  return spent;
+}
+
 /** Round LM-C106: each case's rank by the number a change is told of, NaN for those without it: what the change is measured by. */
 export function* changeRankSlices({ value }: Pick<ValueChange, "value">, { table }: Pick<LogCases, "table">, amounts: readonly ChosenAmount[], measure: SpanMeasure): Slices<Float64Array> {
   if (value.kind === "amount") return ranksOf(amounts.find(({ label }) => label === value.label)?.values ?? new Float64Array(table.ids.length).fill(NaN));
-  const spent = new Float64Array(table.ids.length).fill(NaN), comings = new Uint32Array(table.ids.length), walk = yield* caseTimesWalk(table, measure);
-  yield* inChunks(spent.length, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => { if (from === value.from && to === value.to) { spent[index] = (spent[index] || 0) + own; comings[index]++; } }); });
-  for (let index = 0; index < spent.length; index++) if (comings[index] > 1) spent[index] /= comings[index];
-  return ranksOf(spent);
+  return ranksOf(yield* spentBetweenSlices(value, table, measure));
 }
 
 /** The number as a text: a time or an amount. */

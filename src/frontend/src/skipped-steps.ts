@@ -87,6 +87,9 @@ const byAs = (share: number, beside: number, { times, apart }: { times: number; 
 const wide = (share: number, beside: number) => byAs(share, beside, { times: TIMES, apart: 0.1 }) || byAs(share, beside, FAR), halfWide = (share: number, beside: number) => byAs(share, beside, HALF_WIDE) || byAs(share, beside, FAR);
 
 interface Found extends SkippedStep { weight: number; along: Int32Array; skipped: Uint8Array; did: Uint8Array; }
+/** Round SY: every building permit somebody objects to is decided by the committee: that is how permits go, and it kept from being told that one in four of them is refused, one in twenty of the others. */
+const AS_A_RULE = 0.95;
+const laidOut = ({ extra, without }: Found): boolean => extra === true && without.held >= AS_A_RULE * without.cases;
 
 export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods | null): Slices<SkippedStep[]> {
   const { names, offsets, steps, people, ends } = table, size = table.ids.length, width = names.length;
@@ -179,7 +182,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
   for (let step = 0; step < width; step++) if (!found.some((item) => item.step === step)) { const item = yield* branchAt(step); if (item) found.push(item); }
   for (let then = 0; then < width; then++) found.push(...yield* extraBefore(then));
   const errors = errorsAmong(Math.max(1, looked)), told: Found[] = [];
-  const sure = found.filter(({ without, rest }) => sharesApart(without.held, without.cases, rest.held, rest.cases, errors)).sort((a, b) => Number(a.extra ?? false) - Number(b.extra ?? false) || b.weight - a.weight).filter(({ extra }, at, all) => all.slice(0, at).filter((other) => other.extra === extra).length < CLOSER), kinds = sure.length ? yield* caseKindSlices(table, when) : [];
+  const sure = found.filter(({ without, rest }) => sharesApart(without.held, without.cases, rest.held, rest.cases, errors)).sort((a, b) => Number(a.extra ?? false) - Number(b.extra ?? false) || Number(laidOut(a)) - Number(laidOut(b)) || b.weight - a.weight).filter(({ extra }, at, all) => all.slice(0, at).filter((other) => other.extra === extra).length < CLOSER), kinds = sure.length ? yield* caseKindSlices(table, when) : [];
   for (const item of sure) {
     if (told.filter(({ extra }) => extra === item.extra).length === TOLD) continue;
     // The same end, or the same cases, are told once.
@@ -281,6 +284,8 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     out.push(...yield* extraAt(then, usual));
     const ahead = most(prior, usual);
     if (ahead >= 0 && ahead !== then && reached[usual] <= SOME * reached[ahead]) out.push(...yield* extraAt(then, ahead, usual));
+    // Round SY: nobody comes to the board but those somebody objected to and the halls, and it refuses most: that one in four of the permits with an objection is refused shows one step before that only.
+    if (ahead >= 0 && ahead !== then && reached[usual] <= SOME * reached[ahead]) out.push(...yield* extraAt(then, ahead));
     return out;
   }
 

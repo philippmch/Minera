@@ -41,6 +41,7 @@ export const SHEET_WORDS: Readonly<Record<string, string>> = {
   Steps: "How long each step itself takes, from its start to its end",
   "Time at each step": "How long cases stay at a step until the next one",
   Waits: "Where the time goes: how long cases wait between two steps, the most time in all first",
+  "Set times between steps": "Steps that come so many days after another one at the earliest, and the cases that waited for nothing else",
   "Steps side by side": "Steps that go on at the same time: how far apart they are done",
   Rules: "The rules cases should keep, with how many keep and how many break each",
   "Cases that break a rule": "Every case that breaks a rule, with what happened and when",

@@ -22,6 +22,11 @@ const SENDS_BACK = 0.8;
 const FEWEST = 20, MOST_STEPS = 100;
 /** Round SW: the part of what a step in between comes later by that the second one must come later by too, for that step to be on the way to it; and the errors by which it must be less. */
 const CARRIED = 0.5, SURELY = 2;
+/**
+ * Round SY: the fire department is asked, and the neighbours are told a quarter of an hour later, always: no later answer comes of that. So the wait was the one “from “Neighbours notified” to “Fire safety
+ * approved””, and that one harbour's fire officer took three weeks in summer stood nowhere. The part of the whole wait a step in between comes after at most, on average, to cut nothing off it.
+ */
+const AT_ONCE = 0.02;
 
 export interface StepPair { from: number; to: number; }
 export interface StepSpan extends StepPair { cases: number; median: number; p90: number; total: number; }
@@ -111,7 +116,8 @@ function* findPairs(table: FlatCases): Slices<{ pairs: StepPair[]; joins: StepJo
       if (nearer(from, best)) best = from;
       if (kin[cell] > 0 && (own < 0 || kin[cell] > kin[own * count + to] || kin[cell] === kin[own * count + to] && nearer(from, own))) own = from;
     }
-    if (own >= 0 && own !== best && right[own * count + to] < RIGHT_AFTER * holds[to]) found.push({ from: own, to, kin: true });
+    // Round SY: nor by their names alone: “Application received” and “Objection received” share a word, and one application in ten comes to the second one.
+    if (own >= 0 && own !== best && right[own * count + to] < RIGHT_AFTER * holds[to] && before[own * count + to] >= LEADS_TO * holds[own]) found.push({ from: own, to, kin: true });
     // Round LM-C214: a proof goes to the customer and comes back with comments until it is approved, right after a proof: the last one, though the
     // first comments came later than the first proof. "8 days from “Comments sent” to “Approved”" was how long all the rounds took.
     // Round SV: nor is what few come to after it waited for: “Customer asked” comes days after “Parcel handed in”, of one parcel in fifty.
@@ -163,6 +169,7 @@ class Ties {
   /** Whether the second step surely comes when it comes, however late `step` was. */
   apart(step: number): boolean {
     const [cases, x, y, xx, xy, yy] = this.sums.subarray(6 * step, 6 * step + 6), spread = xx - x * x / cases, along = xy - x * y / cases;
+    if (cases >= FEWEST && x <= AT_ONCE * y) return true;
     if (cases < FEWEST || !(spread > 0)) return false;
     const carried = along / spread, error = Math.sqrt(Math.max(0, yy - y * y / cases - carried * along) / (cases - 2) / spread);
     return carried + SURELY * error < CARRIED;

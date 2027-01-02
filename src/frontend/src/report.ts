@@ -91,6 +91,7 @@ import { largerJobsSentence, longestWaitedSentence, slowHandsParts, slowHandsSen
 import { casesTogether, type HandsCases } from "./hands-cases";
 import { handsNextSentence, type HandsNext } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
+import { PERIOD_PART, waitingPeriodCases, waitingPeriodSentence, type WaitingPeriod } from "./waiting-period";
 import { LAST_PART, lastOfSeveralCases, lastOfSeveralSentence, toldLast, type LastOfSeveral } from "./last-of-several";
 import type { StepSpan } from "./step-spans";
 import type { FlatCases } from "./flat-cases";
@@ -191,6 +192,8 @@ export interface ReportFindings {
   answers?: readonly (WaitingStep | StepWait)[];
   /** Round SV: the steps that wait for the last of several others. */
   lasts?: readonly LastOfSeveral[];
+  /** Round SY: set times that must go by before a step. */
+  setTimes?: readonly WaitingPeriod[];
   /** Round LM-C108: steps that wait for each other while others go on. */
   spans?: readonly StepSpan[];
   endings: CaseEndings | null;
@@ -899,6 +902,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   else if (work && f.stepDurations.length === 1 && Object.keys(data.activities).length > 1) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes ${typical(f, work)} each time. No other step says how long it takes.`]);
   else if (work) tell({ view: "timing", kind: "work" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   // Round SV: which of the steps that go on side by side the next one waits for.
+  // Round SY: and that nothing but a set time is waited for.
+  for (const item of (f.setTimes ?? []).slice(0, 1)) { tell({ view: "timing", kind: "wait", part: PERIOD_PART }, waitingPeriodSentence(item, activityNames, duration)); of(casesAt(item.ids, waitingPeriodCases(item, activityNames), total)); }
   for (const item of toldLast(f.lasts ?? []).slice(0, 1)) { tell({ view: "timing", kind: "wait", part: LAST_PART }, lastOfSeveralSentence(item, activityNames, duration)); of(casesAt(item.from[0].ids, lastOfSeveralCases(item, activityNames), total)); }
   // Round LM-C157: what holds the cases up there is the others in front of them. Where more come at some hours, those are named with it.
   const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && !when.sent && when.to === queue.step;
@@ -1382,7 +1387,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const isOver = (item: SummaryItem) => item.at!.part === CHANGED.part && !written(item).startsWith("Since ");
   const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news").sort((a, b) => Number(isOver(a)) - Number(isOver(b))), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at || changes.slice(0, at).some((other) => sameNews(written(item), written(other))) || ofMore(item, changes.slice(0, at)); });
   // Round LM-C251: which step takes the most work is told where nothing says where cases wait, else after what tells cases or people apart.
-  const joined = kinds("wait").filter(({ at }) => at!.part === LAST_PART), waiting = kinds("wait").filter((item) => !joined.includes(item)), waits = waiting.length ? waiting : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
+  const joined = kinds("wait").filter(({ at }) => at!.part === LAST_PART || at!.part === PERIOD_PART), waiting = kinds("wait").filter((item) => !joined.includes(item)), waits = waiting.length ? waiting : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
   const plain = kinds("plain"), ends = kinds("end"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).sort((a, b) => Number(b.at!.most ?? false) - Number(a.at!.most ?? false)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...ends.slice(0, 1), ...ends.slice(1).filter(({ at }) => at!.strong).slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...joined, ...(changes.length > 1 ? kinds("longer").slice(0, 1) : kinds("longer"))];
   // Round LM-C288: that 12% do a step more than once, of nobody in particular, stood in the place of whose cases wait four times as long.
   const repeats = all.filter(({ at }) => at!.view === "dfg" && !at!.kind), redone = f.repeats?.by ? [] : repeats;
@@ -1564,6 +1569,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${namedWithUnit(f.amount!.label).say(amountText(roughly(tied.all)))} (${namedWithUnit(f.amount!.label).name}); the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
+  if (f.setTimes?.length) waits.push({ kind: "subheading", text: PERIOD_PART }, { kind: "list", items: f.setTimes.map((item) => waitingPeriodSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.lasts?.length) waits.push(
     { kind: "subheading", text: LAST_PART },
     { kind: "text", small: true, text: ["Steps that go on side by side before another one can begin. The last column says how much sooner the cases that wait for more than one of them would go on, on average, if that one were there as soon as the others."] },
@@ -1615,7 +1621,9 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   if (toldPlans(f.onPlan).length) differences.push({ kind: "text", text: ["Steps come later than they were planned for:"] }, { kind: "list", items: toldPlans(f.onPlan).map((item) => onPlanSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.overdue?.length || f.leftOut) differences.push({ kind: "text", text: ["Cases whose day has passed without what was due:"] }, { kind: "list", items: [...(f.overdue ?? []).map(overdueSentence), ...f.leftOut ? [leftOutOverdueText(f.leftOut)] : []] });
   if (heldUpOf(f).length) differences.push({ kind: "text", text: ["Cases that are still at a step others of their time have gone on from:"] }, { kind: "list", items: heldUpOf(f).map((item) => heldUpSentence(item, data.activities.map((activity) => activity.name), duration)) });
-  if (f.setDays?.length) differences.push({ kind: "text", text: ["Steps that all cases take on a few set days:"] }, { kind: "list", items: f.setDays.map((item) => setDaysSentence(item, data.activities.map((activity) => activity.name), duration)) });
+  // Round SY: not those told below as done on that day of the week only, as on Timing.
+  const onSetDays = (f.setDays ?? []).filter(({ step }) => !f.weekTimes?.some((item) => item.kind === "days" && !item.by && !item.where && item.step === step));
+  if (onSetDays.length) differences.push({ kind: "text", text: ["Steps that all cases take on a few set days:"] }, { kind: "list", items: onSetDays.map((item) => setDaysSentence(item, data.activities.map((activity) => activity.name), duration)) });
   for (const [head, own] of [["Steps that wait for a day the case names:", f.itsDays?.filter(({ every }) => !every)], ["Steps that come on a rhythm:", f.itsDays?.filter(({ every }) => every)]] as const)
     if (own?.length) differences.push({ kind: "text", text: [head] }, { kind: "list", items: own.map((item) => itsDaySentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.shortBefore?.length) differences.push({ kind: "text", text: ["What comes of steps done shortly before a day the case names:"] }, { kind: "list", items: f.shortBefore.map((item) => shortBeforeSentence(item, data.activities.map((activity) => activity.name))) });

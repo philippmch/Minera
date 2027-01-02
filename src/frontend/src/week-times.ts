@@ -52,6 +52,7 @@ import { slowHandsParts, type SlowHands } from "./resource-waits";
 import { slowWorkers, slowWorkSentence, type StepDurationStandOut } from "./path-reasons";
 import { shareOfCases, shareText } from "./share-words";
 import { hours as hoursCell, type SheetCell, type SheetTable } from "./sheet-export";
+import { stepsInTurn } from "./side-by-side";
 import { inChunks, sharedOnce, sharedSlices, type Slices } from "./slices";
 import { besideEachOther, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
 import { ascending, placed } from "./sorted";
@@ -86,7 +87,7 @@ export type WeekFinding = { window: WeekWindow; /** Cases, or times waited, insi
   /** Round LM-C156: a step done on a few days of the week only, though what comes before it is done on any: how long is typically waited for it, and the part of all the cases' time that goes by so. */
   /** Round LM-C157: or on a few days of the month: `dates`, from and to which, where they go by the date and not by the month's end (`window`). */
   /** Round LM-C159: or only by one of those who do it (`by`), or with one value of a column (`where`): the truck of one depot leaves on Tuesdays. The share is of those cases' time then. */
-  | { kind: "days"; step: number; days: readonly number[]; dates?: readonly [first: number, last: number]; typical: number; share: number; by?: { name: string }; where?: { label: string; value: string }; /** Round RC: `share` is of the time of the cases that come to it, which are a part of the log only. */ theirs?: true }
+  | { kind: "days"; step: number; days: readonly number[]; dates?: readonly [first: number, last: number]; typical: number; share: number; by?: { name: string }; where?: { label: string; value: string }; /** Round RC: `share` is of the time of the cases that come to it, which are a part of the log only. */ theirs?: true; /** Round SY: of its one day of the week every second (2), third or fourth one. */ every?: number }
   /** Round LM-C171: by when they came to another step (`at`), not by when they started; the same one: that they do it more than once. */
   | { kind: "step"; step: number; at?: number; twin?: number; /** Round LM-C182: every case that comes to it ends with it. */ last?: true; /** Round LM-C262: counted is each time they did `at`, and `step` comes right after it. */ next?: true; /** Round LM-C264: this step was done instead of that other one, by when either was: counted is each time. */ instead?: number; held: readonly [number, number] });
 
@@ -404,7 +405,10 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   // Round LM-C255: in working hours what comes on a Friday afternoon waits no longer than what comes the evening before.
   const early = working || !units.includes("day") || !units.includes("hour") ? [] : (yield* earlyRestSlices(table, clock, kindsOf, { at: noted.at.all(), done: noted.done.all(), cases: noted.cases.all(), seconds: noted.seconds.all() })).filter(({ to }) => !ownDays.some((item) => item.kind === "days" && item.step === to));
   yield;
-  const often = [...spent.values()].filter(({ count }) => count >= 4 * FEWEST).sort((a, b) => b.all - a.all);
+  const enough = [...spent.values()].filter(({ count }) => count >= 4 * FEWEST).sort((a, b) => b.all - a.all), known = new Set(pairs.map(({ from, to }) => from * width + to));
+  // Round SY: nobody waits from one step to another that goes on beside it (side-by-side.ts).
+  const turns = yield* stepsInTurn(table, enough.flatMap(({ from, step, who }) => who < 0 && from >= 0 && !known.has(from * width + step) ? [{ from, to: step }] : []));
+  const often = enough.filter(({ from, step }) => !turns.beside(from, step));
   // The longest of each: waits and work, with everybody, with one and with one value of a column.
   const longest = [false, true].flatMap((work) => [false, true].flatMap((one) => often.filter(({ from, who }) => from < 0 === work && who >= 0 === one).slice(0, MOST_WAITS)));
   const ofAll = longest.filter(({ who }) => who < 0);
@@ -845,6 +849,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         if (waited && !stands({ best, asked: { ...one, cases: numbersOf(Int32Array, done, (_, place) => place) } }, AS_LONG + 1, waited)) continue;
         // Round LM-C262: those who are there at some hours only are held against themselves.
         if (people && !stands({ best, asked: { ...one, cases: numbersOf(Int32Array, done, (_, place) => place) } }, people.names.length + 1, numbersOf(Int32Array, done, (place) => people.of[place] + 1))) continue;
+        // Round SY: a board meets on Tuesdays and refuses one in seven, the clerks one in twenty-five: "“Refused” comes instead of “Granted” 9% of the times from Wednesday to Friday" was what came after the board.
+        if (!stands({ best, asked: { ...one, cases: numbersOf(Int32Array, done, (_, place) => place) } }, width + 1, numbersOf(Int32Array, done, (place, at) => place > offsets[cases[at]] ? steps[place - 1] : width))) continue;
         found.push({ best, asked: one, what: { kind: "step", step, instead: usual }, weight: best.weight * (last[step] >= 0.02 * over.length ? 1.5 : 1) });
       }
     }
@@ -942,7 +948,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       if (waits.length < FEWEST || before > (three ? BEFORE_THREE : BEFORE_THEM) * waits.length || !(median(real.all()) >= WAITED) || !(share >= HOLDS)) return [];
       // Round LM-C288: a reminder goes out 31 days after the bill, or on the Monday after: "done on Mondays, Thursdays and Fridays only: cases typically wait 31 days for it" laid at the days what is three of the 31.
       if (!monthly && median(real.all()) > OWN_GAPS * longestGap(days) * 86_400) return [];
-      const told: WeekFinding & { kind: "days" } = { kind: "days", window, cases: [held, all - held], ids: who < 0 && !few ? new Int32Array(0) : Int32Array.from(new Set(cases.all())), step, days, ...(dates ? { dates } : {}), typical: median(waits), share, ...whose, ...(few ? { theirs: true } : {}) };
+      const told: WeekFinding & { kind: "days" } = { kind: "days", window, cases: [held, all - held], ids: who < 0 && !few ? new Int32Array(0) : Int32Array.from(new Set(cases.all())), step, days, ...(dates ? { dates } : {}), ...everyOther(days, done), typical: median(waits), share, ...whose, ...(few ? { theirs: true } : {}) };
       return [{ told, sort: who < 0 ? null : sortOf(who), all: sum }];
     }).sort((a, b) => b.all - a.all);
     // Told apart one way for each step: the depot in Kassel has a carrier of its own, whose truck leaves on the same Tuesdays.
@@ -1230,8 +1236,20 @@ const daysInWords = (days: readonly number[]): string => {
   const names = days.map((day) => `${WEEKDAYS[day]}s`), last = names.length - 1;
   return last > 1 && days.every((day, at) => day === days[0] + at) ? `${names[0]} to ${names[last]}` : last > 0 ? `${names.slice(0, last).join(", ")} and ${names[last]}` : names[0];
 };
-export const ownDaysWords = ({ days, dates, window }: WeekFinding & { kind: "days" }): string => days.length ? `on ${daysInWords(days)}`
+export const ownDaysWords = ({ days, dates, window, every }: WeekFinding & { kind: "days" }): string => every ? `every ${["second", "third", "fourth"][every - 2]} ${WEEKDAYS[days[0]]}` : days.length ? `on ${daysInWords(days)}`
   : dates ? datesWords(...dates) : windowWords(window);
+
+/** Round SY: of the gaps between its days the part that must be as many weeks. */
+const AS_MANY_WEEKS = 0.8;
+/**
+ * Round SY: a committee that meets every second Thursday "is done on Thursdays only", and that it is every other one stood in a line of its own further down, as days "typically 14 days apart". `done`: how often on each day.
+ * A day with hardly any is none of its own: what was written down late.
+ */
+function everyOther(days: readonly number[], done: ReadonlyMap<number, number>): { every?: number } {
+  const all = [...done.values()].reduce((sum, times) => sum + times, 0), own = [...done].filter(([, times]) => times >= all / done.size / 10).map(([day]) => day).sort((a, b) => a - b), gaps = own.slice(1).map((day, at) => day - own[at]);
+  const every = [2, 3, 4].find((weeks) => gaps.filter((gap) => gap === 7 * weeks).length >= AS_MANY_WEEKS * gaps.length);
+  return days.length === 1 && gaps.length > 2 && every ? { every } : {};
+}
 
 /** What the times outside of it are called. */
 const restWords = ({ unit, after }: WeekWindow) => after !== undefined ? "at that time on other days" : unit === "hour" ? "at other times" : unit === "day" ? "on other days" : "in the rest of the month";

@@ -23,6 +23,8 @@ const FEWEST = 60, RARE = 0.01, USUALLY = 0.4, MOST = 3, MOST_STEPS = 100;
 const SAME_HANDS = 0.8;
 /** Cases without anybody named: the part of both that must have a value in the same column, which the step before lacks. */
 const FILLED = 0.9, MISSING = 0.5;
+/** Round SY: the part of the usual one that the rarer one comes right after: both are done then, and a case with the rarer one alone skips the other. */
+const BOTH = 0.5;
 
 /** The steps that are one of two, those that most often are the rarer one first. `columns`: those that change within the cases. */
 export function* eitherSteps(traces: readonly Trace[], table: Pick<FlatCases, "names" | "offsets" | "steps" | "ends" | "people">, columns: readonly string[]): Slices<EitherStep[]> {
@@ -31,10 +33,13 @@ export function* eitherSteps(traces: readonly Trace[], table: Pick<FlatCases, "n
   if (width < 4 || width > MOST_STEPS) return [];
   yield* inChunks(offsets.length - 1, (low, high) => { for (let index = low; index < high; index++) for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) next[steps[at - 1] * width + steps[at]]++; });
   const asked: (EitherStep & { times: number })[] = [];
+  // Round SY: garages need no fire officer, and the letters to the neighbours go out at once: "it is “Neighbours notified” instead of “Fire safety asked” in 20% of the cases with Listed building “No” between 9:00 and 19:00".
+  const done = new Int32Array(width);
+  for (const step of steps) done[step]++;
   for (let from = 0; from < width; from++) {
     const after = next.subarray(from * width, (from + 1) * width), all = after.reduce((sum, count) => sum + count, 0), usual = after.indexOf(Math.max(...after));
     if (usual === from || after[usual] < USUALLY * all) continue;
-    after.forEach((times, rarer) => { if (rarer !== usual && rarer !== from && times >= Math.max(FEWEST, RARE * all)) asked.push({ from, usual, rarer, times }); });
+    after.forEach((times, rarer) => { if (rarer !== usual && rarer !== from && times >= Math.max(FEWEST, RARE * all) && next[usual * width + rarer] < BOTH * done[usual]) asked.push({ from, usual, rarer, times }); });
   }
   const found: EitherStep[] = [];
   for (const { from, usual, rarer } of asked.sort((a, b) => b.times - a.times)) {
