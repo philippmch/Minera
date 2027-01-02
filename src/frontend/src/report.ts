@@ -24,7 +24,7 @@ import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases"
 import { lateSentences, lateWithText, type LateWhy } from "./target-late";
 import { heldCells, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { OWNER_KEY, ownersUnnamed } from "./owner-key";
-import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
+import { OVER_ONES, endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
 import { uncountedWords } from "./seen-whole";
 import { ownPaths, type WholePath } from "./whole-paths";
 import { shopGoal, shopGoalSentence } from "./shop-goal";
@@ -50,7 +50,7 @@ import { leftOutOverdueText, type OverdueRows } from "./overdue-rows";
 import { setDaysSentence, type SetDays } from "./set-days";
 import { farAheadCases, farAheadSentence, type FarAhead } from "./far-ahead";
 import { itsDaySentence, shortBeforeCases, shortBeforeSentence, type ItsDay, type ShortBefore } from "./before-date";
-import { goesWithCases, goesWithSentence, timeGoesSentence, type OneWay } from "./one-way";
+import { comeToSentence, goesWithCases, goesWithSentence, timeGoesSentence, type OneWay } from "./one-way";
 import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "./on-plan";
 import { standstillCases, standstillSentence, withoutStandstillSpells, type Standstill } from "./standstills";
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
@@ -694,7 +694,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   ]);
   // Round LM-C278: "half the cases finish within 275 days" of policies was how long ago they had been taken out.
   else if (casesLast(f.endings)) { const { othersMedian, ids } = f.endings!.open!; if (othersMedian !== null && ids.length < total) tell(null, ["The cases that are over typically took ", { b: duration(othersMedian) }, "."]); }
-  else if (f.summary && f.summary.max > 0 && !f.reached && !f.booked?.noProcess) tell(null, [
+  // Round LM-C366: nor "half the cases finish within 27.7 days" of deals of which those still open counted as done on the day they came in: the others took 44.3.
+  else if (f.summary && f.summary.max > 0 && !f.reached && !f.booked?.noProcess && !f.oneWay?.over?.open) tell(null, [
     // Round LM-C308: not "within same day".
     ...withinWords(f.summary, duration), `; the longest took ${duration(f.summary.max)}.`,
   ]);
@@ -777,9 +778,14 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C309: how many of a shop's visits buy, before where the others close the page.
   const goal = along ? null : shopGoal(data);
   if (goal && !endsThere(data, goal.step)) tell({ view: "log", kind: "end" }, shopGoalSentence(goal, activityNames));
+  // Round LM-C366: of tickets that are created and closed, how many are, with what, and how many are still open, in one line instead of what their paths and ends say.
+  const comeTo = !stand && f.oneWay ? comeToSentence(f.oneWay, activityNames, duration) : null;
+  const openCases = () => of(casesAt(f.oneWay!.over!.ids, f.oneWay!.over!.left ? "cases without an end yet" : "cases that are still open", total));
+  let comeToTold = false;
   if (shownBoard) {
     const slight = slightInShort(shownBoard), strong = strongInShort(shownBoard), lines = endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name));
-    lines.forEach((line, at) => { if (at || !along) tell({ view: "compare", kind: slight[at] ? "slight" : "end", ...(at > 0 && { apart: true as const }), ...(strong[at] && { strong: true }) }, line); });
+    if (comeTo && f.oneWay!.ends && (lines[0]?.[0] === OVER_ONES || lines[0]?.[0] === "")) { if (lines[0][0]) lines[0] = comeTo; comeToTold = true; }
+    lines.forEach((line, at) => { if (at || !along) tell({ view: "compare", kind: slight[at] ? "slight" : "end", ...(at > 0 && { apart: true as const }), ...(strong[at] && { strong: true }) }, line); if (line === comeTo) openCases(); });
   }
   for (const item of f.standstills ?? []) { tell({ view: "timing", kind: "news", part: STANDSTILL_PART }, standstillSentence(item, activityNames, f.clock, duration)); of(casesAt(item.ids, standstillCases(item, activityNames, f.clock), total)); }
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
@@ -827,6 +833,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C218: calls that are one step each: "66% end with “Answered”" is all there is to say of their paths.
   const oneStep = shownBoard !== null && shownBoard !== undefined && !along && data.variants.every(({ activities }) => activities.length < 2);
   if (top && oneStep) { /* Told by how they end. */ }
+  else if (comeTo) { if (!comeToTold) { tell({ view: "log", kind: "path" }, comeTo); openCases(); } }
   else if (top && f.wholePath) { if (f.wholePath !== "untold") {
     const { cases, count: taken, activities, paths, covering } = f.wholePath, every = covering === paths || covering === 1;
     tell({ view: "dfg", kind: "path", part: "Variants" }, taken > 1 ? [
@@ -1227,7 +1234,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
   // Round LM-C310: "half the cases finish within 31 days" of accounts most of which are still active says little: how long those took that are over does.
   const open = f.endings?.open, seen = open?.end?.seen, over = open && open.othersMedian && open.allMedian !== null && 2 * running > open.total && duration(open.othersMedian) !== duration(open.allMedian) ? duration(open.othersMedian) : null;
-  if (running && !open?.end?.listed && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${seen ? running === 1 ? "is" : "are" : running === 1 ? "was" : "were"} ${seen ? "not over when the file last shows them" : "probably still running when the log ends"}, so ${running === 1 ? "its duration reads" : "their durations read"} short${over ? ": those that are over typically took " : "."}`, ...(over ? [{ b: over }, "."] : [])]);
+  if (running && !comeTo && !open?.end?.listed && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${seen ? running === 1 ? "is" : "are" : running === 1 ? "was" : "were"} ${seen ? "not over when the file last shows them" : "probably still running when the log ends"}, so ${running === 1 ? "its duration reads" : "their durations read"} short${over ? ": those that are over typically took " : "."}`, ...(over ? [{ b: over }, "."] : [])]);
   if (!along && mostStop(f.endings?.stopped)) {
     // Round LM-C87: where most cases leave off, how many get to the end is the finding.
     const { total, steps } = f.endings!.stopped!, { got, there, failed, wrong } = endsReached(f.endings!.stopped!), named = (names: readonly string[]) => names.slice(0, 3).map((name) => `“${name}”`).join(", ");

@@ -33,6 +33,8 @@ import { leaverSlices } from "./how-far";
 import { inChunks, type Slices } from "./slices";
 import { tellsWhenStarted } from "./when-started";
 
+/** How the line on the cases' ends begins where some are still open. */
+export const OVER_ONES = "Of the cases that are over, ";
 /** Cases that are over, and how many of them end each way. */
 export interface EndRow { name: string; over: number; cases: readonly number[]; }
 export interface EndPeriod extends EndRow { id: string; running: number; /** So many of its cases still run, or (round LM-C124) may go on after all, that the quick ends are too large a part. */ unfinished: boolean; }
@@ -387,8 +389,8 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   // Round LM-C211: with those that still run beside it, one end of all the others is nothing to tell.
   if (lasting) out.push(lastingSentence({ ends, all, lasting }, named, names));
   // Round LM-C299: "95% of the cases end with “Approval set” and “Work”, 5% with “Created”, before “Closed”" was read twice.
-  else if (closing !== undefined && named.some(({ alike }) => alike) && named.every(({ after }) => after === undefined) && named.some(({ cases }) => cases < all.over)) out.push([running ? "Of the cases that are over, " : "", ...named.flatMap(({ name, alike, cases }, at): ComparisonText[] => [at ? at === named.length - 1 ? ", and " : ", " : "", { b: share(cases, all.over) }, ` ${at ? "" : `${running ? "" : "of the cases "}come to “${closing}” `}from ${endNamed({ name, alike }, names)}`]), "."]);
-  else if (named.some(({ cases }) => cases < all.over)) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, alike, cases, step, after }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && !named.some((end) => end.alike) && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${endNamed({ name, alike }, names)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${endNamed({ name, alike }, names)}`, after === undefined ? "" : ` after ${quoted(names[after])}`]), closing === undefined ? "." : `, before “${closing}”.`]);
+  else if (closing !== undefined && named.some(({ alike }) => alike) && named.every(({ after }) => after === undefined) && named.some(({ cases }) => cases < all.over)) out.push([running ? OVER_ONES : "", ...named.flatMap(({ name, alike, cases }, at): ComparisonText[] => [at ? at === named.length - 1 ? ", and " : ", " : "", { b: share(cases, all.over) }, ` ${at ? "" : `${running ? "" : "of the cases "}come to “${closing}” `}from ${endNamed({ name, alike }, names)}`]), "."]);
+  else if (named.some(({ cases }) => cases < all.over)) out.push([`${running ? OVER_ONES : ""}`, ...named.flatMap(({ name, alike, cases, step, after }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && !named.some((end) => end.alike) && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${endNamed({ name, alike }, names)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${endNamed({ name, alike }, names)}`, after === undefined ? "" : ` after ${quoted(names[after])}`]), closing === undefined ? "." : `, before “${closing}”.`]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end, also = []] of told) {
     const { words, over, cases, way, seldom, column } = values[value], others = withoutAlso(values, value, end, also);

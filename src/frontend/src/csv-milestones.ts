@@ -76,6 +76,8 @@ export interface MilestoneDate {
   deal?: true;
   /** Round LM-C365: the status is how a case stands that is closed on the date ("Done", "Won't Do"); one without a status is closed all the same (csv-closed-as.ts). */
   closes?: true;
+  /** Round LM-C366: and the states cases are closed with, the most common first, for the picker to name them. */
+  endsAs?: readonly string[];
   /** Round LM-C313: the column that says what came of the step ("Decision" of "Date of Decision"). */
   outcome?: string;
   /** Round LM-C296: some rows have a word in its place that says what became of it ("cancelled"). */
@@ -2240,9 +2242,11 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   rowsAreCases = false): string {
   const quoted = (items: readonly string[]) => items.map((name) => `“${name}”`).join(", ");
   const units = stepUnits(steps, apart);
+  // Round LM-C366: "each “Status” from “Resolved”" named no step anybody would find on the map: "“Done”, “Won't Do” or “Duplicate” from “Resolved”, as “Status” says".
+  const orWords = (ends: readonly string[]) => ends.length > 4 ? `${quoted(ends.slice(0, 3))} or another end` : ends.length < 2 ? quoted(ends) : `${quoted(ends.slice(0, -1))} or “${ends.at(-1)}”`;
   const statusOf = (step: string) => columns.dates.find((date) => date.name === step)?.status;
   const dateOf = (step: string) => columns.dates.find((date) => date.name === step);
-  const listed = units.map((unit) => statusOf(unit.column) ? `each “${statusOf(unit.column)}” from “${unit.column}”` : dateOf(unit.column)?.outcome ? `“${unit.name}: …” from “${unit.column}”, with what “${dateOf(unit.column)!.outcome}” says` : unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
+  const listed = units.map((unit) => dateOf(unit.column)?.endsAs ? `${orWords(dateOf(unit.column)!.endsAs!)} from “${unit.column}”, as “${statusOf(unit.column)}” says` : statusOf(unit.column) ? `each “${statusOf(unit.column)}” from “${unit.column}”` : dateOf(unit.column)?.outcome ? `“${unit.name}: …” from “${unit.column}”, with what “${dateOf(unit.column)!.outcome}” says` : unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
   const saying = steps.filter((step) => dateOf(step)?.said), noted = steps.filter((step) => dateOf(step)?.notes && !dateOf(step)?.work && !dateOf(step)?.said), worked = steps.filter((step) => dateOf(step)?.work);
   const own = units.map((unit) => { const by = stepBy[unit.column]; return !by ? "" : by === unit.column ? `each “${unit.name}” by its author` : `“${unit.name}” by “${by}”`; }).filter(Boolean);
   const others = units.filter((unit) => !stepBy[unit.column]).length;

@@ -58,6 +58,7 @@ export function closedByStatus(names: readonly string[], rows: readonly (readonl
     if (!otherwise.length || otherwise.length === ends.length || count(ends) < TOLD * closed) continue;
     closing.status = name;
     closing.closes = true;
+    closing.endsAs = ends.sort(([, a], [, b]) => b.closed - a.closed).map(([state]) => state);
     closing.told = [...states.keys()].filter((state) => !ends.some(([end]) => end === state));
     return;
   }
